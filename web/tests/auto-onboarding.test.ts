@@ -74,13 +74,13 @@ test('an organization UUID is told by its shape, in either case', () => {
   assert.equal(validUuid('not-a-uuid'), false)
 })
 
-test('choices not made yet take the first on offer, without a word', () => {
+test('a node not chosen yet takes the first on offer; no organization named stays unnamed', () => {
   const { preset, changes } = reconcile(EMPTY, OPTIONS)
 
   assert.deepEqual(changes, [])
   assert.equal(preset.node_id, 'direct-1')
-  assert.equal(preset.org_id, 'org-a')
-  assert.equal(preset.domain, 'example.com', 'a single domain is chosen with its organization')
+  assert.equal(preset.org_id, null, 'no organization named stays a choice of its own (2026-11-27)')
+  assert.equal(preset.domain, null)
 })
 
 test('choices still on offer are kept as they are', () => {

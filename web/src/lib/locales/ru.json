@@ -1539,6 +1539,8 @@
   "Ownership and limits": "Принадлежность и лимиты",
   "Organization": "Организация",
   "Choose one of the organization profiles this onboarder token may use. One must be chosen.": "Выберите один из профилей организаций, доступных этому токену. Выбор обязателен.",
+  "Unspecified: the account lands in the organization its authorization is in": "Не указывать: аккаунт попадёт в организацию, в которой выполнена авторизация",
+  "Choose one of the organization profiles this onboarder token may use, or leave it unspecified.": "Выберите один из профилей организаций, доступных этому токену, или оставьте без указания.",
   "Email domain": "Почтовый домен",
   "Choose a domain…": "Выберите домен…",
   "The account’s address must be under this domain, or the platform refuses it and it does not join the pool.": "Адрес аккаунта должен быть в этом домене, иначе платформа откажет и аккаунт не попадёт в пул.",

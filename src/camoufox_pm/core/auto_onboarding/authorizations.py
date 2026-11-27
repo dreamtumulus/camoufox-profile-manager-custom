@@ -73,7 +73,7 @@ def job_request(
             request["proxyGroup"] = preset.proxy_group
     else:
         request["proxyId"] = preset.proxy_id if preset.proxy_mode == "pool" else proxy_id
-    if options["orgs"]:
+    if options["orgs"] and preset.org_id:
         request["orgId"] = preset.org_id
         domain = expected_domain(preset, options)
         if domain:

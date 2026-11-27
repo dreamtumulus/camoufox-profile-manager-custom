@@ -112,10 +112,11 @@ export function PresetSteps({
         {options.orgs.length ? (
           <>
             <label className="field-label" htmlFor="onboard-org">{t('Organization')}</label>
-            <select id="onboard-org" className="field" value={preset.org_id ?? ''} disabled={disabled} onChange={event => onChange({ org_id: event.target.value, domain: null })}>
+            <select id="onboard-org" className="field" value={preset.org_id ?? ''} disabled={disabled} onChange={event => onChange({ org_id: event.target.value || null, domain: null })}>
+              <option value="">{t('Unspecified: the account lands in the organization its authorization is in')}</option>
               {options.orgs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
-            <p className="mt-1 text-[12px] text-ink-dim">{t('Choose one of the organization profiles this onboarder token may use. One must be chosen.')}</p>
+            <p className="mt-1 text-[12px] text-ink-dim">{t('Choose one of the organization profiles this onboarder token may use, or leave it unspecified.')}</p>
             {org && org.domains.length > 0 && (
               <>
                 <label className="field-label mt-3" htmlFor="onboard-domain">{t('Email domain')}</label>

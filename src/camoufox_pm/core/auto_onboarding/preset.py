@@ -123,7 +123,10 @@ def issues(preset: Preset, options: dict[str, Any]) -> list[Issue]:
     if orgs:
         org = orgs.get(preset.org_id or "")
         if preset.org_id is None:
-            add("org_missing", "org_id")
+            # No organization named: the platform stopped requiring one on 2026-11-27
+            # (settings onboard_org_required = 0). The account lands in the organization
+            # its authorization is in, and nothing is checked against a profile.
+            pass
         elif org is None:
             add("org_unavailable", "org_id")
         elif org["domains"]:

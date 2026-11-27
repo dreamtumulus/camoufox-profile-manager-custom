@@ -209,7 +209,8 @@ def test_finished_choices_have_no_issue():
         ({"proxy_mode": "pool", "proxy_id": "p18"}, []),
         # A group or a proxy left over from another way of choosing is not looked at.
         ({"proxy_mode": "row", "proxy_group": "US", "proxy_id": "gone"}, []),
-        ({"org_id": None}, ["org_missing"]),
+        # No organization named is a choice since 2026-11-27, even with profiles on offer.
+        ({"org_id": None, "domain": None}, []),
         ({"org_id": "gone"}, ["org_unavailable"]),
         ({"domain": None}, ["domain_missing"]),
         ({"domain": "example.org"}, ["domain_unavailable"]),

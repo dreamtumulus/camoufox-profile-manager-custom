@@ -82,19 +82,25 @@ export function reconcile(preset: Preset, options: Options): { preset: Preset; c
   }
 
   if (options.orgs.length) {
+    // No organization named (null) is a choice of its own since 2026-11-27: the platform no longer requires one,
+    // and the account lands in the organization its authorization is in. Only a named one that is gone is replaced.
     let org = options.orgs.find(item => item.id === next.org_id)
     const replaced = !org && next.org_id !== null
-    if (!org) {
+    if (!org && replaced) {
       org = options.orgs[0]
       next.org_id = org.id
       next.domain = null
     }
-    const domains = org.domains
-    const kept = domains.find(domain => domain.toLowerCase() === (next.domain ?? '').toLowerCase())
-    const lost = next.domain !== null && !kept
-    next.domain = kept ?? (domains.length === 1 ? domains[0] : null)
-    if (replaced) changes.push({ kind: 'org', to: org.name, pickDomain: domains.length > 1 })
-    else if (lost) changes.push({ kind: 'domain' })
+    if (org) {
+      const domains = org.domains
+      const kept = domains.find(domain => domain.toLowerCase() === (next.domain ?? '').toLowerCase())
+      const lost = next.domain !== null && !kept
+      next.domain = kept ?? (domains.length === 1 ? domains[0] : null)
+      if (replaced) changes.push({ kind: 'org', to: org.name, pickDomain: domains.length > 1 })
+      else if (lost) changes.push({ kind: 'domain' })
+    } else {
+      next.domain = null
+    }
   } else {
     next.org_id = null
     next.domain = null

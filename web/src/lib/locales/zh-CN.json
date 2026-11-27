@@ -1404,6 +1404,8 @@
   "Ownership and limits": "归属与限额",
   "Organization": "组织",
   "Choose one of the organization profiles this onboarder token may use. One must be chosen.": "从这个上号员令牌可用的组织档案中选择，必须选一个。",
+  "Unspecified: the account lands in the organization its authorization is in": "不指定——账号落到授权后实际所在的组织",
+  "Choose one of the organization profiles this onboarder token may use, or leave it unspecified.": "从这个上号员令牌可用的组织档案中选择，也可以不指定。",
   "Email domain": "邮箱域名",
   "Choose a domain…": "选择域名…",
   "The account’s address must be under this domain, or the platform refuses it and it does not join the pool.": "账号邮箱必须在这个域名下，否则平台拒绝接入、不入池。",
