@@ -1,54 +1,20 @@
 /**
  * Sample data for the RPA onboarding page, for the parts that are not connected yet.
  *
- * The connection to the platform is real. The systems, the profiles and the
- * records are not: nothing here comes from the RPA platform or from this
- * installation's profiles, and no account in it exists.
+ * The connection to the platform and its systems are real. The profiles and
+ * the records are not: nothing here comes from this installation's profiles,
+ * and no account in it exists. `iwz` is ClaudeGateway's code on the platform,
+ * so the sample rows say something about the one system there is today.
  * Addresses are documentation addresses and every email is under example.test.
  * When the server routes exist, the page reads them instead and this file goes.
  *
- * Every label and value that is a sentence is an English source string for the catalogs.
  */
-import type { OnboardingRecord, RpaSystem, ScopeGroup, ScopeRow } from './rpa-onboarding'
-
-export const SAMPLE_SYSTEMS: RpaSystem[] = [
-  {
-    code: 'iwz',
-    name: 'ClaudeGateway',
-    open: true,
-    queued: 0,
-    params: [],
-    // What the platform's ClaudeGateway flow does with every account; none of it can be set by a caller.
-    fixed: [
-      { label: 'Authentication', value: 'OAuth + Anthropic', literal: true },
-      { label: 'Outbound proxy', value: 'Automatic' },
-      { label: 'Template', value: 'General slow template' },
-      { label: 'Group', value: 'default', literal: true },
-      { label: 'Account name', value: 'Left empty; ClaudeGateway detects it' },
-    ],
-  },
-  {
-    // A system with parameters, to show what one looks like. The platform has none yet.
-    code: 'oneday',
-    name: '1DayAPI',
-    open: true,
-    queued: 0,
-    params: [
-      { key: 'node', label: 'Exit node', type: 'select', required: true, options: ['worker-01', 'worker-02'] },
-      { key: 'concurrency', label: 'Concurrency limit', type: 'number', hint: 'Leave empty for the platform default.' },
-      { key: 'note', label: 'Notes', type: 'text' },
-    ],
-    fixed: [{ label: 'Credentials', value: 'Authorize link' }],
-  },
-]
-
-/** The systems ticked when the page is opened. A system the platform adds later starts unticked. */
-export const SAMPLE_PICKED = ['iwz']
+import type { OnboardingRecord, ScopeGroup, ScopeRow } from './rpa-onboarding'
 
 const ROWS: Omit<ScopeRow, 'group'>[][] = [
   [
     { profile_id: 'sample-019', name: '德国住宅9-019', email: 'mia.keller@example.test', exit_ip: '203.0.113.19', onboarded: ['iwz'] },
-    { profile_id: 'sample-018', name: '德国住宅9-018', email: 'jonas.weber@example.test', exit_ip: '203.0.113.18', onboarded: ['oneday'] },
+    { profile_id: 'sample-018', name: '德国住宅9-018', email: 'jonas.weber@example.test', exit_ip: '203.0.113.18', onboarded: [] },
     { profile_id: 'sample-017', name: '德国住宅9-017', email: 'lena.fischer@example.test', exit_ip: '203.0.113.17', onboarded: [] },
     { profile_id: 'sample-016', name: '德国住宅9-016', email: 'paul.schmidt@example.test', exit_ip: null, onboarded: [] },
   ],
@@ -66,7 +32,7 @@ export const SAMPLE_GROUPS: ScopeGroup[] = [
 export const SAMPLE_ROWS: ScopeRow[] = ROWS.flatMap((rows, index) => rows.map(row => ({ ...row, group: SAMPLE_GROUPS[index].id })))
 
 const LATEST: OnboardingRecord[] = [
-  { at: '2026-11-29T20:12:00', profile: '德国住宅9-018', email: 'jonas.weber@example.test', system: 'oneday', order: 'ODA-ACC-20261129-000007', result: 'done' },
+  { at: '2026-11-29T20:12:00', profile: '德国住宅9-018', email: 'jonas.weber@example.test', system: 'iwz', order: 'IWZ-ACC-20261129-000123', result: 'done' },
   { at: '2026-11-29T19:48:00', profile: '德国住宅9-017', email: 'lena.fischer@example.test', system: 'iwz', order: 'IWZ-ACC-20261129-000122', result: 'unknown' },
   { at: '2026-11-29T19:31:00', profile: '德国住宅9-016', email: 'paul.schmidt@example.test', system: 'iwz', order: 'IWZ-ACC-20261129-000121', result: 'failed' },
   { at: '2026-11-29T18:05:00', profile: '德国住宅9-019', email: 'mia.keller@example.test', system: 'iwz', order: 'IWZ-ACC-20261129-000118', result: 'done' },

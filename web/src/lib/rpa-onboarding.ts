@@ -8,24 +8,50 @@
 /** A parameter a system needs filled in before an account can be onboarded to it. */
 export interface SystemParam {
   key: string
+  /** The platform's own title for it, or the key: shown as given, not translated. */
   label: string
   type: 'text' | 'number' | 'select'
-  required?: boolean
+  required: boolean
   /** For a select. */
-  options?: string[]
-  hint?: string
+  options: string[] | null
+  /** The platform's own description of it. */
+  hint: string | null
 }
 
-/** A system of the RPA platform that accounts can be onboarded to. */
+/** What the rules below need to know of a system of the RPA platform that accounts can be onboarded to. */
 export interface RpaSystem {
   code: string
   name: string
-  /** Whether the platform has it open, and how many orders wait there. Only the platform opens or closes one. */
+  /** Whether the platform has it open. Only the platform opens or closes one. */
   open: boolean
-  queued: number
   params: SystemParam[]
-  /** What the platform's own flow fixes: shown, never changed here. `value` is translated unless `literal`. */
-  fixed: { label: string; value: string; literal?: boolean }[]
+  /** False when the system asks for a parameter the page cannot show yet. */
+  params_supported: boolean
+}
+
+/** One thing a platform's flow does with every account, whatever is filled in. `value` is translated unless `literal`. */
+export interface FixedSetting {
+  label: string
+  value: string
+  literal?: boolean
+}
+
+/**
+ * What the platform's own flow fixes for a system: shown, never changed here.
+ *
+ * The platform has no route that tells these; they are in its flow's code. So
+ * they are written here by hand, by system code, and have to follow the
+ * platform when its flow changes. A system not named here shows none.
+ */
+export const FIXED_SETTINGS: Record<string, FixedSetting[]> = {
+  // ClaudeGateway, as rpa-platform's app/systems/iwz/flows does it.
+  iwz: [
+    { label: 'Authentication', value: 'OAuth + Anthropic', literal: true },
+    { label: 'Outbound proxy', value: 'Automatic' },
+    { label: 'Template', value: 'General slow template' },
+    { label: 'Group', value: 'default', literal: true },
+    { label: 'Account name', value: 'Left empty; ClaudeGateway detects it' },
+  ],
 }
 
 /** What the rules below need to know of the connection: whether one is saved, and whether its key is refused. */
@@ -105,9 +131,13 @@ export function usable(connection: RpaConnection): boolean {
   return connection.saved && !connection.refused
 }
 
-/** Whether a system can be ticked: only one the platform has open, and only while its state can be read. */
+/**
+ * Whether a system can be ticked: only one the platform has open, only while
+ * its state can be read, and only when every parameter it asks for can be
+ * shown, so that no account is sent there with one missing unseen.
+ */
 export function canPick(connection: RpaConnection, system: RpaSystem): boolean {
-  return usable(connection) && system.open
+  return usable(connection) && system.open && system.params_supported
 }
 
 /**
@@ -116,7 +146,7 @@ export function canPick(connection: RpaConnection, system: RpaSystem): boolean {
  * A tick is kept while the platform has the system closed, so it comes back
  * when the platform opens it again; it just does not count meanwhile.
  */
-export function chosenSystems(connection: RpaConnection, systems: RpaSystem[], picked: ReadonlySet<string>): RpaSystem[] {
+export function chosenSystems<S extends RpaSystem>(connection: RpaConnection, systems: S[], picked: ReadonlySet<string>): S[] {
   return systems.filter(system => picked.has(system.code) && canPick(connection, system))
 }
 
@@ -136,24 +166,26 @@ export function countsOf(rows: ScopeRow[], system: string): { pending: number; d
  * The panel open when the page is opened: the first system the platform has
  * open, or the first one when none is. One panel is open at a time.
  */
-export function defaultOpen(systems: RpaSystem[]): string | null {
+export function defaultOpen(systems: Pick<RpaSystem, 'code' | 'open'>[]): string | null {
   return (systems.find(system => system.open) ?? systems[0])?.code ?? null
 }
 
 /** Why a row's Onboard button is what it is, said on hover: nothing is written under the button. */
-export type RowAction =
-  | { enabled: true; systems: RpaSystem[] }
-  | { enabled: false; reason: 'not_connected' | 'key_refused' | 'none_chosen' | 'onboarded' }
-  | { enabled: false; reason: 'params_missing'; system: RpaSystem }
+export type RowAction<S extends RpaSystem = RpaSystem> =
+  | { enabled: true; systems: S[] }
+  | { enabled: false; reason: 'not_connected' | 'key_refused' | 'systems_unread' | 'none_chosen' | 'onboarded' }
+  | { enabled: false; reason: 'params_missing'; system: S }
 
 /**
  * What pressing Onboard on a row would do: onboard its account to every
  * chosen system it is not on yet. Refused while a system it would go to still
  * lacks a required parameter; a row that does not go to that system is not held up by it.
+ * `unread` is for a platform whose systems could not be read just now.
  */
-export function rowAction(row: ScopeRow, connection: RpaConnection, chosen: RpaSystem[], values: ParamValues): RowAction {
+export function rowAction<S extends RpaSystem>(row: ScopeRow, connection: RpaConnection, chosen: S[], values: ParamValues, unread = false): RowAction<S> {
   if (!connection.saved) return { enabled: false, reason: 'not_connected' }
   if (connection.refused) return { enabled: false, reason: 'key_refused' }
+  if (unread) return { enabled: false, reason: 'systems_unread' }
   if (!chosen.length) return { enabled: false, reason: 'none_chosen' }
   const todo = chosen.filter(system => !row.onboarded.includes(system.code))
   if (!todo.length) return { enabled: false, reason: 'onboarded' }
@@ -162,17 +194,19 @@ export function rowAction(row: ScopeRow, connection: RpaConnection, chosen: RpaS
   return { enabled: true, systems: todo }
 }
 
-export const ROW_REASONS: Record<'not_connected' | 'key_refused' | 'none_chosen' | 'onboarded', string> = {
+export const ROW_REASONS: Record<'not_connected' | 'key_refused' | 'systems_unread' | 'none_chosen' | 'onboarded', string> = {
   not_connected: 'Shown once the RPA platform is connected',
   key_refused: 'Key invalid, systems unknown',
+  systems_unread: 'The systems could not be read',
   none_chosen: 'No system chosen yet',
   onboarded: 'Already onboarded',
 }
 
 /** What the systems column of a row says when there is no chosen system to list. */
-export function nothingChosen(connection: RpaConnection): string {
+export function nothingChosen(connection: RpaConnection, unread = false): string {
   if (!connection.saved) return ROW_REASONS.not_connected
-  return connection.refused ? ROW_REASONS.key_refused : ROW_REASONS.none_chosen
+  if (connection.refused) return ROW_REASONS.key_refused
+  return unread ? ROW_REASONS.systems_unread : ROW_REASONS.none_chosen
 }
 
 export const RESULTS: Record<RecordResult, { text: string; tone: 'ok' | 'danger' | 'warn' }> = {
@@ -188,9 +222,18 @@ export function recordsShown<T>(records: T[], shown: number): { rows: T[]; left:
   return { rows, left, next: Math.min(RECORDS_PAGE, left) }
 }
 
+/** Why the platform's systems are not listed, by the server's code, in words for the block itself. */
+export const SYSTEMS_PROBLEMS: Record<string, string> = {
+  rpa_key_refused: 'Key invalid, systems cannot be read.',
+  rpa_unavailable: 'The RPA platform cannot be reached, so its systems cannot be read.',
+  rpa_response_invalid: 'This address does not answer like an RPA platform, so its systems cannot be read.',
+}
+
 /** Every source string this module can hand to t(), for the catalogs to be checked against. */
 export const RPA_TEXTS: string[] = [
   ...Object.values(ADDRESS_PROBLEMS),
+  ...Object.values(SYSTEMS_PROBLEMS),
+  ...Object.values(FIXED_SETTINGS).flatMap(items => items.flatMap(item => [item.label, ...(item.literal ? [] : [item.value])])),
   ...Object.values(ROW_REASONS),
   ...Object.values(RESULTS).map(result => result.text),
 ]

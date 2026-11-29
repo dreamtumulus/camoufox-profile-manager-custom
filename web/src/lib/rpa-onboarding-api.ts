@@ -1,4 +1,5 @@
 import { ApiRequestError, apiRequest } from './api'
+import type { RpaSystem as SystemRules } from './rpa-onboarding'
 
 const PREFIX = '/api/v1/rpa-onboarding'
 
@@ -19,6 +20,24 @@ export interface RpaConnection {
   encrypted: boolean | null
 }
 
+/** A system of the RPA platform that accounts can be onboarded to, with what this installation keeps for it. */
+export interface RpaSystem extends SystemRules {
+  /** The version that has the two onboarding flows. */
+  version: string
+  /** Ticked on this installation, to be onboarded to. */
+  picked: boolean
+  /** What is filled in for it on this installation. */
+  values: Record<string, string>
+}
+
+/** The platform's systems as it has them now. `problem` says why there are none to show. */
+export interface RpaSystems {
+  connection: RpaConnection
+  systems: RpaSystem[]
+  /** `rpa_key_refused`, `rpa_unavailable` or `rpa_response_invalid`; the list is then empty. */
+  problem: string | null
+}
+
 export const rpaOnboardingAPI = {
   connection: () => apiRequest<RpaConnection>(`${PREFIX}/connection`),
   /** The platform is asked first; the address and key are saved only if it accepts the key. */
@@ -26,6 +45,14 @@ export const rpaOnboardingAPI = {
     apiRequest<{ connection: RpaConnection; replaced: boolean }>(`${PREFIX}/connection`, { method: 'PUT', body: JSON.stringify({ url, key }) }),
   /** Asks the platform whether it still accepts the saved key. A refusal is the answer, not an error. */
   refreshConnection: () => apiRequest<RpaConnection>(`${PREFIX}/connection/refresh`, { method: 'POST' }),
+  /** Asks the platform anew each time. Needs a saved connection. */
+  systems: () => apiRequest<RpaSystems>(`${PREFIX}/systems`),
+  /** Kept on this installation; the platform is not asked. */
+  setPicked: (code: string, picked: boolean) =>
+    apiRequest<{ code: string; picked: boolean }>(`${PREFIX}/systems/${encodeURIComponent(code)}/picked`, { method: 'PUT', body: JSON.stringify({ picked }) }),
+  /** Takes the place of what was saved for this system. */
+  saveParams: (code: string, values: Record<string, string>) =>
+    apiRequest<{ code: string; values: Record<string, string> }>(`${PREFIX}/systems/${encodeURIComponent(code)}/params`, { method: 'PUT', body: JSON.stringify({ values }) }),
 }
 
 /**

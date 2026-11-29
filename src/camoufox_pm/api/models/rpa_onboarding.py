@@ -1,4 +1,6 @@
-"""API models for the connection to the RPA platform."""
+"""API models for the connection to the RPA platform and for its systems."""
+
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -36,3 +38,63 @@ class ConnectionRequest(BaseModel):
 class ConnectionSavedData(BaseModel):
     connection: ConnectionData
     replaced: bool = Field(..., description="Another address or key was saved before")
+
+
+class SystemParam(BaseModel):
+    """A parameter a system asks for, as a field a form can show."""
+
+    key: str
+    label: str = Field(..., description="The platform's own title for it, or the key")
+    type: Literal["text", "number", "select"]
+    required: bool
+    options: list[str] | None = Field(default=None, description="For a select")
+    hint: str | None = Field(default=None, description="The platform's own description of it")
+
+
+class SystemData(BaseModel):
+    """A system of the RPA platform that accounts can be onboarded to."""
+
+    code: str
+    name: str = Field(..., description="As the platform's system management calls it")
+    version: str = Field(..., description="The version that has the two onboarding flows")
+    open: bool = Field(
+        ...,
+        description="Whether the platform has it open. Opening and closing is done on the platform",
+    )
+    params: list[SystemParam]
+    params_supported: bool = Field(
+        ...,
+        description="False when the system asks for a parameter this app cannot show yet",
+    )
+    picked: bool = Field(..., description="Ticked on this installation, to be onboarded to")
+    values: dict[str, str] = Field(..., description="What is filled in for it on this installation")
+
+
+class SystemsData(BaseModel):
+    connection: ConnectionData
+    systems: list[SystemData]
+    problem: str | None = Field(
+        default=None,
+        description=(
+            "Why the systems could not be read: `rpa_key_refused`, `rpa_unavailable` or "
+            "`rpa_response_invalid`. The list is then empty"
+        ),
+    )
+
+
+class PickedRequest(BaseModel):
+    picked: bool
+
+
+class PickedData(BaseModel):
+    code: str
+    picked: bool
+
+
+class ParamsRequest(BaseModel):
+    values: dict[str, str] = Field(..., max_length=50)
+
+
+class ParamsData(BaseModel):
+    code: str
+    values: dict[str, str]

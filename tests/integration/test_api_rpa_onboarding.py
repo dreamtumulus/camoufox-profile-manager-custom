@@ -274,6 +274,200 @@ async def test_a_refresh_that_cannot_be_answered_changes_nothing(client, remote,
     assert await connection_of(client) == before, "an unreachable platform has not refused the key"
 
 
+# --- the systems -----------------------------------------------------------------
+
+
+async def systems_of(client):
+    response = await client.get(f"{BASE}/systems")
+    assert response.status_code == 200
+    return response.json()
+
+
+async def test_systems_cannot_be_read_before_a_connection_is_saved(client, remote):
+    response = await client.get(f"{BASE}/systems")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_connection_missing"
+    assert remote.asked == []
+
+
+async def test_the_platforms_systems_come_with_what_is_kept_here(client, remote):
+    await save(client)
+
+    answer = await systems_of(client)
+
+    assert answer["problem"] is None
+    assert answer["connection"]["saved"] is True and answer["connection"]["refused"] is False
+    assert answer["systems"] == [
+        {"code": "iwz", "name": "ClaudeGateway", "version": "v1", "open": True, "params": [],
+         "params_supported": True, "picked": False, "values": {}},
+    ]  # fmt: skip
+    assert KEY not in str(answer)
+
+
+async def test_the_systems_are_read_anew_each_time(client, remote):
+    await save(client)
+    assert (await systems_of(client))["systems"][0]["open"] is True
+
+    remote.sessions["iwz"] = ("stopped", "v1")
+    assert (await systems_of(client))["systems"][0]["open"] is False
+
+    remote.add_system("oneday", "1DayAPI")
+    assert [item["code"] for item in (await systems_of(client))["systems"]] == ["iwz", "oneday"]
+
+
+async def test_a_system_is_ticked_and_stays_ticked(client, remote):
+    await save(client)
+
+    response = await client.put(f"{BASE}/systems/iwz/picked", json={"picked": True})
+
+    assert response.status_code == 200
+    assert response.json() == {"code": "iwz", "picked": True}
+    assert (await systems_of(client))["systems"][0]["picked"] is True
+    await client.put(f"{BASE}/systems/iwz/picked", json={"picked": False})
+    assert (await systems_of(client))["systems"][0]["picked"] is False
+
+
+async def test_ticking_asks_the_platform_nothing(client, remote):
+    await save(client)
+    asked = len(remote.asked)
+
+    await client.put(f"{BASE}/systems/iwz/picked", json={"picked": True})
+    await client.put(f"{BASE}/systems/iwz/params", json={"values": {"note": "x"}})
+
+    assert len(remote.asked) == asked
+
+
+async def test_a_tick_outlasts_the_platform_closing_the_system_or_losing_it(client, remote):
+    await save(client)
+    await client.put(f"{BASE}/systems/iwz/picked", json={"picked": True})
+
+    remote.sessions.clear()
+    closed = (await systems_of(client))["systems"][0]
+    assert (closed["open"], closed["picked"]) == (False, True)
+
+    del remote.configured["iwz"]
+    assert (await systems_of(client))["systems"] == []
+
+    remote.configured["iwz"] = rpa.configured("ClaudeGateway")
+    remote.sessions["iwz"] = ("ready", "v1")
+    back = (await systems_of(client))["systems"][0]
+    assert (back["open"], back["picked"]) == (True, True)
+
+
+async def test_a_system_that_appears_later_is_not_ticked(client, remote):
+    await save(client)
+    await client.put(f"{BASE}/systems/iwz/picked", json={"picked": True})
+    remote.add_system("oneday", "1DayAPI")
+
+    found = {item["code"]: item["picked"] for item in (await systems_of(client))["systems"]}
+
+    assert found == {"iwz": True, "oneday": False}
+
+
+async def test_what_is_filled_in_for_a_system_is_kept_and_comes_back(client, remote):
+    await save(client)
+    remote.add_system(
+        "oneday",
+        "1DayAPI",
+        schema={
+            "type": "object",
+            "required": ["node"],
+            "properties": {"node": {"enum": ["worker-01", "worker-02"], "type": "string"}},
+        },
+    )
+
+    response = await client.put(
+        f"{BASE}/systems/oneday/params", json={"values": {"node": "worker-02", "note": "第一批"}}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"code": "oneday", "values": {"node": "worker-02", "note": "第一批"}}
+    by_code = {item["code"]: item for item in (await systems_of(client))["systems"]}
+    assert by_code["oneday"]["values"] == {"node": "worker-02", "note": "第一批"}
+    assert by_code["oneday"]["params"][0]["options"] == ["worker-01", "worker-02"]
+    assert by_code["iwz"]["values"] == {}, "each system has its own"
+
+
+@pytest.mark.parametrize("code", ["IWZ", "1dayapi", "a-b", "x" * 65, "a.b"])
+async def test_what_is_not_a_system_code_is_refused(client, remote, code):
+    await save(client)
+
+    picked = await client.put(f"{BASE}/systems/{code}/picked", json={"picked": True})
+    params = await client.put(f"{BASE}/systems/{code}/params", json={"values": {}})
+
+    assert picked.status_code == 422 and params.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"k" * 101: "v"}, {"note": "v" * 2001}, {"": "v"}, {f"k{n}": "v" for n in range(51)}],
+)
+async def test_what_is_too_long_to_keep_is_refused(client, remote, values):
+    await save(client)
+
+    response = await client.put(f"{BASE}/systems/iwz/params", json={"values": values})
+
+    assert response.status_code == 422
+    assert (await systems_of(client))["systems"][0]["values"] == {}
+
+
+async def test_a_refused_key_is_the_answer_and_is_noted_on_the_connection(client, remote):
+    await save(client)
+    remote.disabled.add(KEY)
+
+    answer = await systems_of(client)
+
+    assert answer["problem"] == "rpa_key_refused"
+    assert answer["systems"] == []
+    assert answer["connection"]["refused"] is True
+    assert (await connection_of(client))["refused"] is True
+
+
+async def test_systems_read_again_with_an_accepted_key_clear_the_refusal(client, remote):
+    await save(client)
+    remote.disabled.add(KEY)
+    await systems_of(client)
+    remote.disabled.clear()
+
+    answer = await systems_of(client)
+
+    assert answer["problem"] is None
+    assert answer["connection"]["refused"] is False
+    assert answer["connection"]["key_name"] == "Desk one", "what it was called is kept"
+    assert [item["code"] for item in answer["systems"]] == ["iwz"]
+
+
+@pytest.mark.parametrize(
+    ("failing", "problem"), [("down", "rpa_unavailable"), ("malformed", "rpa_response_invalid")]
+)
+async def test_a_platform_that_cannot_answer_is_said_and_refuses_nothing(
+    client, remote, failing, problem
+):
+    await save(client)
+    before = await connection_of(client)
+    if failing == "down":
+        remote.down = True
+    else:
+        remote.answer = httpx.Response(200, text="<html>maintenance</html>")
+
+    answer = await systems_of(client)
+
+    assert answer["problem"] == problem
+    assert answer["systems"] == []
+    assert answer["connection"] == before
+    assert await connection_of(client) == before
+
+
+async def test_one_read_the_platform_cannot_answer_gives_no_systems_at_all(client, remote):
+    await save(client)
+    remote.unavailable = "/api/sessions"
+
+    answer = await systems_of(client)
+
+    assert (answer["problem"], answer["systems"]) == ("rpa_unavailable", [])
+
+
 # --- who may ---------------------------------------------------------------------
 
 
@@ -298,6 +492,9 @@ async def test_a_viewer_has_no_business_with_the_key(client, remote, monkeypatch
         ("get", "connection", {}),
         ("put", "connection", {"json": {"url": URL, "key": SECOND}}),
         ("post", "connection/refresh", {}),
+        ("get", "systems", {}),
+        ("put", "systems/iwz/picked", {"json": {"picked": True}}),
+        ("put", "systems/iwz/params", {"json": {"values": {"note": "x"}}}),
     ):
         response = await getattr(client, method)(f"{BASE}/{path}", **body)
         assert response.status_code == 403, f"{method} {path}"
@@ -310,6 +507,11 @@ async def test_an_operator_saves_and_refreshes_the_connection(client, remote, mo
     assert (await save(client)).status_code == 200
     assert (await client.post(f"{BASE}/connection/refresh")).status_code == 200
     assert (await connection_of(client))["key_name"] == "Desk one"
+    assert (
+        await client.put(f"{BASE}/systems/iwz/picked", json={"picked": True})
+    ).status_code == 200
+    assert (await client.put(f"{BASE}/systems/iwz/params", json={"values": {}})).status_code == 200
+    assert [item["picked"] for item in (await systems_of(client))["systems"]] == [True]
 
 
 async def test_the_unversioned_prefix_serves_the_same_routes(client, remote):

@@ -269,3 +269,246 @@ async def test_a_refused_key_stays_until_it_is_accepted_again(store, secret_key)
     store.accepted("Desk one, renamed")
     saved = store.saved()
     assert saved.refused_at is None and saved.key_name == "Desk one, renamed"
+
+
+# --- what a flow asks for ------------------------------------------------------
+
+
+def test_a_flow_that_declares_nothing_asks_for_nothing():
+    assert platform.params_of(None) == ([], True)
+    assert platform.params_of(rpa.EMPTY_SCHEMA) == ([], True)
+
+
+def test_text_numbers_and_fixed_choices_become_fields():
+    schema = {
+        "type": "object",
+        "required": ["node"],
+        "properties": {
+            "node": {"title": "Exit node", "enum": ["worker-01", "worker-02"], "type": "string"},
+            "limit": {"type": "integer", "description": "Leave empty for the default"},
+            "ratio": {"type": "number"},
+            "note": {
+                "anyOf": [{"type": "string"}, {"type": "null"}],
+                "title": "Note",
+                "default": None,
+            },
+        },
+    }
+
+    fields, supported = platform.params_of(schema)
+
+    assert supported is True
+    assert fields == [
+        {"key": "node", "label": "Exit node", "type": "select", "required": True,
+         "options": ["worker-01", "worker-02"], "hint": None},
+        {"key": "limit", "label": "limit", "type": "number", "required": False,
+         "options": None, "hint": "Leave empty for the default"},
+        {"key": "ratio", "label": "ratio", "type": "number", "required": False,
+         "options": None, "hint": None},
+        {"key": "note", "label": "Note", "type": "text", "required": False,
+         "options": None, "hint": None},
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"type": "object"},
+        {"type": "array", "items": {"type": "string"}},
+        {"type": "boolean"},
+        {"type": "string", "secret": True},
+        {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+        {},
+        "not a schema",
+    ],
+)
+def test_what_a_form_cannot_show_yet_is_said_not_dropped_in_silence(field):
+    schema = {"type": "object", "properties": {"name": {"type": "string"}, "odd": field}}
+
+    fields, supported = platform.params_of(schema)
+
+    assert supported is False
+    assert [item["key"] for item in fields] == ["name"]
+
+
+@pytest.mark.parametrize("schema", ["text", ["a"], {"properties": "none"}])
+def test_a_schema_that_is_not_one_is_not_supported(schema):
+    assert platform.params_of(schema) == ([], False)
+
+
+# --- the platform's systems ----------------------------------------------------
+
+
+async def test_the_platform_as_it_is_today_has_one_system_to_onboard_to(remote):
+    systems = await platform.read_systems(URL, KEY)
+
+    assert systems == [
+        {"code": "iwz", "name": "ClaudeGateway", "version": "v1", "open": True,
+         "params": [], "params_supported": True},
+    ]  # fmt: skip
+    # The demo system has neither flow, so nothing more is asked about it.
+    assert remote.paths() == [
+        "/api/systems",
+        "/api/admin/systems",
+        "/api/sessions",
+        "/api/systems/iwz/versions/v1/flows/get_auth_link",
+    ]
+    assert {key for _method, _url, key in remote.asked} == {KEY}
+    assert all(KEY not in url for _method, url, _key in remote.asked)
+
+
+async def test_another_system_with_both_flows_appears_by_itself(remote):
+    remote.add_system(
+        "oneday",
+        "1DayAPI",
+        schema={"type": "object", "required": ["node"], "properties": {"node": {"type": "string"}}},
+    )
+
+    systems = await platform.read_systems(URL, KEY)
+
+    assert [item["code"] for item in systems] == ["iwz", "oneday"]
+    assert systems[1]["name"] == "1DayAPI"
+    assert [item["key"] for item in systems[1]["params"]] == ["node"]
+    assert systems[1]["params"][0]["required"] is True
+
+
+async def test_a_system_with_only_one_of_the_flows_is_not_listed(remote):
+    remote.plugins["iwz"] = {"v1": ["get_auth_link"]}
+
+    assert await platform.read_systems(URL, KEY) == []
+
+
+@pytest.mark.parametrize("flag", ["enabled", "plugin_found", "session_supported"])
+async def test_a_system_the_platform_cannot_run_is_not_listed(remote, flag):
+    remote.configured["iwz"][flag] = False
+
+    assert await platform.read_systems(URL, KEY) == []
+
+
+async def test_a_system_that_is_not_configured_on_the_platform_is_not_listed(remote):
+    del remote.configured["iwz"]
+
+    assert await platform.read_systems(URL, KEY) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "is_open"),
+    [
+        ("ready", True),
+        ("busy", True),
+        ("recovering", True),
+        ("starting", False),
+        ("stopping", False),
+        ("stopped", False),
+        ("start_failed", False),
+        ("broken", False),
+    ],
+)
+async def test_a_system_is_open_while_its_session_takes_calls(remote, status, is_open):
+    remote.sessions["iwz"] = (status, "v1")
+
+    assert (await platform.read_systems(URL, KEY))[0]["open"] is is_open
+
+
+async def test_a_system_without_a_session_is_listed_and_not_open(remote):
+    remote.sessions.clear()
+
+    systems = await platform.read_systems(URL, KEY)
+
+    assert [(item["code"], item["open"]) for item in systems] == [("iwz", False)]
+
+
+async def test_a_session_of_another_version_does_not_open_the_system(remote):
+    remote.sessions["iwz"] = ("ready", "v0")
+
+    assert (await platform.read_systems(URL, KEY))[0]["open"] is False
+
+
+async def test_a_system_without_a_name_goes_by_its_code(remote):
+    remote.configured["iwz"]["name"] = "  "
+
+    assert (await platform.read_systems(URL, KEY))[0]["name"] == "iwz"
+
+
+async def test_a_parameter_that_cannot_be_shown_marks_the_system(remote):
+    remote.schemas["iwz"] = {"type": "object", "properties": {"rules": {"type": "array"}}}
+
+    systems = await platform.read_systems(URL, KEY)
+
+    assert systems[0]["params"] == [] and systems[0]["params_supported"] is False
+
+
+async def test_reading_systems_with_a_refused_key_is_a_refusal(remote):
+    remote.disabled.add(KEY)
+
+    with pytest.raises(platform.KeyRefused):
+        await platform.read_systems(URL, KEY)
+
+
+async def test_reading_systems_from_a_platform_that_is_down_is_unavailable(remote):
+    remote.down = True
+
+    with pytest.raises(OnboardingError) as caught:
+        await platform.read_systems(URL, KEY)
+
+    assert (caught.value.status_code, caught.value.code) == (503, "rpa_unavailable")
+
+
+@pytest.mark.parametrize("path", ["/api/systems", "/api/admin/systems", "/api/sessions"])
+async def test_one_read_the_platform_cannot_answer_fails_the_whole(remote, path):
+    remote.unavailable = path
+
+    with pytest.raises(OnboardingError) as caught:
+        await platform.read_systems(URL, KEY)
+
+    assert caught.value.code == "rpa_unavailable", "half a list would pass for the whole"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, json={"systems": "none"}),
+        httpx.Response(200, json={"systems": ["iwz"]}),
+        httpx.Response(200, json={"other": []}),
+        httpx.Response(404, json={"detail": "Not Found"}),
+    ],
+)
+async def test_systems_that_do_not_come_as_the_platform_gives_them_are_not_taken(remote, answer):
+    remote.answer = answer
+
+    with pytest.raises(OnboardingError) as caught:
+        await platform.read_systems(URL, KEY)
+
+    assert caught.value.code == "rpa_response_invalid"
+
+
+# --- what is ticked and filled in ----------------------------------------------
+
+
+async def test_nothing_is_ticked_or_filled_in_at_first(store):
+    assert store.picked() == set()
+    assert store.values() == {}
+
+
+async def test_ticks_are_kept_by_system(store):
+    store.set_picked("iwz", True)
+    store.set_picked("oneday", True)
+    store.set_picked("iwz", True)
+
+    assert store.picked() == {"iwz", "oneday"}
+
+    store.set_picked("iwz", False)
+    store.set_picked("never", False)
+
+    assert store.picked() == {"oneday"}
+
+
+async def test_what_is_filled_in_is_kept_by_system_and_replaced_whole(store):
+    store.save_values("oneday", {"node": "worker-01", "note": "第一批"})
+    store.save_values("iwz", {})
+
+    assert store.values() == {"oneday": {"node": "worker-01", "note": "第一批"}, "iwz": {}}
+
+    store.save_values("oneday", {"node": "worker-02"})
+
+    assert store.values()["oneday"] == {"node": "worker-02"}

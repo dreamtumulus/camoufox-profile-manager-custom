@@ -783,9 +783,10 @@ records `create_onboard_authorization`, `submit_onboard_code` and
 ## RPA platform connection
 
 The address and key of the RPA platform that the RPA onboarding page works
-with. So far these routes only keep the two and ask the platform whether it
-accepts the key; nothing here reads the platform's systems or onboards an
-account yet. Administrators and operators may call them; a viewer gets `403`.
+with. These routes keep the two and ask the platform whether it accepts the
+key; the systems it offers are read by the routes of the next section. Nothing
+here onboards an account yet. Administrators and operators may call them; a
+viewer gets `403`.
 
 ```http
 GET  /api/v1/rpa-onboarding/connection           the saved address, and the key masked
@@ -831,6 +832,72 @@ learned and does not ask the platform.
 
 Saving and replacing are recorded in the audit log, without the address or the
 key.
+
+## RPA platform systems
+
+The systems of the RPA platform that accounts can be onboarded to, and what
+this installation keeps for each: whether it is ticked, and what is filled in
+for it. Administrators and operators may call these; a viewer gets `403`.
+
+```http
+GET /api/v1/rpa-onboarding/systems                  the platform's systems, as it has them now
+PUT /api/v1/rpa-onboarding/systems/{code}/picked    {"picked": true}: tick or untick one
+PUT /api/v1/rpa-onboarding/systems/{code}/params    {"values": {"node": "worker-01"}}: what is filled in for one
+```
+
+**`GET`** asks the platform each time it is called and keeps nothing of the
+answer; nothing here asks on its own. It only reads: which systems can be
+onboarded to is opened and closed on the platform. `409`
+(`rpa_connection_missing`) when no address and key are saved. A system is
+listed when all of these hold on the platform:
+
+- one of its versions has both flows, `get_auth_link` and `submit_auth_code`;
+- it is in the platform's system management, enabled, with its plugin found;
+- it keeps a standing session.
+
+```json
+{
+  "connection": {"saved": true, "url": "http://127.0.0.1:18000", "refused": false},
+  "systems": [
+    {
+      "code": "iwz",
+      "name": "ClaudeGateway",
+      "version": "v1",
+      "open": true,
+      "params": [],
+      "params_supported": true,
+      "picked": true,
+      "values": {}
+    }
+  ],
+  "problem": null
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | The version that has the two flows. |
+| `open` | The platform has the system open now: its session, for that version, is `ready`, `busy` or `recovering`. |
+| `params` | What `get_auth_link` asks for, as fields a form can show: `key`, `label` and `hint` in the platform's own words, `type` (`text`, `number` or `select`), `required`, and `options` for a `select`. |
+| `params_supported` | `false` when the flow asks for something a form cannot show yet (an object, a list, a yes-or-no, a secret); such a system is not to be onboarded to from here. |
+| `picked`, `values` | What this installation keeps for the system. |
+
+When the platform cannot be read, the answer is still `200`: `systems` is
+empty and `problem` is `rpa_key_refused`, `rpa_unavailable` or
+`rpa_response_invalid`, meaning as in the section above. A refused key is also
+noted on `connection`, as `POST /connection/refresh` would note it, and a
+platform that answers again for a key it had refused clears that note.
+
+**The two `PUT`s** keep their value on this installation and do not ask the
+platform, so a tick and what is filled in stay while the platform has the
+system closed or away, and count again when it is back. `code` is a system's
+code in lower case, a letter first, then letters, digits and `_`, at most 64
+(`422` otherwise). `params` takes the place of what was saved for the system,
+and saves it finished or not: whether a required parameter is still missing is
+judged when an account is onboarded. At most 50 values; `422`
+(`rpa_params_invalid`) for a name or a value that is too long. Nothing a
+system's flow marks as secret is ever asked for here, so nothing kept by
+`params` is a secret.
 
 ## Bulk editing
 

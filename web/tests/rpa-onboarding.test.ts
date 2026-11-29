@@ -4,8 +4,10 @@ import test from 'node:test'
 import { ApiRequestError } from '../src/lib/api'
 import { catalogs } from '../src/lib/i18n'
 import {
+  FIXED_SETTINGS,
   RECORDS_PAGE,
   RPA_TEXTS,
+  SYSTEMS_PROBLEMS,
   addressProblem,
   canPick,
   chosenSystems,
@@ -21,15 +23,21 @@ import {
   type ScopeRow,
 } from '../src/lib/rpa-onboarding'
 import { CONNECTION_ERRORS, connectionErrorSaid } from '../src/lib/rpa-onboarding-api'
-import { SAMPLE_GROUPS, SAMPLE_PICKED, SAMPLE_RECORDS, SAMPLE_ROWS, SAMPLE_SYSTEMS } from '../src/lib/rpa-onboarding-sample'
+import { SAMPLE_GROUPS, SAMPLE_RECORDS, SAMPLE_ROWS } from '../src/lib/rpa-onboarding-sample'
 
 const connected: RpaConnection = { saved: true, refused: false }
 const refused: RpaConnection = { saved: true, refused: true }
 const unsaved: RpaConnection = { saved: false, refused: false }
 
-const system = (code: string, values: Partial<RpaSystem> = {}): RpaSystem => ({ code, name: code.toUpperCase(), open: true, queued: 0, params: [], fixed: [], ...values })
+const system = (code: string, values: Partial<RpaSystem> = {}): RpaSystem => ({ code, name: code.toUpperCase(), open: true, params: [], params_supported: true, ...values })
 const gateway = system('gw')
-const withParams = system('np', { params: [{ key: 'node', label: 'Exit node', type: 'select', required: true, options: ['a'] }, { key: 'note', label: 'Notes', type: 'text' }] })
+const withParams = system('np', {
+  params: [
+    { key: 'node', label: 'Exit node', type: 'select', required: true, options: ['a'], hint: null },
+    { key: 'note', label: 'Notes', type: 'text', required: false, options: null, hint: null },
+  ],
+})
+const unshowable = system('un', { params_supported: false })
 const closed = system('cl', { open: false })
 const row = (onboarded: string[] = []): ScopeRow => ({ profile_id: 'p', group: 'g', name: 'P', email: 'p@example.test', exit_ip: null, onboarded })
 
@@ -69,6 +77,11 @@ test('a system can be ticked only while the platform has it open and its state c
   assert.equal(canPick(connected, closed), false)
   assert.equal(canPick(refused, gateway), false)
   assert.equal(canPick(unsaved, gateway), false)
+})
+
+test('a system that asks for a parameter the page cannot show is not onboarded to', () => {
+  assert.equal(canPick(connected, unshowable), false)
+  assert.deepEqual(chosenSystems(connected, [gateway, unshowable], new Set(['gw', 'un'])).map(item => item.code), ['gw'])
 })
 
 test('the systems to onboard to are the ticked ones the platform has open', () => {
@@ -139,6 +152,21 @@ test('what a row says when no system is listed follows the connection', () => {
   assert.equal(nothingChosen(connected), 'No system chosen yet')
 })
 
+test('systems that could not be read are not taken for none being chosen', () => {
+  assert.equal(nothingChosen(connected, true), 'The systems could not be read')
+  assert.deepEqual(rowAction(row(), connected, [], {}, true), { enabled: false, reason: 'systems_unread' })
+  // What is wrong with the connection is said first.
+  assert.equal(nothingChosen(refused, true), 'Key invalid, systems unknown')
+  assert.equal(nothingChosen(unsaved, true), 'Shown once the RPA platform is connected')
+})
+
+test('what the platform fixes is written by hand for ClaudeGateway and for no other system', () => {
+  assert.deepEqual(Object.keys(FIXED_SETTINGS), ['iwz'])
+  assert.deepEqual(FIXED_SETTINGS.iwz.map(item => item.label), ['Authentication', 'Outbound proxy', 'Template', 'Group', 'Account name'])
+  assert.equal(FIXED_SETTINGS.iwz[0].value, 'OAuth + Anthropic')
+  assert.equal(FIXED_SETTINGS.oneday, undefined)
+})
+
 test('the records are shown a hundred at a time', () => {
   const records = Array.from({ length: 254 }, (_, index) => index)
   assert.deepEqual(recordsShown(records, RECORDS_PAGE), { rows: records.slice(0, 100), left: 154, next: 100 })
@@ -149,15 +177,14 @@ test('the records are shown a hundred at a time', () => {
 })
 
 test('the sample data is consistent, and none of it could be mistaken for a real account', () => {
-  const systems = new Set(SAMPLE_SYSTEMS.map(item => item.code))
   const groups = new Set(SAMPLE_GROUPS.map(item => item.id))
-  for (const code of SAMPLE_PICKED) assert.ok(systems.has(code))
   for (const item of SAMPLE_ROWS) {
     assert.ok(groups.has(item.group))
     assert.ok(item.email.endsWith('@example.test'), item.email)
     // Documentation address blocks only.
     assert.ok(item.exit_ip === null || /^(203\.0\.113|198\.51\.100)\.\d+$/.test(item.exit_ip), String(item.exit_ip))
-    for (const code of item.onboarded) assert.ok(systems.has(code))
+    // Only the one system the platform has today.
+    for (const code of item.onboarded) assert.equal(code, 'iwz')
   }
   for (const group of SAMPLE_GROUPS) assert.equal(SAMPLE_ROWS.filter(item => item.group === group.id).length, group.size)
   assert.ok(SAMPLE_RECORDS.length > 2 * RECORDS_PAGE)
@@ -165,17 +192,13 @@ test('the sample data is consistent, and none of it could be mistaken for a real
   const times = SAMPLE_RECORDS.map(item => item.at)
   assert.deepEqual(times, [...times].sort().reverse())
   for (const item of SAMPLE_RECORDS) {
-    assert.ok(systems.has(item.system))
+    assert.equal(item.system, 'iwz')
     assert.ok(item.email.endsWith('@example.test'))
   }
 })
 
-test('every message this page takes from data or from its rules is in every catalog', () => {
-  const sample = SAMPLE_SYSTEMS.flatMap(item => [
-    ...item.params.flatMap(param => [param.label, ...(param.hint ? [param.hint] : [])]),
-    ...item.fixed.flatMap(fixed => [fixed.label, ...(fixed.literal ? [] : [fixed.value])]),
-  ])
+test('every message this page takes from its rules is in every catalog', () => {
   for (const [locale, catalog] of Object.entries(catalogs)) {
-    for (const message of [...RPA_TEXTS, ...Object.values(CONNECTION_ERRORS), ...sample]) assert.ok(Object.hasOwn(catalog, message), `${locale}: ${message}`)
+    for (const message of [...RPA_TEXTS, ...Object.values(CONNECTION_ERRORS), ...Object.values(SYSTEMS_PROBLEMS)]) assert.ok(Object.hasOwn(catalog, message), `${locale}: ${message}`)
   }
 })

@@ -1,9 +1,11 @@
-"""What the RPA onboarding page keeps between visits: the platform's address and a key.
+"""What the RPA onboarding page keeps between visits.
 
-One row in a table of its own rather than keys in `app_settings`: the key is a
+The platform's address and a key, which systems are ticked, and what is filled
+in for each. The address and key are one row in a table of its own rather than keys in `app_settings`: the key is a
 credential, and nothing that lists settings should ever come across it.
 """
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,6 +29,21 @@ def initialize_tables(connection: sqlite3.Connection) -> None:
             key_name TEXT,
             read_at TIMESTAMP NOT NULL,
             refused_at TIMESTAMP
+        )
+    """)
+    # A tick is kept whether or not the platform has the system just now: one it
+    # closes, or that goes away for a while, comes back ticked.
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS rpa_onboarding_picked (
+            code TEXT PRIMARY KEY,
+            picked_at TIMESTAMP NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS rpa_onboarding_params (
+            code TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TIMESTAMP NOT NULL
         )
     """)
 
@@ -112,4 +129,46 @@ class RpaStore:
         with self.connection:
             self.connection.execute(
                 "UPDATE rpa_onboarding_connection SET refused_at = ?", (_now(),)
+            )
+
+    # --- the systems chosen, and what is filled in for each -------------------------
+
+    def picked(self) -> set[str]:
+        """The codes of the systems ticked to onboard to."""
+        return {
+            str(row["code"])
+            for row in self.connection.execute("SELECT code FROM rpa_onboarding_picked")
+        }
+
+    def set_picked(self, code: str, picked: bool) -> None:
+        with self.connection:
+            if picked:
+                self.connection.execute(
+                    "INSERT INTO rpa_onboarding_picked (code, picked_at) VALUES (?, ?) "
+                    "ON CONFLICT(code) DO NOTHING",
+                    (code, _now()),
+                )
+            else:
+                self.connection.execute("DELETE FROM rpa_onboarding_picked WHERE code = ?", (code,))
+
+    def values(self) -> dict[str, dict[str, str]]:
+        """What is filled in for every system: { system: { parameter: value } }."""
+        found: dict[str, dict[str, str]] = {}
+        for row in self.connection.execute("SELECT code, value FROM rpa_onboarding_params"):
+            try:
+                value = json.loads(row["value"])
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                found[str(row["code"])] = {str(k): str(v) for k, v in value.items()}
+        return found
+
+    def save_values(self, code: str, values: dict[str, str]) -> None:
+        """Keep what is filled in for one system, in place of what was."""
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO rpa_onboarding_params (code, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(code) DO UPDATE SET value = excluded.value, "
+                "updated_at = excluded.updated_at",
+                (code, json.dumps(values, ensure_ascii=False), _now()),
             )

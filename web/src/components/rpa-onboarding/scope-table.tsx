@@ -28,6 +28,7 @@ export function ScopeTable({
   rows,
   chosen,
   values,
+  unread,
   onGroup,
   onOnboard,
 }: {
@@ -38,6 +39,8 @@ export function ScopeTable({
   /** The systems to onboard to now: ticked, and open on the platform. */
   chosen: RpaSystem[]
   values: ParamValues
+  /** The platform's systems could not be read just now. */
+  unread: boolean
   onGroup: (group: string) => void
   onOnboard: (row: ScopeRow, systems: RpaSystem[]) => void
 }) {
@@ -85,7 +88,7 @@ export function ScopeTable({
             <tr><td colSpan={4} className="px-2 py-5 text-center text-ink-dim">{t('No profile can be onboarded. Put profiles in a group and import their email addresses, then come back.')}</td></tr>
           )}
           {rows.map(row => {
-            const action = rowAction(row, connection, chosen, values)
+            const action = rowAction(row, connection, chosen, values, unread)
             const why = action.enabled
               ? t('Will onboard to: {systems}', { systems: action.systems.map(system => system.name).join(', ') })
               : action.reason === 'params_missing'
@@ -102,7 +105,7 @@ export function ScopeTable({
                   <div className="mt-0.5 text-[11px] text-ink-dim">{t('proxy assigned by the platform')}</div>
                 </td>
                 <td className="px-2 py-2.5 align-top">
-                  {chosen.length === 0 && <span className="text-ink-dim">{t(nothingChosen(connection))}</span>}
+                  {chosen.length === 0 && <span className="text-ink-dim">{t(nothingChosen(connection, unread))}</span>}
                   {chosen.map(system => (
                     <div key={system.code} className="flex flex-wrap gap-x-2.5 [&+&]:mt-1" data-system={system.code}>
                       <span className="text-ink-dim sm:min-w-[96px]">{system.name}</span>

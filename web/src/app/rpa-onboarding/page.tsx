@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Workflow } from 'lucide-react'
 
 import { EmptyState } from '@/components/empty-state'
@@ -11,8 +11,8 @@ import { ScopeTable } from '@/components/rpa-onboarding/scope-table'
 import { SystemPanels } from '@/components/rpa-onboarding/system-panels'
 import { useToast } from '@/components/toast'
 import { chosenSystems, defaultOpen, type ParamValues } from '@/lib/rpa-onboarding'
-import { connectionErrorSaid, rpaOnboardingAPI, type RpaConnection } from '@/lib/rpa-onboarding-api'
-import { SAMPLE_GROUPS, SAMPLE_PICKED, SAMPLE_RECORDS, SAMPLE_ROWS, SAMPLE_SYSTEMS } from '@/lib/rpa-onboarding-sample'
+import { connectionErrorSaid, rpaOnboardingAPI, type RpaConnection, type RpaSystem } from '@/lib/rpa-onboarding-api'
+import { SAMPLE_GROUPS, SAMPLE_RECORDS, SAMPLE_ROWS } from '@/lib/rpa-onboarding-sample'
 
 /** The server's codes for a failure in which the platform, not the form, had the last word. */
 const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_response_invalid'])
@@ -25,11 +25,12 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  * them; and the configuration scope with its profiles, whose heading carries
  * the button that opens the records in a drawer on the right.
  *
- * The first block is real: the address and key are kept by the server, which
- * asks the platform whether it accepts the key before saving and again on
- * Refresh. The rest is not connected yet. The systems, profiles and records
- * are sample data, what is ticked, opened, filled in or chosen lives only as
- * long as the page does, and onboarding a row says that it is not connected.
+ * The first two blocks are real. The address and key are kept by the server,
+ * which asks the platform whether it accepts the key before saving. The
+ * systems are the platform's own, read when the page is opened and again on
+ * Refresh, never in between; which are ticked and what is filled in for each
+ * is kept by the server. The third block is not connected yet: its profiles
+ * and the records are sample data, and onboarding a row says so.
  */
 export default function RpaOnboardingPage() {
   const { t } = useI18n()
@@ -37,21 +38,47 @@ export default function RpaOnboardingPage() {
   const [connection, setConnection] = useState<RpaConnection | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const systems = SAMPLE_SYSTEMS
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(SAMPLE_PICKED))
-  const [open, setOpen] = useState<string | null>(() => defaultOpen(SAMPLE_SYSTEMS))
+  // Null until they have been read once; `problem` says why there are none to show.
+  const [systems, setSystems] = useState<RpaSystem[] | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const [open, setOpen] = useState<string | null>(null)
   const [values, setValues] = useState<ParamValues>({})
   const [group, setGroup] = useState<string | null>(SAMPLE_GROUPS[0]?.id ?? null)
   const [records, setRecords] = useState(false)
+  // What is filled in, as of now: a field's blur saves what was typed up to that moment.
+  const valuesRef = useRef(values)
+  useEffect(() => { valuesRef.current = values }, [values])
+
+  /** Read the platform's systems, with what is ticked and filled in for each. */
+  const readSystems = useCallback(async () => {
+    try {
+      const answer = await rpaOnboardingAPI.systems()
+      // A key the platform refused while they were read is noted on the connection.
+      setConnection(answer.connection)
+      setSystems(answer.systems)
+      setProblem(answer.problem)
+      setPicked(new Set(answer.systems.filter(system => system.picked).map(system => system.code)))
+      setValues(Object.fromEntries(answer.systems.map(system => [system.code, system.values])))
+      // Keep the open panel when its system is still there; else open the first the platform has open.
+      setOpen(current => (current && answer.systems.some(system => system.code === current) ? current : defaultOpen(answer.systems)))
+    } catch {
+      // This app's own server did not answer; the platform was not the one to fail.
+      setSystems([])
+      setProblem('unread')
+    }
+  }, [])
 
   const load = useCallback(async () => {
     try {
       setError(null)
-      setConnection(await rpaOnboardingAPI.connection())
+      const saved = await rpaOnboardingAPI.connection()
+      setConnection(saved)
+      if (saved.saved) await readSystems()
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err))
     }
-  }, [])
+  }, [readSystems])
 
   useEffect(() => {
     // Clears the previous error synchronously before awaiting; see the note
@@ -77,11 +104,19 @@ export default function RpaOnboardingPage() {
     return told.known ? t(told.text) : told.text
   }
 
+  /** Ask the platform again: whether it still accepts the key, and what systems it has now. */
   async function refresh() {
     setRefreshing(true)
     try {
       // A key the platform no longer accepts comes back as `refused`, not as an error.
-      setConnection(await rpaOnboardingAPI.refreshConnection())
+      const checked = await rpaOnboardingAPI.refreshConnection()
+      setConnection(checked)
+      if (checked.refused) {
+        setSystems([])
+        setProblem('rpa_key_refused')
+      } else {
+        await readSystems()
+      }
     } catch (err) {
       toast('error', t('The connection was not refreshed'), said(err))
     } finally {
@@ -93,7 +128,6 @@ export default function RpaOnboardingPage() {
     const had = connection?.saved ?? false
     try {
       setConnection((await rpaOnboardingAPI.saveConnection(url, key)).connection)
-      return null
     } catch (err) {
       const told = connectionErrorSaid(err)
       if (!told.known) return told.text
@@ -103,16 +137,43 @@ export default function RpaOnboardingPage() {
         : ''
       return t(told.text) + kept
     }
+    // Another address is another platform, with systems of its own.
+    setSystems(null)
+    await readSystems()
+    return null
+  }
+
+  async function pick(system: string, on: boolean) {
+    const before = picked
+    const next = new Set(picked)
+    if (on) next.add(system)
+    else next.delete(system)
+    setPicked(next)
+    try {
+      await rpaOnboardingAPI.setPicked(system, on)
+    } catch (err) {
+      setPicked(before)
+      toast('error', t('The choice was not saved'), String(err instanceof Error ? err.message : err))
+    }
+  }
+
+  async function saveParams(system: string) {
+    try {
+      await rpaOnboardingAPI.saveParams(system, valuesRef.current[system] ?? {})
+    } catch (err) {
+      toast('error', t('The parameters were not saved'), String(err instanceof Error ? err.message : err))
+    }
   }
 
   const rows = SAMPLE_ROWS.filter(row => row.group === group)
-  const chosen = chosenSystems(connection, systems, picked)
+  const listed = systems ?? []
+  const chosen = chosenSystems(connection, listed, picked)
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
       <p className="rounded-md border border-dashed border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn" role="note" data-testid="rpa-sample-note">
-        {t('The connection to the RPA platform is real. The systems, profiles and records below are still sample data, and nothing here onboards an account yet.')}
+        {t('The connection and the systems are the RPA platform’s own. The profiles and records below are still sample data, and nothing here onboards an account yet.')}
       </p>
 
       <section aria-labelledby="rpa-block-connection">
@@ -125,19 +186,20 @@ export default function RpaOnboardingPage() {
         <SystemPanels
           connection={connection}
           systems={systems}
+          problem={problem}
           picked={picked}
           open={open}
           values={values}
           rows={rows}
-          onPick={(system, on) => {
-            const next = new Set(picked)
-            if (on) next.add(system)
-            else next.delete(system)
-            setPicked(next)
-          }}
+          onPick={pick}
           // Opening one closes the other; pressing the open one closes it.
           onToggle={system => setOpen(open === system ? null : system)}
-          onParam={(system, key, value) => setValues({ ...values, [system]: { ...values[system], [key]: value } })}
+          onParam={(system, key, value) => {
+            const next = { ...values, [system]: { ...values[system], [key]: value } }
+            valuesRef.current = next
+            setValues(next)
+          }}
+          onParamSave={saveParams}
         />
       </section>
 
@@ -154,12 +216,13 @@ export default function RpaOnboardingPage() {
           rows={rows}
           chosen={chosen}
           values={values}
+          unread={problem !== null || systems === null}
           onGroup={setGroup}
           onOnboard={() => toast('info', t('Not connected yet'), t('Onboarding is not connected yet: this does nothing for now.'))}
         />
       </section>
 
-      <RecordsDrawer open={records} records={SAMPLE_RECORDS} systems={systems} onClose={() => setRecords(false)} />
+      <RecordsDrawer open={records} records={SAMPLE_RECORDS} systems={listed} onClose={() => setRecords(false)} />
     </div>
   )
 }
