@@ -307,11 +307,13 @@ class DatabaseManager:
         from .auto_onboarding.store import initialize_tables as initialize_auto_onboarding
         from .extension_library import initialize_tables as initialize_extensions
         from .profile_templates import initialize_tables as initialize_templates
+        from .rpa_onboarding.store import initialize_tables as initialize_rpa_onboarding
         from .saved_filters import initialize_tables as initialize_saved_filters
         from .template_batches import initialize_tables as initialize_template_batches
 
         initialize_app_settings(self._connection)
         initialize_auto_onboarding(self._connection)
+        initialize_rpa_onboarding(self._connection)
         initialize_extensions(self._connection)
         initialize_templates(self._connection)
         initialize_saved_filters(self._connection)

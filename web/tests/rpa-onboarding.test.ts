@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { ApiRequestError } from '../src/lib/api'
 import { catalogs } from '../src/lib/i18n'
 import {
   RECORDS_PAGE,
@@ -13,28 +14,24 @@ import {
   keyProblem,
   missingParams,
   nothingChosen,
-  previewOf,
   recordsShown,
   rowAction,
   type RpaConnection,
   type RpaSystem,
   type ScopeRow,
 } from '../src/lib/rpa-onboarding'
+import { CONNECTION_ERRORS, connectionErrorSaid } from '../src/lib/rpa-onboarding-api'
 import { SAMPLE_GROUPS, SAMPLE_PICKED, SAMPLE_RECORDS, SAMPLE_ROWS, SAMPLE_SYSTEMS } from '../src/lib/rpa-onboarding-sample'
 
-const connected: RpaConnection = { saved: true, url: 'http://127.0.0.1:18000', preview: 'rpa_1a2b3c4d…Wx9z', refused: false }
-const refused: RpaConnection = { ...connected, refused: true }
-const unsaved: RpaConnection = { saved: false, url: '', preview: null, refused: false }
+const connected: RpaConnection = { saved: true, refused: false }
+const refused: RpaConnection = { saved: true, refused: true }
+const unsaved: RpaConnection = { saved: false, refused: false }
 
 const system = (code: string, values: Partial<RpaSystem> = {}): RpaSystem => ({ code, name: code.toUpperCase(), open: true, queued: 0, params: [], fixed: [], ...values })
 const gateway = system('gw')
 const withParams = system('np', { params: [{ key: 'node', label: 'Exit node', type: 'select', required: true, options: ['a'] }, { key: 'note', label: 'Notes', type: 'text' }] })
 const closed = system('cl', { open: false })
 const row = (onboarded: string[] = []): ScopeRow => ({ profile_id: 'p', group: 'g', name: 'P', email: 'p@example.test', exit_ip: null, onboarded })
-
-test('a key is previewed by its first twelve characters and its last four', () => {
-  assert.equal(previewOf('rpa_1a2b3c4d_abcdefghijklmnopWx9z'), 'rpa_1a2b3c4d…Wx9z')
-})
 
 test('only a platform on this computer may be reached without TLS', () => {
   assert.equal(addressProblem('http://127.0.0.1:18000'), null)
@@ -50,11 +47,21 @@ test('an address that is not a bare origin is refused', () => {
   }
 })
 
-test('a key is judged before anything is sent', () => {
+test('only what no key can be is refused before anything is sent', () => {
   assert.equal(keyProblem('  '), 'empty')
-  assert.equal(keyProblem('abc'), 'malformed')
   assert.equal(keyProblem('rpa_1a2b 3c4d'), 'malformed')
+  assert.equal(keyProblem('rpa_1a2b\n3c4d'), 'malformed')
   assert.equal(keyProblem(' rpa_1a2b3c4d_x '), null)
+  // The platform's initial key is whatever its administrator set: no prefix to hold it to.
+  assert.equal(keyProblem('5f2c9a71d3e84b06a1c7f09e2b4d6835'), null)
+})
+
+test('a failed save or refresh is said in the catalog’s words when its code is known', () => {
+  const refused = new ApiRequestError('The RPA platform refused the key: it is invalid or was disabled.', 409, 'rpa_key_refused')
+  assert.deepEqual(connectionErrorSaid(refused), { text: CONNECTION_ERRORS.rpa_key_refused, known: true })
+  assert.deepEqual(connectionErrorSaid(new ApiRequestError('boom', 500, 'something_else')), { text: 'boom', known: false })
+  assert.deepEqual(connectionErrorSaid(new ApiRequestError('no code', 500)), { text: 'no code', known: false })
+  assert.deepEqual(connectionErrorSaid(new TypeError('Failed to fetch')), { text: 'Failed to fetch', known: false })
 })
 
 test('a system can be ticked only while the platform has it open and its state can be read', () => {
@@ -169,6 +176,6 @@ test('every message this page takes from data or from its rules is in every cata
     ...item.fixed.flatMap(fixed => [fixed.label, ...(fixed.literal ? [] : [fixed.value])]),
   ])
   for (const [locale, catalog] of Object.entries(catalogs)) {
-    for (const message of [...RPA_TEXTS, ...sample]) assert.ok(Object.hasOwn(catalog, message), `${locale}: ${message}`)
+    for (const message of [...RPA_TEXTS, ...Object.values(CONNECTION_ERRORS), ...sample]) assert.ok(Object.hasOwn(catalog, message), `${locale}: ${message}`)
   }
 })

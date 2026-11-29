@@ -1,21 +1,15 @@
 /**
- * Sample data for the RPA onboarding page, until the page is connected.
+ * Sample data for the RPA onboarding page, for the parts that are not connected yet.
  *
- * The page is built ahead of its function: nothing here comes from the RPA
- * platform or from this installation's profiles, and no account in it exists.
+ * The connection to the platform is real. The systems, the profiles and the
+ * records are not: nothing here comes from the RPA platform or from this
+ * installation's profiles, and no account in it exists.
  * Addresses are documentation addresses and every email is under example.test.
  * When the server routes exist, the page reads them instead and this file goes.
  *
  * Every label and value that is a sentence is an English source string for the catalogs.
  */
-import type { OnboardingRecord, RpaConnection, RpaSystem, ScopeGroup, ScopeRow } from './rpa-onboarding'
-
-export const SAMPLE_CONNECTION: RpaConnection = {
-  saved: true,
-  url: 'http://127.0.0.1:18000',
-  preview: 'rpa_1a2b3c4d…Wx9z',
-  refused: false,
-}
+import type { OnboardingRecord, RpaSystem, ScopeGroup, ScopeRow } from './rpa-onboarding'
 
 export const SAMPLE_SYSTEMS: RpaSystem[] = [
   {

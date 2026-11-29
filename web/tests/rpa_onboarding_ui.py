@@ -1,17 +1,21 @@
-"""RPA onboarding: the page, ahead of its function.
+"""RPA onboarding: the connection to the platform, and the rest of the page ahead of its function.
 
 .venv/bin/python web/tests/rpa_onboarding_ui.py
 Uses the same local server and isolated Chromium fixture as stage_one_ui.
 
-The page shows sample data and reaches no route of its own yet, so nothing is
-stood in for here beyond the session. What is checked is the page itself: its
-three blocks, choosing and opening systems, their parameters, the scope and
-its table, and the records drawer.
+The connection is real, so its three routes are stood in for here: a key the
+stand-in knows is accepted, and anything else is refused as the server would.
+The systems, the profiles and the records are still sample data that the page
+carries itself. What is checked is the page: its three blocks, the address
+and key, choosing and opening systems, their parameters, the scope and its
+table, and the records drawer.
 
 Set RPA_ONBOARDING_SHOTS to a directory to have pictures of the page saved there.
 """
 
+import json
 import os
+import re
 import unittest
 from pathlib import Path
 
@@ -20,15 +24,47 @@ from stage_one_ui import DesktopUI
 
 SHOTS = os.environ.get("RPA_ONBOARDING_SHOTS")
 NOT_CONNECTED = "Not connected yet"
+URL = "http://127.0.0.1:18000"
+KEY = "rpa_1a2b3c4d_abcdefghijklmnopqrstuvwxyz0123456789ABWx9z"
+SECOND = "rpa_9z8y7x6w_ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210zyAb12"
+MASKED, SECOND_MASKED = "rpa_1a2b3c4d…Wx9z", "rpa_9z8y7x6w…Ab12"
 
 
 class RpaOnboardingUI(DesktopUI):
     def setUp(self):
         super().setUp()
         self.role = "administrator"
+        # The stand-in server: what is saved, the keys the platform accepts, and how it fails.
+        self.accepted = {KEY: "Desk one", SECOND: "Desk two"}
+        self.saved = {"url": URL, "key": KEY}
+        self.refused = False
+        # "down": the platform cannot be reached; "strange": it does not answer like itself.
+        self.failing = None
+        self.requests = []
+
+    def connection(self):
+        if self.saved is None:
+            return {"saved": False, "url": URL, "preview": None, "key_name": None, "read_at": None,
+                    "refused": False, "refused_at": None, "encrypted": None}
+        key = self.saved["key"]
+        return {
+            "saved": True, "url": self.saved["url"], "preview": f"{key[:12]}…{key[-4:]}",
+            "key_name": self.accepted.get(key), "read_at": "2026-11-29T12:00:00+00:00",
+            "refused": self.refused, "refused_at": "2026-11-29T12:05:00+00:00" if self.refused else None,
+            "encrypted": True,
+        }
+
+    def failure(self, route):
+        """Why the platform could not be asked, as the server reports it; None when it can."""
+        if self.failing == "down":
+            return route.fulfill(status=503, json={"error": {"code": "rpa_unavailable", "message": "The RPA platform could not be reached: ConnectError"}})
+        if self.failing == "strange":
+            return route.fulfill(status=502, json={"error": {"code": "rpa_response_invalid", "message": "This address did not answer like an RPA platform."}})
+        return None
 
     def route(self, route):
-        path = route.request.url.split("/api/v1", 1)[1]
+        request = route.request
+        path = request.url.split("/api/v1", 1)[1]
         if path == "/auth/session":
             return route.fulfill(json={
                 "user_auth_enabled": self.role != "administrator", "authenticated": True,
@@ -36,7 +72,26 @@ class RpaOnboardingUI(DesktopUI):
                 "actor_kind": "anonymous_local" if self.role == "administrator" else "session",
                 "can_manage_access": self.role == "administrator",
             })
-        return super().route(route)
+        if not path.startswith("/rpa-onboarding/"):
+            return super().route(route)
+        self.requests.append((request.method, path, request.post_data))
+        if path == "/rpa-onboarding/connection" and request.method == "GET":
+            return route.fulfill(json=self.connection())
+        if path == "/rpa-onboarding/connection" and request.method == "PUT":
+            body = request.post_data_json
+            if self.failing:
+                return self.failure(route)
+            if body["key"] not in self.accepted:
+                return route.fulfill(status=409, json={"error": {"code": "rpa_key_refused", "message": "The RPA platform refused the key: it is invalid or was disabled."}})
+            replaced = self.saved is not None
+            self.saved, self.refused = {"url": body["url"], "key": body["key"]}, False
+            return route.fulfill(json={"connection": self.connection(), "replaced": replaced})
+        if path == "/rpa-onboarding/connection/refresh" and request.method == "POST":
+            if self.failing:
+                return self.failure(route)
+            self.refused = self.saved["key"] not in self.accepted
+            return route.fulfill(json=self.connection())
+        return route.fulfill(status=404, json={"detail": "Not Found"})
 
     def open(self):
         self.page.goto(f"{self.origin}/rpa-onboarding/")
@@ -65,8 +120,17 @@ class RpaOnboardingUI(DesktopUI):
             "items => items.map(item => item.dataset.testid.replace('rpa-system-', ''))"
         )
 
-    def api_calls(self):
-        return [call for call in self.calls if "rpa" in call[1]]
+    def block(self):
+        return self.page.get_by_test_id("rpa-connection")
+
+    def change(self, key, url=None):
+        """Open the form, type an address and a key, and save."""
+        if self.page.get_by_test_id("rpa-url").count():
+            self.block().get_by_role("button", name="Change").click()
+        if url is not None:
+            self.block().get_by_label("Platform address").fill(url)
+        self.block().get_by_label("API key").fill(key)
+        self.block().get_by_role("button", name="Save and verify").click()
 
     # --- the page as a whole -------------------------------------------------------
 
@@ -80,7 +144,9 @@ class RpaOnboardingUI(DesktopUI):
         expect(heading).to_have_text("RPA onboarding")
         self.assertLessEqual(self.box(heading)["width"], 1)
         expect(self.page.locator("main header")).to_have_count(0)
-        expect(self.page.get_by_test_id("rpa-sample-note")).to_contain_text("Sample data")
+        note = self.page.get_by_test_id("rpa-sample-note")
+        expect(note).to_contain_text("The connection to the RPA platform is real.")
+        expect(note).to_contain_text("still sample data")
 
     def test_nothing_of_the_old_way_of_working_is_on_the_page(self):
         self.open()
@@ -90,12 +156,20 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("main textarea")).to_have_count(0)
         expect(self.page.get_by_role("dialog")).to_have_count(0)
 
-    def test_the_page_calls_no_route_of_its_own(self):
+    def test_only_the_connection_reaches_the_server(self):
         self.open()
         self.pick("oneday").check()
         self.onboard("018").click()
         self.page.get_by_role("button", name="View onboarding records").click()
-        self.assertEqual(self.api_calls(), [])
+        self.assertEqual(self.requests, [("GET", "/rpa-onboarding/connection", None)])
+
+    def test_a_server_that_cannot_be_reached_is_said_and_can_be_retried(self):
+        self.page.route("**/api/v1/rpa-onboarding/connection", lambda route: route.abort())
+        self.page.goto(f"{self.origin}/rpa-onboarding/")
+        expect(self.page.get_by_role("heading", name="Cannot reach the API")).to_be_visible()
+        self.page.unroute("**/api/v1/rpa-onboarding/connection")
+        self.page.get_by_role("button", name="Retry").click()
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(MASKED)
 
     def test_the_page_is_in_the_menu_for_administrators_and_operators_only(self):
         self.open()
@@ -115,52 +189,141 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_the_connection_shows_the_address_and_a_masked_key_and_nothing_under_them(self):
         self.open()
-        block = self.page.get_by_test_id("rpa-connection")
-        expect(self.page.get_by_test_id("rpa-url")).to_have_text("http://127.0.0.1:18000")
-        expect(self.page.get_by_test_id("rpa-key")).to_have_text("rpa_1a2b3c4d…Wx9z")
-        self.assertEqual(block.inner_text().split("\n"), ["ADDRESS AND KEY", "http://127.0.0.1:18000", "rpa_1a2b3c4d…Wx9z", "Refresh", "Change"])
+        expect(self.page.get_by_test_id("rpa-url")).to_have_text(URL)
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(MASKED)
+        self.assertEqual(self.block().inner_text().split("\n"), ["ADDRESS AND KEY", URL, MASKED, "Refresh", "Change"])
         expect(self.page.get_by_test_id("rpa-refused")).to_have_count(0)
+        self.assertNotIn(KEY, self.page.content())
 
     def test_a_typed_address_and_key_are_judged_before_anything_is_sent(self):
         self.open()
-        block = self.page.get_by_test_id("rpa-connection")
-        block.get_by_role("button", name="Change").click()
-        address, key = block.get_by_label("Platform address"), block.get_by_label("API key")
-        expect(address).to_have_value("http://127.0.0.1:18000")
+        self.block().get_by_role("button", name="Change").click()
+        address, key = self.block().get_by_label("Platform address"), self.block().get_by_label("API key")
+        expect(address).to_have_value(URL)
         expect(key).to_have_value("")
         expect(key).to_have_attribute("type", "password")
-        block.get_by_role("button", name="Show").click()
+        self.block().get_by_role("button", name="Show").click()
         expect(key).to_have_attribute("type", "text")
-        save = block.get_by_role("button", name="Save and verify")
+        save, alert = self.block().get_by_role("button", name="Save and verify"), self.block().get_by_role("alert")
 
         save.click()
-        expect(block.get_by_role("alert")).to_have_text("Enter the API key.")
-        key.fill("abc")
+        expect(alert).to_have_text("Enter the API key.")
+        key.fill("rpa_1a2b 3c4d")
         save.click()
-        expect(block.get_by_role("alert")).to_have_text("An RPA platform key starts with rpa_.")
-        key.fill("rpa_11112222_only-for-this-test")
+        expect(alert).to_have_text("A key has no spaces or line breaks in it.")
+        key.fill(SECOND)
         address.fill("http://rpa.example.test:18000")
         save.click()
-        expect(block.get_by_role("alert")).to_have_text("An RPA platform that is not on this computer must use HTTPS.")
+        expect(alert).to_have_text("An RPA platform that is not on this computer must use HTTPS.")
         address.fill("not an address")
         save.click()
-        expect(block.get_by_role("alert")).to_have_text("The address should look like http://127.0.0.1:18000.")
+        expect(alert).to_have_text("The address should look like http://127.0.0.1:18000.")
+        self.assertEqual([call for call in self.requests if call[0] != "GET"], [])
 
-    def test_saving_is_not_connected_yet_and_leaves_the_connection_as_it_was(self):
+    def test_a_key_the_platform_accepts_takes_the_place_of_the_saved_one(self):
         self.open()
-        block = self.page.get_by_test_id("rpa-connection")
-        block.get_by_role("button", name="Change").click()
-        block.get_by_label("API key").fill("rpa_11112222_only-for-this-test")
-        block.get_by_label("API key").press("Enter")
-        expect(block.get_by_role("alert")).to_have_text("Not connected yet: the address and key were not saved.")
-        block.get_by_label("API key").press("Escape")
-        expect(self.page.get_by_test_id("rpa-key")).to_have_text("rpa_1a2b3c4d…Wx9z")
-        self.assertNotIn("only-for-this-test", self.page.content())
+        self.change(f"  {SECOND} ", url="https://rpa.example.test/")
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(SECOND_MASKED)
+        expect(self.page.get_by_test_id("rpa-url")).to_have_text("https://rpa.example.test")
+        # The address goes as the origin and the key without the space around it.
+        self.assertEqual(self.requests[-1][:2], ("PUT", "/rpa-onboarding/connection"))
+        self.assertEqual(json.loads(self.requests[-1][2]), {"url": "https://rpa.example.test", "key": SECOND})
+        self.assertNotIn(SECOND, self.page.content())
+        # Opened again, the form starts from the address in use and an empty key.
+        self.block().get_by_role("button", name="Change").click()
+        expect(self.block().get_by_label("Platform address")).to_have_value("https://rpa.example.test")
+        expect(self.block().get_by_label("API key")).to_have_value("")
 
-    def test_refresh_says_it_is_not_connected_yet(self):
+    def test_the_platforms_initial_key_without_a_prefix_can_be_saved(self):
+        initial = "5f2c9a71d3e84b06a1c7f09e2b4d6835c0e19a7b3d5f42681ace0b9d7f351c24"
+        self.accepted[initial] = "initial"
         self.open()
-        self.page.get_by_test_id("rpa-connection").get_by_role("button", name="Refresh").click()
-        expect(self.page.get_by_role("status").filter(has_text=NOT_CONNECTED)).to_be_visible()
+        self.change(initial)
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text("5f2c9a71d3e8…1c24")
+
+    def test_a_key_the_platform_refuses_leaves_the_saved_connection_as_it_was(self):
+        self.open()
+        self.change("rpa_unknown_key_0000")
+        expect(self.block().get_by_role("alert")).to_have_text(
+            "The RPA platform refused this key: it is invalid or was disabled. The saved connection was not changed."
+        )
+        # The form stays open with what was typed, to be corrected.
+        expect(self.block().get_by_label("API key")).to_have_value("rpa_unknown_key_0000")
+        self.block().get_by_label("API key").press("Escape")
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(MASKED)
+        self.assertEqual(self.saved["key"], KEY)
+
+    def test_a_platform_that_cannot_be_reached_or_is_not_one_saves_nothing(self):
+        self.open()
+        self.failing = "down"
+        self.change(SECOND)
+        expect(self.block().get_by_role("alert")).to_have_text(
+            "The RPA platform could not be reached at this address. The saved connection was not changed."
+        )
+        self.failing = "strange"
+        self.block().get_by_role("button", name="Save and verify").click()
+        expect(self.block().get_by_role("alert")).to_have_text(
+            "This address did not answer like an RPA platform. The saved connection was not changed."
+        )
+        self.block().get_by_role("button", name="Cancel").click()
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(MASKED)
+
+    def test_with_nothing_saved_the_form_is_shown_and_the_rest_waits(self):
+        self.saved = None
+        self.open()
+        expect(self.block().get_by_label("Platform address")).to_have_value(URL)
+        expect(self.block().get_by_role("button", name="Cancel")).to_have_count(0)
+        expect(self.page.get_by_test_id("rpa-url")).to_have_count(0)
+        expect(self.page.get_by_test_id("rpa-systems-empty")).to_contain_text("Once an address and a key are saved and verified")
+        expect(self.row("018")).to_contain_text("Shown once the RPA platform is connected")
+        expect(self.page.get_by_test_id("rpa-rows").get_by_role("button", name="Onboard", disabled=False)).to_have_count(0)
+
+        self.change("rpa_unknown_key_0000")
+        expect(self.block().get_by_role("alert")).to_have_text(
+            "The RPA platform refused this key: it is invalid or was disabled. Nothing was saved."
+        )
+        self.block().get_by_label("API key").fill(KEY)
+        self.block().get_by_label("API key").press("Enter")
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(MASKED)
+        expect(self.page.locator("[data-testid^=rpa-system-][data-open]")).to_have_count(2)
+        expect(self.onboard("018")).to_be_enabled()
+
+    def test_refresh_asks_the_platform_and_writes_nothing_while_all_is_well(self):
+        self.open()
+        self.block().get_by_role("button", name="Refresh").click()
+        expect(self.block().get_by_role("button", name="Refresh")).to_be_enabled()
+        self.assertEqual(self.requests[-1][:2], ("POST", "/rpa-onboarding/connection/refresh"))
+        self.assertEqual(self.block().inner_text().split("\n"), ["ADDRESS AND KEY", URL, MASKED, "Refresh", "Change"])
+
+    def test_a_key_disabled_since_is_said_in_red_and_holds_the_page_back(self):
+        self.open()
+        del self.accepted[KEY]
+        self.block().get_by_role("button", name="Refresh").click()
+        refused = self.page.get_by_test_id("rpa-refused")
+        expect(refused).to_have_text("The key is invalid or was disabled. Change it to a valid one.")
+        expect(refused).to_have_class(re.compile("text-danger"))
+        # The masked key stays; the systems cannot be chosen and no row can be onboarded.
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(MASKED)
+        expect(self.system("iwz").get_by_test_id("rpa-system-state")).to_have_text("Key invalid, state unknown")
+        expect(self.pick("iwz")).to_be_disabled()
+        expect(self.row("018")).to_contain_text("Key invalid, systems unknown")
+        expect(self.page.get_by_test_id("rpa-rows").get_by_role("button", name="Onboard", disabled=False)).to_have_count(0)
+
+        self.change(SECOND)
+        expect(refused).to_have_count(0)
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(SECOND_MASKED)
+        expect(self.pick("iwz")).to_be_enabled()
+        expect(self.pick("iwz")).to_be_checked()
+
+    def test_a_refresh_that_cannot_be_answered_says_so_and_changes_nothing(self):
+        self.open()
+        self.failing = "down"
+        self.block().get_by_role("button", name="Refresh").click()
+        toast = self.page.get_by_role("status").filter(has_text="The connection was not refreshed")
+        expect(toast).to_contain_text("The RPA platform could not be reached at this address.")
+        expect(self.page.get_by_test_id("rpa-refused")).to_have_count(0)
+        expect(self.page.get_by_test_id("rpa-key")).to_have_text(MASKED)
+        expect(self.pick("iwz")).to_be_enabled()
 
     # --- the systems ---------------------------------------------------------------
 

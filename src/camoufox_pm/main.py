@@ -33,6 +33,7 @@ from camoufox_pm.api.routes import (
     profiles,
     proxies,
     recovery,
+    rpa_onboarding,
     runtime,
     saved_filters,
     schedules,
@@ -243,6 +244,13 @@ for _prefix, _in_schema in (("/api/v1", True), ("/api", False)):
         auto_onboarding.router,
         prefix=_prefix,
         tags=["Auto onboarding"],
+        dependencies=protected,
+        include_in_schema=_in_schema,
+    )
+    app.include_router(
+        rpa_onboarding.router,
+        prefix=_prefix,
+        tags=["RPA onboarding"],
         dependencies=protected,
         include_in_schema=_in_schema,
     )

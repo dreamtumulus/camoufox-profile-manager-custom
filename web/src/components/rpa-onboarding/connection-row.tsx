@@ -3,20 +3,25 @@
 import { useState } from 'react'
 
 import { useI18n } from '@/components/i18n-provider'
-import { ADDRESS_PROBLEMS, KEY_PREFIX, addressProblem, keyProblem, type RpaConnection } from '@/lib/rpa-onboarding'
+import { ADDRESS_PROBLEMS, addressProblem, keyProblem } from '@/lib/rpa-onboarding'
+import type { RpaConnection } from '@/lib/rpa-onboarding-api'
 
 /**
  * The RPA platform's address and key: typed once, the key then shown only as a masked preview.
  *
- * Nothing is written under the two fields while all is well. The one line
- * that can appear says the platform refuses the key.
+ * A new address and key take the saved ones' place only after the platform
+ * accepts the key, so cancelling, a typo or a refusal leaves the saved ones in
+ * use. Nothing is written under the two fields while all is well; the one
+ * line that can appear says the platform refuses the saved key.
  */
 export function ConnectionRow({
   connection,
+  refreshing,
   onRefresh,
   onSave,
 }: {
   connection: RpaConnection
+  refreshing: boolean
   onRefresh: () => void
   /** Called with an address and a key that both look right. Resolves to why they were not saved, or null once they are. */
   onSave: (url: string, key: string) => Promise<string | null>
@@ -32,7 +37,6 @@ export function ConnectionRow({
 
   function close() {
     setEditing(false)
-    setUrl(connection.url)
     setKey('')
     setShown(false)
     setError(null)
@@ -42,7 +46,7 @@ export function ConnectionRow({
     const wrongAddress = addressProblem(url)
     if (wrongAddress) return setError(t(ADDRESS_PROBLEMS[wrongAddress]))
     const wrongKey = keyProblem(key)
-    if (wrongKey) return setError(wrongKey === 'empty' ? t('Enter the API key.') : t('An RPA platform key starts with {prefix}.', { prefix: KEY_PREFIX }))
+    if (wrongKey) return setError(wrongKey === 'empty' ? t('Enter the API key.') : t('A key has no spaces or line breaks in it.'))
     setError(null)
     setBusy(true)
     const refusal = await onSave(url.trim().replace(/\/+$/, ''), key.trim())
@@ -53,7 +57,7 @@ export function ConnectionRow({
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Enter') { event.preventDefault(); save() }
-    else if (event.key === 'Escape' && connection.saved) { event.preventDefault(); close() }
+    else if (event.key === 'Escape' && connection.saved && !busy) { event.preventDefault(); close() }
   }
 
   return (
@@ -83,7 +87,7 @@ export function ConnectionRow({
                 type={shown ? 'text' : 'password'}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={`${KEY_PREFIX}…`}
+                placeholder="rpa_…"
                 value={key}
                 disabled={busy}
                 onChange={event => { setKey(event.target.value); setError(null) }}
@@ -95,7 +99,7 @@ export function ConnectionRow({
             </span>
           </label>
           <div className="flex flex-wrap gap-2 sm:col-span-2">
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{t('Save and verify')}</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{busy ? t('Verifying…') : t('Save and verify')}</button>
             {connection.saved && <button type="button" className="btn btn-default" disabled={busy} onClick={close}>{t('Cancel')}</button>}
           </div>
         </div>
@@ -103,8 +107,19 @@ export function ConnectionRow({
         <div className="flex flex-wrap gap-2" aria-labelledby="rpa-connection-label" role="group">
           <div className="min-w-0 flex-[1_1_180px] rounded-md border border-dashed border-line px-2.5 py-1.5 font-mono [overflow-wrap:anywhere]" data-testid="rpa-url">{connection.url}</div>
           <div className="min-w-0 flex-[1_1_180px] rounded-md border border-dashed border-line px-2.5 py-1.5 font-mono [overflow-wrap:anywhere]" data-testid="rpa-key">{connection.preview}</div>
-          <button type="button" className="btn btn-default" onClick={onRefresh}>{t('Refresh')}</button>
-          <button type="button" className="btn btn-default" onClick={() => setEditing(true)}>{t('Change')}</button>
+          <button type="button" className="btn btn-default" disabled={refreshing} onClick={onRefresh}>{refreshing ? t('Refreshing…') : t('Refresh')}</button>
+          <button
+            type="button"
+            className="btn btn-default"
+            disabled={refreshing}
+            onClick={() => {
+              // Start from the address in use; the key is always typed anew.
+              setUrl(connection.url)
+              setEditing(true)
+            }}
+          >
+            {t('Change')}
+          </button>
         </div>
       )}
       {error && <p className="mt-1.5 text-[12px] text-danger" role="alert">{error}</p>}

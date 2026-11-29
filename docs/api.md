@@ -780,6 +780,58 @@ No authorize link, code or state is stored, logged or audited; the audit log
 records `create_onboard_authorization`, `submit_onboard_code` and
 `cancel_onboard_authorization` with the profile id only.
 
+## RPA platform connection
+
+The address and key of the RPA platform that the RPA onboarding page works
+with. So far these routes only keep the two and ask the platform whether it
+accepts the key; nothing here reads the platform's systems or onboards an
+account yet. Administrators and operators may call them; a viewer gets `403`.
+
+```http
+GET  /api/v1/rpa-onboarding/connection           the saved address, and the key masked
+PUT  /api/v1/rpa-onboarding/connection           {"url": "http://127.0.0.1:18000", "key": "…"}: save or replace them
+POST /api/v1/rpa-onboarding/connection/refresh   ask the platform whether it still accepts the saved key
+```
+
+**The address** is the platform's origin alone: no path, query or credentials
+in it (`422`, `rpa_url_invalid`). The key goes with every request and the
+platform itself speaks plain HTTP, so an address that is not on this computer
+(`127.0.0.1`, `localhost`, `::1`) must use HTTPS (`422`, `rpa_https_required`).
+While nothing is saved, `GET` reports `saved: false` and the usual address,
+`http://127.0.0.1:18000`.
+
+**The key** is sent to the saved address only, in the `X-API-Key` header, kept
+on this installation (encrypted when `CPM_SECRET_KEY` is set, and
+`encrypted: false` says when it is not), and never returned: a response carries
+its `preview`, the first twelve characters and the last four, and less of a
+short key. Its form is the platform's to judge, since the platform's initial
+key is whatever its administrator set; only an empty one (`422`,
+`rpa_key_missing`) and one with spaces or line breaks in it (`422`,
+`rpa_key_malformed`) are refused unasked.
+
+**`PUT`** shows the key to the platform first and saves both only when the
+platform accepts it. `key_name` is what the platform calls the key, `null`
+when it does not say (a platform started without an initial key checks no key
+and names none). `replaced` says whether something was saved before. What was
+saved before stays in use when:
+
+| Answer | Code | Meaning |
+| --- | --- | --- |
+| `409` | `rpa_key_refused` | The platform does not accept the key: wrong, or disabled. |
+| `503` | `rpa_unavailable` | The platform could not be reached, or cannot check keys just now. |
+| `502` | `rpa_response_invalid` | The address did not answer like the platform. A redirect counts: it is not followed, so the key is not sent on. |
+
+**`POST /refresh`** asks again with the saved key. A key the platform no longer
+accepts is the answer, not an error: `200` with `refused: true` and
+`refused_at`, and the key stays saved, to be replaced. One it accepts again is
+no longer refused. `503` and `502` mean as above and change nothing: a platform
+that cannot be reached has not refused the key. `409`
+(`rpa_connection_missing`) when nothing is saved. `GET` reports what was last
+learned and does not ask the platform.
+
+Saving and replacing are recorded in the audit log, without the address or the
+key.
+
 ## Bulk editing
 
 ```http

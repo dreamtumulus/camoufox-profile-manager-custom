@@ -28,15 +28,8 @@ export interface RpaSystem {
   fixed: { label: string; value: string; literal?: boolean }[]
 }
 
-/** The saved address and key as they may be shown: never the key itself. */
-export interface RpaConnection {
-  saved: boolean
-  url: string
-  /** The key's first twelve characters and its last four. */
-  preview: string | null
-  /** The platform refused the key when last asked. */
-  refused: boolean
-}
+/** What the rules below need to know of the connection: whether one is saved, and whether its key is refused. */
+export type RpaConnection = Pick<import('./rpa-onboarding-api').RpaConnection, 'saved' | 'refused'>
 
 export interface ScopeGroup {
   id: string
@@ -73,13 +66,7 @@ export type ParamValues = Record<string, Record<string, string>>
 
 /** How many records the drawer shows when opened, and how many each press of its button adds. */
 export const RECORDS_PAGE = 100
-export const KEY_PREFIX = 'rpa_'
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
-
-/** As a key is previewed: its first twelve characters and its last four. */
-export function previewOf(key: string): string {
-  return `${key.slice(0, 12)}…${key.slice(-4)}`
-}
 
 /** What is wrong with a typed platform address, or null. Only a platform on this computer may be reached without TLS. */
 export function addressProblem(value: string): 'format' | 'https' | null {
@@ -95,11 +82,17 @@ export function addressProblem(value: string): 'format' | 'https' | null {
   return null
 }
 
-/** What is wrong with a typed key, or null. Judged before anything is sent. */
+/**
+ * What is wrong with a typed key, or null. Judged before anything is sent.
+ *
+ * Only what no key can be is refused here. The platform's own keys start with
+ * rpa_, but its initial key is whatever its administrator set, so the form is
+ * the platform's to judge.
+ */
 export function keyProblem(value: string): 'empty' | 'malformed' | null {
   const key = value.trim()
   if (!key) return 'empty'
-  return key.startsWith(KEY_PREFIX) && !/\s/.test(key) ? null : 'malformed'
+  return /\s/.test(key) ? 'malformed' : null
 }
 
 export const ADDRESS_PROBLEMS: Record<'format' | 'https', string> = {
