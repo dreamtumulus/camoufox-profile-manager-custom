@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · RPA 上号（第三版）</title>
+<style>
+:root{--bg:#101113;--panel:#17191c;--raised:#22252a;--line:#30343a;--text:#edf0f4;--muted:#a1aab7;--orange:#ff8652;--action:#ff773c;--action-text:#211109;--green:#86d7ae;--warn:#edbd70;--red:#ff9297;--proto-bg:#1d1a10;--proto-line:#4a3d14;--proto-text:#e2c26a;color-scheme:dark}
+:root[data-theme=light]{--bg:#f6f7f8;--panel:#fff;--raised:#eef0f3;--line:#dfe3e8;--text:#242830;--muted:#626b77;--orange:#b94712;--green:#16714a;--warn:#885b12;--red:#b62e37;--proto-bg:#fbf3d9;--proto-line:#e3cf8b;--proto-text:#6b5410;color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+h2,h3,h4,p{margin:0}
+h2{font-size:22px;font-weight:500;letter-spacing:-.5px}
+h3{font-size:13px;font-weight:500}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:is(button,input,select):focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted);font-size:12px}
+.sub{margin-top:4px}
+.good{color:var(--green)}.warn{color:var(--warn)}.bad{color:var(--red)}.dim{color:var(--muted)}
+
+/* 原型说明：黄色的都不属于产品界面 */
+.proto{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding:8px 16px;background:var(--proto-bg);border-bottom:1px solid var(--proto-line);color:var(--proto-text);font-size:12px}
+.proto b{font-weight:600}
+.proto label{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.proto select{background:transparent;border:1px solid var(--proto-line);border-radius:5px;padding:4px 6px;font-size:12px;color:inherit;max-width:100%}
+.proto select option{color:#222}
+.proto button{background:transparent;border:1px solid var(--proto-line);border-radius:5px;padding:4px 9px;font-size:12px;color:inherit}
+.proto .grow{flex:1 1 auto}
+.todo{margin-top:12px;padding:9px 11px;border:1px dashed var(--proto-line);border-radius:6px;background:var(--proto-bg);color:var(--proto-text);font-size:12px}
+.todo b{font-weight:600}
+
+.app{display:grid;grid-template-columns:186px minmax(0,1fr);min-height:calc(100vh - 44px)}
+aside{padding:18px 9px;background:var(--panel);border-right:1px solid var(--line)}
+.brand{padding:0 9px 20px;font-size:12px;font-weight:500}
+.nav{padding:9px;font-size:13px;color:var(--muted);border-radius:6px;margin:2px 0;white-space:nowrap}
+.nav.active{background:var(--raised);color:var(--text);box-shadow:inset 2px 0 var(--orange)}
+main{min-width:0;padding:22px 26px 40px;max-width:1120px}
+
+.btn{border:1px solid var(--line);border-radius:5px;background:var(--raised);color:var(--text);padding:7px 11px;font-size:12px;min-height:34px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.quiet{background:transparent}
+
+.block{margin-top:22px}
+.block:first-child{margin-top:0}
+.block-head{display:flex;gap:4px 12px;align-items:baseline;flex-wrap:wrap;margin-bottom:10px}
+.block-head .no{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;font-size:11px;background:color-mix(in srgb,var(--orange) 16%,var(--panel));color:var(--orange);align-self:center}
+.block-head h3{font-size:15px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:13px 14px}
+.flabel{font-size:12px;color:var(--muted)}
+.hint{display:block;font-size:11px;color:var(--muted);margin-top:5px}
+.hint.bad{color:var(--red)}
+.fixed{padding:8px 9px;border:1px dashed var(--line);border-radius:5px;font-size:12px;min-width:0;overflow-wrap:anywhere}
+.conn{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;margin-top:5px}
+.conn .fixed{flex:1 1 180px}
+.conn-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 12px;margin-top:5px}
+.conn-form .actions{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+label.field{display:block;font-size:12px;color:var(--muted);min-width:0}
+input,select{width:100%;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:8px 9px;margin-top:5px;font-size:12px}
+input[type=checkbox]{width:16px;height:16px;padding:0;margin:0;accent-color:var(--action)}
+.pass{display:flex;gap:6px;align-items:end}
+.pass input{flex:1}
+.error{margin-top:10px;font-size:12px;color:var(--red)}
+
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.panel+.panel{margin-top:8px}
+.panel.open{border-color:color-mix(in srgb,var(--orange) 55%,var(--line))}
+.panel-head{display:flex;align-items:stretch}
+.pick{flex:none;display:flex;align-items:center;padding:0 2px 0 14px;cursor:pointer}
+.pick:has(input:disabled){cursor:default}
+.panel-toggle{display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap;flex:1;min-width:0;padding:12px 14px 12px 10px;background:transparent;border:0;text-align:left;font-size:12px}
+.panel-toggle:focus-visible{outline-offset:-2px}
+.panel.open .panel-head{border-bottom:1px solid var(--line)}
+.chev{color:var(--muted);width:14px;flex:none;font-size:15px}
+.panel-name{font-size:14px;font-weight:500}
+.panel-sum{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.panel-body{padding:13px 14px}
+.part{font-size:12px;font-weight:500;margin:0 0 9px}
+.part span{font-weight:400;color:var(--muted);margin-left:8px}
+.pform{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 12px;margin-bottom:12px}
+.pform .req{color:var(--red)}
+.demo-mark{display:inline-block;margin-left:8px;padding:0 6px;border:1px dashed var(--proto-line);border-radius:4px;background:var(--proto-bg);color:var(--proto-text);font-size:11px;font-weight:400}
+.facts{display:grid;grid-template-columns:96px minmax(0,1fr);gap:9px 12px;margin:0;font-size:12px}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0;min-width:0}
+
+.counts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:14px 0 4px;color:var(--muted);font-size:12px}
+.counts b{color:var(--text);font-weight:500;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed}
+th{text-align:left;color:var(--muted);font-weight:400;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:10px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;vertical-align:top}
+th:first-child,td:first-child{padding-left:0}
+tr:last-child td{border-bottom:0}
+tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
+.head-btn{margin-left:auto;align-self:center;min-height:30px;padding:5px 11px;white-space:nowrap}
+/* 右侧抽屉：操作记录在里面，页面上只留入口 */
+.drawer-mask{position:fixed;inset:0;z-index:10;display:flex;justify-content:flex-end;background:color-mix(in srgb,#000 50%,transparent)}
+.drawer{display:flex;flex-direction:column;width:min(720px,100%);height:100%;background:var(--panel);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.35);outline:0}
+.drawer-head{display:flex;justify-content:space-between;align-items:start;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.drawer-head h3{font-size:15px}
+.log-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 16px 12px}
+.order{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,monospace;margin-top:3px;white-space:nowrap}
+.more{display:flex;justify-content:center;align-items:center;gap:10px;padding:12px 0 4px;border-top:1px solid var(--line)}
+.log-scroll thead th{position:sticky;top:0;z-index:1;background:var(--panel);box-shadow:0 1px var(--line);border-bottom:0}
+#rows-table th:first-child{width:30%}#rows-table th:nth-child(2){width:22%}#rows-table th:last-child{width:84px}
+.note{font-size:11px;color:var(--muted);margin-top:3px}
+#rows-table td:last-child,#rows-table th:last-child{padding-right:0;text-align:right}
+#rows-table td:last-child{vertical-align:middle}
+/* 按钮一样宽；表头的「操作」占同样的宽度并居中，正好对在按钮上方 */
+.act .btn,.act-head{width:64px}
+.act .btn{min-height:30px;padding:5px 0}
+.act-head{display:inline-block;text-align:center}
+#log-table th:first-child{width:104px}#log-table th:nth-child(3){width:200px}#log-table th:nth-child(4){width:124px}
+.email{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,monospace;margin-top:3px}
+.on{display:flex;gap:4px 10px;flex-wrap:wrap}
+.on+.on{margin-top:5px}
+.on .k{color:var(--muted);min-width:96px}
+
+@media(max-width:900px){.app{grid-template-columns:140px minmax(0,1fr)}main{padding:16px}.nav{font-size:12px;padding:8px 6px}}
+@media(max-width:600px){.app{display:block}aside{display:flex;gap:8px;align-items:center;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}.brand{padding:0;margin-right:auto}.nav{display:none}.nav.active{display:block;margin:0}main{padding:13px}.conn-form{grid-template-columns:1fr}.pass{flex-wrap:wrap}.facts{grid-template-columns:1fr;gap:2px 0}.facts dd{margin-bottom:8px}.panel-sum{margin-left:26px;flex-basis:100%}#log-table th:first-child{width:54px}#log-table th:nth-child(3){width:34%}#log-table th:nth-child(4){width:78px}.order{white-space:normal;overflow-wrap:anywhere}.log-scroll{padding:0 12px 12px}.on .k{min-width:0}#rows-table th:nth-child(2),#rows-table td:nth-child(2){display:none}#rows-table th:first-child{width:34%}#rows-table th:last-child{width:96px}}
+</style>
+</head>
+<body>
+<div class="proto">
+  <span><b>交互原型 · 第三版</b> · 本地模拟，不连接 RPA 平台。黄色的条和框都不属于产品界面。</span>
+  <span class="grow"></span>
+  <label>演示情形
+    <select id="demo">
+      <option value="">正常（平台上只有 ClaudeGateway）</option>
+      <option value="second-system">RPA 平台多了一个系统</option>
+      <option value="second-off">两个系统，其中一个平台未开启</option>
+      <option value="session-off">ClaudeGateway 在平台上未开启</option>
+      <option value="key-revoked">密钥已被停用</option>
+      <option value="no-key">尚未保存密钥</option>
+      <option value="no-rows">没有带邮箱的分组配置</option>
+      <option value="many-records">操作记录超过 100 条</option>
+    </select>
+  </label>
+  <button type="button" id="theme">浅色主题</button>
+  <button type="button" id="reset">重新演示</button>
+</div>
+
+<div class="app">
+  <aside aria-label="应用导航">
+    <div class="brand">赵露思 上号系统</div>
+    <div class="nav">浏览器配置</div>
+    <div class="nav">自动上号</div>
+    <div class="nav active" aria-current="page">RPA 上号</div>
+    <div class="nav">Claude Team 上号</div>
+    <div class="nav">代理库</div>
+    <div class="nav">模板</div>
+    <div class="nav">扩展</div>
+    <div class="nav">分组</div>
+    <div class="nav">定时任务</div>
+    <div class="nav">回收站</div>
+    <div class="nav">访问权限与活动</div>
+    <div class="nav">设置</div>
+  </aside>
+  <main>
+    <section class="block" id="sec-conn" aria-labelledby="h-conn">
+      <div class="block-head"><span class="no">1</span><h3 id="h-conn">RPA 平台连接</h3></div>
+      <div class="card">
+        <div class="flabel">地址和密钥</div>
+        <div class="conn" id="conn-saved">
+          <div class="fixed mono" id="conn-url"></div>
+          <div class="fixed mono" id="conn-key"></div>
+          <button type="button" class="btn quiet" id="conn-refresh">刷新</button>
+          <button type="button" class="btn quiet" id="conn-edit">修改</button>
+        </div>
+        <div class="conn-form" id="conn-form" hidden>
+          <label class="field">平台地址<input id="f-url" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:18000"></label>
+          <label class="field">API Key
+            <span class="pass"><input id="f-key" type="password" autocomplete="off" spellcheck="false" placeholder="rpa_…"><button type="button" class="btn quiet" id="f-reveal">显示</button></span>
+          </label>
+          <div class="actions"><button type="button" class="btn" id="f-save">保存并验证</button><button type="button" class="btn quiet" id="f-cancel">取消</button></div>
+        </div>
+        <p class="hint bad" id="conn-status" role="status" hidden></p>
+        <p class="error" id="conn-error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section class="block" id="sec-systems" aria-labelledby="h-systems">
+      <div class="block-head"><span class="no">2</span><h3 id="h-systems">接入系统</h3></div>
+      <div class="card muted" id="sys-empty" hidden>保存并验证地址和密钥后，这里列出 RPA 平台上可以接入的系统。</div>
+      <div id="systems"></div>
+    </section>
+
+    <section class="block" id="sec-scope" aria-labelledby="h-scope">
+      <div class="block-head"><span class="no">3</span><h3 id="h-scope">配置范围</h3><button type="button" class="btn head-btn" id="log-open" aria-haspopup="dialog" aria-controls="drawer">查看操作记录</button></div>
+      <div class="card">
+        <label class="field scope">分组<select id="group"></select><span class="hint">按分组选择。只列有邮箱的配置；未分组的配置不能上号。</span></label>
+        <div class="counts" id="counts" aria-live="polite"></div>
+        <table id="rows-table" aria-label="所选范围里的配置"><thead id="rows-head"></thead><tbody id="rows"></tbody></table>
+        <div class="todo" id="todo-op"><b>点了「上号」之后怎么进行，待重新设计。</b> 这是全新的功能：「自动上号」页那套「按行运行 → 生成授权链接 → 粘贴授权码」不沿用。原型里点「上号」只在这里提示一句，不会做任何事。<span id="todo-clicked"></span></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="drawer-mask" id="drawer-mask" hidden>
+  <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1">
+    <div class="drawer-head"><div><h3 id="drawer-title">操作记录</h3><p class="muted sub" id="drawer-sub"></p></div><button type="button" class="btn quiet" id="drawer-x" aria-label="关闭操作记录">×</button></div>
+    <div class="todo" style="margin:10px 16px 0">原型里的记录是示例。记录的字段跟着新的操作方式定。</div>
+    <div class="log-scroll" id="log-scroll" tabindex="0" role="region" aria-label="操作记录，可滚动"><table id="log-table"><thead><tr><th>时间</th><th>配置</th><th>系统 / 单号</th><th>结果</th></tr></thead><tbody id="log"></tbody></table><div class="more" id="log-foot" hidden><button type="button" class="btn" id="log-more"></button><span class="muted" id="log-all"></span></div></div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict'
+const $ = id => document.getElementById(id)
+const GROUPS = [{ id: 'de9', name: '德国住宅9' }, { id: 'uk3', name: '英国住宅3' }]
+const ROWS = [
+  { id: 'p019', exit: '203.0.113.19', group: 'de9', name: '德国住宅9-019', email: 'mia.keller@example.test' },
+  { id: 'p018', exit: '203.0.113.18', group: 'de9', name: '德国住宅9-018', email: 'jonas.weber@example.test' },
+  { id: 'p017', exit: '203.0.113.17', group: 'de9', name: '德国住宅9-017', email: 'lena.fischer@example.test' },
+  { id: 'p016', exit: null, group: 'de9', name: '德国住宅9-016', email: 'paul.schmidt@example.test' },
+  { id: 'p032', exit: '198.51.100.32', group: 'uk3', name: '英国住宅3-032', email: 'amy.turner@example.test' },
+  { id: 'p031', exit: '198.51.100.31', group: 'uk3', name: '英国住宅3-031', email: 'tom.hughes@example.test' },
+]
+// 每个系统：需要填的参数（可以没有）、平台写死的参数
+const IWZ = {
+  code: 'iwz', name: 'ClaudeGateway',
+  params: [],
+  fixed: [['认证方式', 'OAuth + Anthropic'], ['出站代理', '自动'], ['模板', '通用慢速模板'], ['分组', 'default'], ['账号名', '留空，由 ClaudeGateway 自动识别']],
+}
+const SECOND = {
+  code: 'oneday', name: '1DayAPI', demo: true,
+  params: [
+    { key: 'node', label: '出网节点', type: 'select', required: true, options: ['worker-01', 'worker-02'] },
+    { key: 'concurrency', label: '并发上限', type: 'number', hint: '留空用平台默认值。' },
+    { key: 'note', label: '备注', type: 'text' },
+  ],
+  fixed: [['凭据', '授权链接']],
+}
+// 已上号按「配置 + 系统」分别记
+const ONBOARDED = ['p019|iwz', 'p018|oneday', 'p032|iwz']
+// 操作记录的示例：时间、配置、系统、单号、结果
+const RECORDS = [
+  { at: '11-29 20:12', row: 'p018', sys: 'oneday', order: 'ODA-ACC-20261129-000007', result: 'done' },
+  { at: '11-29 19:48', row: 'p017', sys: 'iwz', order: 'IWZ-ACC-20261129-000122', result: 'unknown' },
+  { at: '11-29 19:31', row: 'p016', sys: 'iwz', order: 'IWZ-ACC-20261129-000121', result: 'failed' },
+  { at: '11-29 18:05', row: 'p019', sys: 'iwz', order: 'IWZ-ACC-20261129-000118', result: 'done' },
+  { at: '11-28 16:40', row: 'p032', sys: 'iwz', order: 'IWZ-ACC-20261128-000064', result: 'done' },
+]
+const LOG_PAGE = 100   // 操作记录打开时显示这么多条，每点一次底部的按钮再加这么多
+/* 演示：250 条更早的记录，用来看超过 100 条时的样子 */
+const OLDER = Array.from({ length: 250 }, (_, i) => {
+  const minutes = 16 * 60 + 30 - i * 7, day = 28 + Math.floor(minutes / 1440), m = ((minutes % 1440) + 1440) % 1440
+  return { at: `11-${day} ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, row: ROWS[i % ROWS.length].id, sys: 'iwz', order: `IWZ-ACC-202611${day}-${String(400 - i).padStart(6, '0')}`, result: i % 11 === 5 ? 'failed' : 'done' }
+})
+const RESULTS = { done: ['good', '已接入'], failed: ['bad', '创建失败'], unknown: ['warn', '结果未知，待核对'] }
+let s, timers = []
+
+function fresh() {
+  return {
+    conn: { saved: true, url: 'http://127.0.0.1:18000', key: 'rpa_1a2b3c4d_demoKeyForThePrototypeOnly00Wx9z', name: '上号-一号机', readAt: clock(), refused: null },
+    editing: false, verifying: false, refreshing: false,
+    scenario: '',
+    systems: [IWZ],
+    open: 'iwz',     // 展开的那个系统；同时只展开一个
+    picked: new Set(['iwz']),   // 勾选要上的系统；保存在本机，新出现的系统默认不勾
+    group: 'de9',    // 配置范围：所有系统共用一个
+    shown: LOG_PAGE, // 操作记录现在显示多少条
+    drawer: false,   // 操作记录的抽屉是否打开
+    params: {},      // 每个系统填的参数：{ 系统: { 参数: 值 } }，各存各的
+  }
+}
+
+const esc = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+function clock() { return new Date().toTimeString().slice(0, 8) }
+function later(fn, ms) { timers.push(setTimeout(fn, ms)) }
+const preview = key => `${key.slice(0, 12)}…${key.slice(-4)}`
+const inScope = () => s.scenario === 'no-rows' ? [] : ROWS.filter(row => row.group === s.group)
+const isOnboarded = (row, code) => ONBOARDED.includes(`${row.id}|${code}`)
+
+/* 一个系统在 RPA 平台上有没有开启。开启和关闭都在平台上做，本页只读 */
+function platform(code) {
+  if (s.conn.refused) return { ok: false, unread: true, text: '密钥无效，读不到状态' }
+  if (code === 'iwz' && ['session-off', 'second-off'].includes(s.scenario)) return { ok: false, text: '平台未开启' }
+  return { ok: true, text: '平台已开启 · 排队 0' }
+}
+
+/* 这个系统还有几个必填的参数没填 */
+function missing(sys) {
+  const filled = s.params[sys.code] || {}
+  return sys.params.filter(item => item.required && !String(filled[item.key] ?? '').trim()).length
+}
+
+/* 这次要上的系统：勾选了、而且平台已开启的 */
+const chosen = () => s.conn.saved ? s.systems.filter(sys => s.picked.has(sys.code) && platform(sys.code).ok) : []
+
+function counts(code) {
+  const rows = inScope(), done = rows.filter(row => isOnboarded(row, code)).length
+  return { pending: rows.length - done, done }
+}
+
+/* ---------- 1. 连接 ---------- */
+function renderConn() {
+  const c = s.conn
+  $('conn-saved').hidden = !c.saved || s.editing
+  $('conn-form').hidden = c.saved && !s.editing
+  $('f-cancel').hidden = !c.saved
+  $('conn-url').textContent = c.url
+  $('conn-key').textContent = c.saved ? preview(c.key) : ''
+  $('conn-refresh').disabled = $('conn-edit').disabled = s.refreshing
+  $('conn-refresh').textContent = s.refreshing ? '刷新中…' : '刷新'
+  $('f-save').disabled = s.verifying
+  $('f-save').textContent = s.verifying ? '验证中…' : '保存并验证'
+  // 正常时地址和密钥下面什么都不写；只有密钥被平台拒绝时才出现一行红字
+  const status = $('conn-status')
+  status.hidden = !(c.saved && c.refused)
+  status.textContent = status.hidden ? '' : `密钥无效或已被停用 · 拒绝于 ${c.refused}。请修改为有效的密钥。`
+}
+
+function connError(text) { $('conn-error').hidden = !text; $('conn-error').textContent = text || '' }
+
+function startEdit() {
+  s.editing = true
+  $('f-url').value = s.conn.url
+  $('f-key').value = ''
+  $('f-key').type = 'password'
+  $('f-reveal').textContent = '显示'
+  connError(null)
+  render()
+  $('f-key').focus()
+}
+
+function saveConn() {
+  const url = $('f-url').value.trim().replace(/\/+$/, '')
+  const key = $('f-key').value.trim()
+  const parsed = /^(https?):\/\/([^\s/:]+)(:\d+)?$/.exec(url)
+  if (!parsed) return connError('地址格式不对，应形如 http://127.0.0.1:18000。')
+  if (parsed[1] === 'http' && !['127.0.0.1', 'localhost'].includes(parsed[2])) return connError('非本机的 RPA 平台必须使用 HTTPS。')
+  if (!key.startsWith('rpa_') || /\s/.test(key)) return connError('RPA 平台的密钥以 rpa_ 开头。没有发出请求。')
+  connError(null)
+  s.verifying = true
+  render()
+  later(() => {
+    s.verifying = false
+    if (key.endsWith('-revoked')) { connError(s.conn.saved ? '平台拒绝了这把密钥（401）。原来的连接没有改动。' : '平台拒绝了这把密钥（401）。没有保存。'); return render() }
+    s.conn = { saved: true, url, key, name: '上号-一号机', readAt: clock(), refused: null }
+    s.editing = false
+    if (['key-revoked', 'no-key'].includes(s.scenario)) { s.scenario = ''; $('demo').value = '' }
+    render()
+  }, 800)
+}
+
+function refresh() {
+  s.refreshing = true
+  render()
+  later(() => {
+    s.refreshing = false
+    if (s.scenario === 'key-revoked') s.conn.refused = clock(); else s.conn.readAt = clock()
+    render()
+  }, 700)
+}
+
+/* ---------- 2. 接入系统：每个系统一块面板，同时只展开一个 ---------- */
+function renderSystems() {
+  $('sys-empty').hidden = s.conn.saved
+  if (!s.conn.saved) { $('systems').innerHTML = ''; return }
+  $('systems').innerHTML = s.systems.map(sys => {
+    const open = s.open === sys.code, state = platform(sys.code), n = counts(sys.code)
+    const sum = inScope().length ? `所选范围：待上号 ${n.pending} · 已上号 ${n.done}` : '所选范围：没有配置'
+    const lack = missing(sys)
+    const can = state.ok, on = can && s.picked.has(sys.code)
+    const pick = `<label class="pick" title="${can ? '' : '平台未开启，不能选'}"><input type="checkbox" data-pick="${sys.code}" aria-label="上 ${esc(sys.name)}"${on ? ' checked' : ''}${can ? '' : ' disabled'}></label>`
+    const head = `<div class="panel-head">${pick}<button type="button" class="panel-toggle" data-toggle="${sys.code}" aria-expanded="${open}" aria-controls="panel-${sys.code}"><span class="chev" aria-hidden="true">${open ? '▾' : '▸'}</span><span class="panel-name">${esc(sys.name)}</span><span class="${state.ok ? 'good' : 'bad'}">${state.text}</span>${lack ? `<span class="warn" data-lack="${sys.code}">参数未填 ${lack} 项</span>` : ''}<span class="panel-sum">${sum}</span></button></div>`
+    if (!open) return `<section class="panel" data-panel="${sys.code}" aria-label="${esc(sys.name)}">${head}</section>`
+    return `<section class="panel open" data-panel="${sys.code}" aria-label="${esc(sys.name)}">${head}${panelBody(sys)}</section>`
+  }).join('')
+}
+
+/* 展开的面板：只有这个系统的参数，没有上号操作，也没有配置表 */
+function panelBody(sys) {
+  const filled = s.params[sys.code] || {}
+  const field = item => {
+    const value = filled[item.key] ?? '', star = item.required ? ' <span class="req">*</span>' : ''
+    const control = item.type === 'select'
+      ? `<select data-param="${item.key}"><option value="">请选择</option>${item.options.map(option => `<option${option === value ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select>`
+      : `<input data-param="${item.key}" type="${item.type}" value="${esc(value)}" autocomplete="off"${item.type === 'number' ? ' min="0"' : ''}>`
+    return `<label class="field">${esc(item.label)}${star}${control}${item.hint ? `<span class="hint">${esc(item.hint)}</span>` : ''}</label>`
+  }
+  const form = sys.params.length
+    ? `<div class="pform" data-form="${sys.code}">${sys.params.map(field).join('')}</div><p class="hint" style="margin:-6px 0 12px">随填随存，保存在本机；对这个系统的每一次上号都用这一份。带 <span class="bad">*</span> 的必填。</p>`
+    : '<p class="muted" data-noparams style="margin-bottom:12px">这个系统没有需要填的参数。</p>'
+  const fixed = sys.fixed.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')
+  return `<div class="panel-body" id="panel-${sys.code}">
+    <h4 class="part" data-part="params">参数${sys.demo ? '<span class="demo-mark">演示：虚构的系统和参数</span>' : ''}</h4>
+    ${form}
+    <dl class="facts" data-fixed><dt class="dim" style="grid-column:1/-1">由 RPA 平台固定，这里不可改：</dt>${fixed}</dl>
+  </div>`
+}
+
+function toggle(code) {
+  s.open = s.open === code ? null : code
+  render()
+  document.querySelector(`[data-toggle="${code}"]`)?.focus()
+}
+
+/* ---------- 3. 配置范围：一个范围，一张表，在系统面板外面 ---------- */
+function renderScope() {
+  const none = s.scenario === 'no-rows'
+  $('group').disabled = none
+  $('group').innerHTML = none ? '<option>没有带邮箱的分组配置</option>' : GROUPS.map(group => {
+    const size = ROWS.filter(row => row.group === group.id).length
+    return `<option value="${group.id}"${group.id === s.group ? ' selected' : ''}>${esc(group.name)} · ${size} 个配置</option>`
+  }).join('')
+  const rows = inScope(), listed = chosen()
+  const nothing = !s.conn.saved ? '连接 RPA 平台后显示' : s.conn.refused ? '密钥无效，读不到系统' : '还没有选要上的系统'
+  $('counts').innerHTML = `<span>配置 <b id="n-rows">${rows.length}</b></span>` + (s.conn.saved ? `<span>要上的系统 <b id="n-picked">${listed.length}</b></span>` : '') + listed.map(sys => `<span>${esc(sys.name)} 已上号 <b data-done="${sys.code}">${counts(sys.code).done}</b></span>`).join('')
+  $('rows-head').innerHTML = `<tr><th>配置 / 邮箱</th><th>原出口</th><th>各系统的上号情况</th><th><span class="act-head">操作</span></th></tr>`
+  if (!rows.length) { $('rows').innerHTML = '<tr class="none"><td colspan="4">没有可以上号的配置。把配置放进分组并导入邮箱后，再来这里。</td></tr>'; return }
+  $('rows').innerHTML = rows.map(row => {
+    const on = listed.length
+      ? listed.map(sys => `<div class="on" data-on="${sys.code}"><span class="k">${esc(sys.name)}</span>${isOnboarded(row, sys.code) ? '<span class="good">已上号</span>' : '<span class="dim">未上号</span>'}</div>`).join('')
+      : `<span class="dim">${nothing}</span>`
+    // 原出口：这个配置自己的代理上次检测到的出口；接入后走哪条代理由平台定
+    const exit = `${row.exit ? `<span class="mono">${row.exit}</span>` : '<span class="dim">未检测</span>'}<div class="note">接入代理由平台分配</div>`
+    // 操作列：只有一个按钮，下面不写字；不能点的原因、将上哪些系统，鼠标悬停在按钮上才显示
+    const todo = listed.filter(sys => !isOnboarded(row, sys.code))
+    const lacking = todo.find(sys => missing(sys))
+    const why = !listed.length ? nothing : !todo.length ? '已上号' : lacking ? `先填 ${lacking.name} 的参数` : ''
+    const note = why || `将上：${todo.map(sys => sys.name).join('、')}`
+    const act = `<div class="act"><button type="button" class="btn" data-act="go" data-row="${row.id}" title="${esc(note)}"${why ? ' disabled' : ''}>上号</button></div>`
+    return `<tr data-row="${row.id}"><td>${esc(row.name)}<div class="email">${esc(row.email)}</div></td><td data-exit>${exit}</td><td>${on}</td><td>${act}</td></tr>`
+  }).join('')
+}
+
+/* ---------- 4. 操作记录 ---------- */
+function renderLog() {
+  const known = new Set(s.systems.map(sys => sys.code))
+  const all = (s.scenario === 'many-records' ? [...RECORDS, ...OLDER] : RECORDS).filter(record => known.has(record.sys))
+  const records = all.slice(0, s.shown), left = all.length - records.length
+  $('log-scroll').dataset.total = all.length
+  $('drawer-mask').hidden = !s.drawer
+  $('drawer-sub').textContent = all.length ? `共 ${all.length} 条，新的在前。所有系统、所有范围的都在这里。` : '所有系统、所有范围的都在这里。'
+  // 最底部：还有就给一个按钮，再加 100 条；加载过又到头了，写明已经是全部
+  $('log-foot').hidden = all.length <= LOG_PAGE
+  $('log-more').hidden = left <= 0
+  $('log-more').textContent = `再显示 ${Math.min(LOG_PAGE, left)} 条（还有 ${left} 条）`
+  $('log-all').textContent = left <= 0 ? `已显示全部 ${all.length} 条` : ''
+  $('log').innerHTML = records.length ? records.map(record => {
+    const row = ROWS.find(item => item.id === record.row), sys = [IWZ, SECOND].find(item => item.code === record.sys)
+    const [tone, text] = RESULTS[record.result]
+    return `<tr><td>${record.at}</td><td>${esc(row.name)}<div class="email">${esc(row.email)}</div></td><td>${esc(sys.name)}<div class="order">${record.order}</div></td><td class="${tone}">${text}</td></tr>`
+  }).join('') : '<tr class="none"><td colspan="4">还没有记录。</td></tr>'
+}
+
+/* 打开抽屉：每次都从最新的 100 条看起 */
+function openDrawer() {
+  s.drawer = true
+  s.shown = LOG_PAGE
+  render()
+  $('log-scroll').scrollTop = 0
+  $('drawer').focus()
+}
+
+function closeDrawer() {
+  if (!s.drawer) return
+  s.drawer = false
+  render()
+  $('log-open').focus()
+}
+
+/* ---------- 演示情形 ---------- */
+function applyScenario(next) {
+  const two = ['second-system', 'second-off'].includes(next)
+  s.scenario = next
+  s.shown = LOG_PAGE
+  s.drawer = false
+  s.systems = two ? [IWZ, SECOND] : [IWZ]
+  s.conn.refused = next === 'key-revoked' ? clock() : null
+  s.conn.saved = next !== 'no-key'
+  s.editing = false
+  connError(null)
+  if (next === 'no-key') { $('f-url').value = 'http://127.0.0.1:18000'; $('f-key').value = '' }
+  // 打开页面时默认展开第一个平台已开启的系统；都没开启就展开第一个
+  s.open = (s.systems.find(sys => platform(sys.code).ok) || s.systems[0]).code
+  render()
+}
+
+function render() { renderConn(); renderSystems(); renderScope(); renderLog() }
+
+function reset() {
+  timers.forEach(clearTimeout); timers = []
+  s = fresh()
+  $('demo').value = ''
+  $('todo-clicked').textContent = ''
+  connError(null)
+  render()
+}
+
+$('conn-edit').onclick = startEdit
+$('conn-refresh').onclick = refresh
+$('f-save').onclick = saveConn
+$('f-cancel').onclick = () => { s.editing = false; connError(null); render() }
+$('f-reveal').onclick = () => { const key = $('f-key'); key.type = key.type === 'password' ? 'text' : 'password'; $('f-reveal').textContent = key.type === 'password' ? '显示' : '隐藏' }
+for (const id of ['f-url', 'f-key']) $(id).onkeydown = event => { if (event.key === 'Enter') saveConn(); if (event.key === 'Escape' && s.conn.saved) $('f-cancel').click() }
+$('systems').onchange = event => {
+  const box = event.target.closest('[data-pick]')
+  if (box) {
+    if (box.checked) s.picked.add(box.dataset.pick); else s.picked.delete(box.dataset.pick)
+    render()
+    return document.querySelector(`[data-pick="${box.dataset.pick}"]`)?.focus()
+  }
+  const control = event.target.closest('[data-param]')
+  if (!control) return
+  const code = control.closest('[data-form]').dataset.form
+  s.params[code] = { ...s.params[code], [control.dataset.param]: control.value }
+  render()
+}
+$('systems').onclick = event => { const head = event.target.closest('[data-toggle]'); if (head) toggle(head.dataset.toggle) }
+$('log-more').onclick = () => { s.shown += LOG_PAGE; render() }
+$('log-open').onclick = openDrawer
+$('drawer-x').onclick = closeDrawer
+$('drawer-mask').onmousedown = event => { if (event.target === $('drawer-mask')) closeDrawer() }
+document.onkeydown = event => { if (event.key === 'Escape') closeDrawer() }
+$('rows').onclick = event => {
+  const button = event.target.closest('button[data-act=go]')
+  if (!button || button.disabled) return
+  const row = ROWS.find(item => item.id === button.dataset.row)
+  const todo = chosen().filter(sys => !isOnboarded(row, sys.code))
+  // 原型：只说明点了哪一行、要上哪些系统；之后的步骤还没有设计
+  $('todo-clicked').textContent = ` 你刚点了 ${row.name} 的「上号」（要上 ${todo.map(sys => sys.name).join('、')}）。`
+}
+$('group').onchange = event => { s.group = event.target.value; $('todo-clicked').textContent = ''; render() }
+$('demo').onchange = event => applyScenario(event.target.value)
+$('theme').onclick = () => { const root = document.documentElement; const light = root.dataset.theme !== 'light'; root.dataset.theme = light ? 'light' : 'dark'; $('theme').textContent = light ? '深色主题' : '浅色主题' }
+$('reset').onclick = reset
+
+reset()
+// 供检查脚本读取状态；正式页面没有
+window.__proto = { state: () => s }
+})()
+</script>
+</body>
+</html>

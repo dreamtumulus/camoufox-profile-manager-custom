@@ -1,0 +1,133 @@
+'use client'
+
+import { useI18n } from '@/components/i18n-provider'
+import {
+  countsOf,
+  nothingChosen,
+  rowAction,
+  ROW_REASONS,
+  type ParamValues,
+  type RpaConnection,
+  type RpaSystem,
+  type ScopeGroup,
+  type ScopeRow,
+} from '@/lib/rpa-onboarding'
+
+/**
+ * The configuration scope, shared by every system, and the profiles in it.
+ *
+ * One group is chosen; its profiles that have an email address are listed
+ * with where each one's own proxy comes out, whether its account is on each
+ * chosen system, and one Onboard button. Nothing is written under the button:
+ * why it is disabled, or which systems it would onboard to, is its tooltip.
+ */
+export function ScopeTable({
+  connection,
+  groups,
+  group,
+  rows,
+  chosen,
+  values,
+  onGroup,
+  onOnboard,
+}: {
+  connection: RpaConnection
+  groups: ScopeGroup[]
+  group: string | null
+  rows: ScopeRow[]
+  /** The systems to onboard to now: ticked, and open on the platform. */
+  chosen: RpaSystem[]
+  values: ParamValues
+  onGroup: (group: string) => void
+  onOnboard: (row: ScopeRow, systems: RpaSystem[]) => void
+}) {
+  const { t } = useI18n()
+  const none = groups.length === 0
+
+  return (
+    <div className="panel px-4 py-3" data-testid="rpa-scope">
+      <label className="block text-[12px] text-ink-dim">
+        {t('Group')}
+        <select
+          className="field mt-1 w-full"
+          data-testid="rpa-group"
+          value={group ?? ''}
+          disabled={none}
+          onChange={event => onGroup(event.target.value)}
+        >
+          {none
+            ? <option value="">{t('No profiles in a group with an email address')}</option>
+            : groups.map(item => <option key={item.id} value={item.id}>{t('{name} · {count} profiles', { name: item.name, count: item.size })}</option>)}
+        </select>
+        <span className="mt-1 block text-[11px]">{t('Chosen by group. Only profiles with an email address are listed; a profile in no group cannot be onboarded.')}</span>
+      </label>
+
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-dim" aria-live="polite" data-testid="rpa-counts">
+        <span>{t('Profiles in scope')} <b className="font-medium tabular-nums text-ink">{rows.length}</b></span>
+        {connection.saved && <span>{t('Systems to onboard to now')} <b className="font-medium tabular-nums text-ink">{chosen.length}</b></span>}
+        {chosen.map(system => (
+          <span key={system.code}>{t('{system} onboarded', { system: system.name })} <b className="font-medium tabular-nums text-ink">{countsOf(rows, system.code).done}</b></span>
+        ))}
+      </div>
+
+      <table className="mt-1 w-full table-fixed border-collapse text-[12px]" data-testid="rpa-rows">
+        <thead>
+          <tr className="border-b border-line text-left text-ink-dim">
+            <th className="w-[34%] py-2 pr-2 font-normal sm:w-[30%]">{t('Profile / email')}</th>
+            <th className="hidden w-[22%] px-2 py-2 font-normal sm:table-cell">{t('Own exit')}</th>
+            <th className="px-2 py-2 font-normal">{t('Onboarding by system')}</th>
+            {/* As wide as the buttons below and centred, so it sits right over them. */}
+            <th className="w-[84px] py-2 pl-2 text-right font-normal"><span className="inline-block w-16 text-center">{t('Actions')}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && (
+            <tr><td colSpan={4} className="px-2 py-5 text-center text-ink-dim">{t('No profile can be onboarded. Put profiles in a group and import their email addresses, then come back.')}</td></tr>
+          )}
+          {rows.map(row => {
+            const action = rowAction(row, connection, chosen, values)
+            const why = action.enabled
+              ? t('Will onboard to: {systems}', { systems: action.systems.map(system => system.name).join(', ') })
+              : action.reason === 'params_missing'
+                ? t('Fill in the parameters of {system} first', { system: action.system.name })
+                : t(ROW_REASONS[action.reason])
+            return (
+              <tr key={row.profile_id} className="border-b border-line last:border-b-0" data-row={row.profile_id}>
+                <td className="py-2.5 pr-2 align-top [overflow-wrap:anywhere]">
+                  {row.name}
+                  <div className="mt-0.5 font-mono text-[11px] text-ink-dim">{row.email}</div>
+                </td>
+                <td className="hidden px-2 py-2.5 align-top sm:table-cell" data-testid="rpa-exit">
+                  {row.exit_ip ? <span className="font-mono">{row.exit_ip}</span> : <span className="text-ink-dim">{t('Not checked')}</span>}
+                  <div className="mt-0.5 text-[11px] text-ink-dim">{t('proxy assigned by the platform')}</div>
+                </td>
+                <td className="px-2 py-2.5 align-top">
+                  {chosen.length === 0 && <span className="text-ink-dim">{t(nothingChosen(connection))}</span>}
+                  {chosen.map(system => (
+                    <div key={system.code} className="flex flex-wrap gap-x-2.5 [&+&]:mt-1" data-system={system.code}>
+                      <span className="text-ink-dim sm:min-w-[96px]">{system.name}</span>
+                      {row.onboarded.includes(system.code)
+                        ? <span className="text-ok">{t('Already onboarded')}</span>
+                        : <span className="text-ink-dim">{t('Not onboarded yet')}</span>}
+                    </div>
+                  ))}
+                </td>
+                <td className="py-2.5 pl-2 text-right align-middle">
+                  <button
+                    type="button"
+                    className="btn btn-default w-16 px-0"
+                    title={why}
+                    disabled={!action.enabled}
+                    onClick={() => action.enabled && onOnboard(row, action.systems)}
+                  >
+                    {t('Onboard')}
+                  </button>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
