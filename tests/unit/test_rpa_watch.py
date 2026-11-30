@@ -99,6 +99,12 @@ class Context(Listened):
         self.fire("page", tab)
         return tab
 
+    def close(self):
+        """The whole browser closing: every tab goes, and whoever listens is told."""
+        for tab in self.pages:
+            tab.closed = True
+        self.fire("close")
+
 
 class Sessions:
     """The profiles' browsers: which run, and the links opened in them."""
@@ -108,6 +114,7 @@ class Sessions:
         self.opened: list[tuple[str, str]] = []
         self.tabs: list = []
         self.gone = False
+        self.closed: list[str] = []
 
     def run(self, profile_id, context):
         self.active_sessions[profile_id] = type("Session", (), {"context": context})()
@@ -120,6 +127,14 @@ class Sessions:
         tab = self.active_sessions[profile_id].context.open(url)
         self.tabs.append(tab)
         return "tab", tab
+
+    async def close_and_release(self, profile_id):
+        """The browser is closed when a flow is done; the profile is released with it."""
+        self.closed.append(profile_id)
+        session = self.active_sessions.pop(profile_id, None)
+        if session is not None:
+            session.context.close()
+        return session is not None
 
 
 @pytest.fixture
@@ -747,9 +762,10 @@ async def test_copy_code_hands_the_code_over_and_the_tab_is_closed(onboarding, m
         {"params": {"code_state": remote.code_for(number)}, "mode": "sync", "order_no": number}
     ]
     assert states(watching) == {"iwz": "onboarded"}
+    # The whole browser is closed with the result, the onboarding tab included.
     assert link_tab.closed is True
-    # The tab on the onboarding page is left as it is.
-    assert [tab.closed for tab in watching.context.pages[:1]] == [False]
+    assert all(tab.closed for tab in watching.context.pages)
+    assert manager.browser_sessions.closed == ["p18"]
 
 
 async def test_a_created_account_is_onboarded_and_recorded(onboarding, manager, remote):
@@ -767,7 +783,15 @@ async def test_a_created_account_is_onboarded_and_recorded(onboarding, manager, 
     assert total == 1
     assert {
         key: records[0][key]
-        for key in ("profile_name", "email", "system", "system_name", "order_no", "result")
+        for key in (
+            "profile_name",
+            "email",
+            "system",
+            "system_name",
+            "order_no",
+            "result",
+            "reason",
+        )
     } == {
         "profile_name": "UK 18",
         "email": "user18@example.com",
@@ -775,7 +799,9 @@ async def test_a_created_account_is_onboarded_and_recorded(onboarding, manager, 
         "system_name": "ClaudeGateway",
         "order_no": number,
         "result": "done",
+        "reason": None,
     }
+    assert manager.browser_sessions.closed == ["p18"]
     (order,) = store.orders("p18")
     assert order["state"] == "succeeded"
     audit = [
@@ -824,8 +850,9 @@ async def test_an_account_that_was_not_created_is_recorded_and_its_tab_closed_to
     store = RpaStore(manager.storage)
     # Not onboarded: it can be gone through again.
     assert store.onboarded() == {}
-    assert [row["result"] for row in store.records(None)[0]] == [record]
+    assert [(row["result"], row["reason"]) for row in store.records(None)[0]] == [(record, message)]
     assert store.orders("p18")[0]["state"] == order
+    assert manager.browser_sessions.closed == ["p18"]
     assert (await manager.storage.list_audit())[0]["result"] == "failure"
 
 
@@ -837,14 +864,19 @@ async def test_a_result_that_is_unknown_does_not_keep_it_from_being_gone_through
     await authorized(remote, link_tab)
     link_tab.press()
     await handed_over(onboarding)
-    first = watching.context.pages[0]
 
-    first.go(LOGIN)
-    first.go(ONBOARDING)
-    await done(watching)
+    # An unknown result closes the browser too; pressing Onboard again starts afresh.
+    assert manager.browser_sessions.closed == ["p18"]
+    assert "p18" not in onboarding.watches
+
+    context = Context(Tab(LOGIN))
+    manager.browser_sessions.run("p18", context)
+    again = onboarding.watch("p18", "user18@example.com", [GATEWAY], OPERATOR)
+    context.pages[0].go(ONBOARDING)
+    await done(again)
 
     assert len(remote.orders) == 2
-    assert states(watching) == {"iwz": "opened"}
+    assert states(again) == {"iwz": "opened"}
 
 
 async def test_a_refusal_short_of_a_result_leaves_the_tab_to_be_pressed_again(

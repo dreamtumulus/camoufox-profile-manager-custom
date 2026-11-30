@@ -649,7 +649,7 @@ async def test_what_is_not_a_group_id_is_refused(client, remote, body):
 # --- the records -------------------------------------------------------------------
 
 
-def record(profile, result="done", system="iwz", order="IWZ-ACC-1", email=None):
+def record(profile, result="done", system="iwz", order="IWZ-ACC-1", email=None, reason=None):
     """Note an onboarding, as onboarding will once it exists; returns the record's id."""
     return RpaStore(dependencies.get_storage_manager()).add_record(
         profile["id"],
@@ -659,6 +659,7 @@ def record(profile, result="done", system="iwz", order="IWZ-ACC-1", email=None):
         {"iwz": "ClaudeGateway"}.get(system, system),
         result,
         order,
+        reason,
     )
 
 
@@ -694,6 +695,7 @@ async def test_a_record_says_who_was_onboarded_where_and_what_came_of_it(client,
         "system_name": "ClaudeGateway",
         "order_no": "IWZ-ACC-20261130-000002",
         "result": "unknown",
+        "reason": None,
     }
     assert (read["records"][1]["order_no"], read["records"][1]["result"]) == (None, "failed")
 
@@ -767,6 +769,7 @@ async def test_a_record_has_no_place_for_a_key_a_link_or_a_code(client):
         "system_name",
         "order_no",
         "result",
+        "reason",
     }
 
 
@@ -1047,8 +1050,16 @@ class RowBrowser:
                     handler
                 ),
                 "new_page": lambda _self: browser.new_tab(),
+                "close": lambda _self: browser.close(),
             },
         )()
+
+    def close(self):
+        """The whole browser closing: every tab goes, and whoever listens is told."""
+        for tab in self.tabs:
+            tab.closed = True
+        for handler in self.listeners.get("close", []):
+            handler()
 
     async def new_tab(self):
         self.tabs.append(Tab())
@@ -1067,6 +1078,7 @@ class RowBrowser:
                 return browser.context
 
             async def __aexit__(self, *_exc):
+                browser.close()
                 return None
 
         return Camoufox()
@@ -1288,6 +1300,27 @@ async def settled(client, profile, state, system="iwz"):
     raise AssertionError(f"never {state}: {await progress_of(client)}")
 
 
+async def onboarded(client, profile, system="iwz"):
+    """Wait for the scope to say the profile's account is on the system."""
+    for _ in range(200):
+        scope = await scope_of(client)
+        row = next((item for item in scope["rows"] if item["profile_id"] == profile["id"]), None)
+        if row is not None and system in row["onboarded"]:
+            return row
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"never onboarded: {await scope_of(client)}")
+
+
+async def recorded(client, result):
+    """Wait for the newest record to be of this result, and return it."""
+    for _ in range(200):
+        page = await records_of(client, limit=5)
+        if page["records"] and page["records"][0]["result"] == result:
+            return page["records"][0]
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"never a {result} record: {await records_of(client, limit=5)}")
+
+
 async def sign_in_to_onboarding(row_browser):
     tab = row_browser.tabs[0]
     tab.moves("https://claude.ai/login")
@@ -1493,14 +1526,15 @@ async def test_copy_code_onboards_the_account_and_closes_the_tab(client, remote,
     assert remote.code_requests == []
 
     tab.press()
-    said = await settled(client, profile, "onboarded")
+    await onboarded(client, profile)
+    # The whole browser is closed with the result, so the row is no longer watched.
+    assert (await progress_of(client)) == {}
 
-    assert said == {"state": "onboarded", "reason": None, "message": None, "order_no": number}
     assert remote.code_requests == [
         {"params": {"code_state": remote.code_for(number)}, "mode": "sync", "order_no": number}
     ]
-    # Only the code's tab is closed.
-    assert [each.closed for each in row_browser.tabs] == [False, True]
+    # The whole browser is closed, both tabs with it.
+    assert all(each.closed for each in row_browser.tabs)
     # The row is onboarded to the system, and there is a record of it.
     scope = await scope_of(client)
     assert scope["rows"][0]["onboarded"] == ["iwz"]
@@ -1515,7 +1549,17 @@ async def test_copy_code_onboards_the_account_and_closes_the_tab(client, remote,
         record["system_name"],
         record["order_no"],
         record["result"],
-    ) == (profile["id"], "UK 17", "user17@example.com", "iwz", "ClaudeGateway", number, "done")
+        record["reason"],
+    ) == (
+        profile["id"],
+        "UK 17",
+        "user17@example.com",
+        "iwz",
+        "ClaudeGateway",
+        number,
+        "done",
+        None,
+    )
     assert audited("submit_rpa_auth_code") == [("submit_rpa_auth_code", profile["id"])]
     # The code is in no table and in no answer.
     code = remote.code_for(number)
@@ -1534,13 +1578,12 @@ async def test_an_onboarded_row_is_no_longer_watched_for_that_system(
     await authorize(remote, tab)
     await settled(client, profile, "awaiting_copy")
     tab.press()
-    await settled(client, profile, "onboarded")
+    await onboarded(client, profile)
+    assert (await progress_of(client)) == {}
 
     again = await open_row(client, profile)
 
     assert again.json()["systems"] == []
-    await sign_in_to_onboarding(row_browser)
-    await asyncio.sleep(0.03)
     assert len(remote.orders) == 1
 
 
@@ -1562,12 +1605,11 @@ async def test_an_account_that_was_not_created_is_recorded_and_can_be_tried_agai
     await settled(client, profile, "awaiting_copy")
 
     tab.press()
-    said = await settled(client, profile, state)
+    record = await recorded(client, result)
 
-    assert said["message"] == message
-    assert said["reason"] == ("rpa_create_failed" if creates == "failed" else None)
-    assert tab.closed is True
-    assert [record["result"] for record in (await records_of(client))["records"]] == [result]
+    assert record["reason"] == message
+    assert all(each.closed for each in row_browser.tabs)
+    assert (await progress_of(client)) == {}
     assert (await scope_of(client))["rows"][0]["onboarded"] == []
     # Not onboarded, so the next press of Onboard is for this system again.
     assert (await open_row(client, profile)).json()["systems"] == ["iwz"]
@@ -1592,8 +1634,8 @@ async def test_a_code_the_platform_refuses_leaves_the_tab_and_writes_no_record(
     # Pressed again once the platform takes it, it goes through.
     remote.refuse_code = None
     tab.press()
-    await settled(client, profile, "onboarded")
-    assert tab.closed is True
+    await onboarded(client, profile)
+    assert all(each.closed for each in row_browser.tabs)
 
 
 # --- who may ---------------------------------------------------------------------

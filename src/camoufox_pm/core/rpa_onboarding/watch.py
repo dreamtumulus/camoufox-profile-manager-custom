@@ -61,7 +61,10 @@ QUEUE_FOR = 600.0
 LISTEN = """() => { if (window.__cpmCopies !== undefined) return; window.__cpmCopies = 0;
   document.addEventListener('click', event => {
     const button = event.target instanceof Element ? event.target.closest('button, [role=button]') : null;
-    if (button && /^\\s*copy code\\s*$/i.test(button.textContent || '')) window.__cpmCopies += 1;
+    // The label is flanked by an aria-hidden icon glyph, so the button's text
+    // is not exactly "Copy code"; the words are looked for within it. The
+    // real page's label is English; the Chinese wording is taken as well.
+    if (button && /copy\\s*code|复制\\s*代码/i.test(button.textContent || '')) window.__cpmCopies += 1;
   }, true); }"""
 COPIED = "() => window.__cpmCopies > 0"
 TAKEN = "() => { window.__cpmCopies = 0 }"
@@ -291,7 +294,8 @@ class Onboarding:
         if watching is None or (context is not None and watching.context is not context):
             return
         del self.watches[profile_id]
-        if watching.round is not None:
+        # A round that closes the browser itself is not cancelled under its own feet.
+        if watching.round is not None and watching.round is not asyncio.current_task():
             watching.round.cancel()
         watching.unlink()
 
@@ -338,6 +342,8 @@ class Onboarding:
             if target.code not in {one.code for one in watching.targets}:
                 continue
             await self._one(watching, target)
+        # Every target may have failed before a code was ever handed over.
+        await self._close_if_done(watching, round_over=True)
 
     async def _one(self, watching: Watch, target: Target) -> None:
         store = self._store()
@@ -573,6 +579,7 @@ class Onboarding:
             target.name,
             _RESULTS[status],
             tab.order_no,
+            reason=why,
         )
         if status == "succeeded":
             store.record_onboarded(watching.profile_id, watching.email, target.code, tab.order_no)
@@ -602,6 +609,50 @@ class Onboarding:
             await tab.page.close()
         except Exception as exc:  # noqa: BLE001 - a tab closed by hand meanwhile is closed
             logger.info(f"The code's tab was not closed: {type(exc).__name__}")
+        # With every system of this press done, the browser is no longer needed.
+        await self._close_if_done(watching)
+
+    def _every_target_settled(self, watching: Watch) -> bool:
+        """Whether every system of this press, or with a link open, has a result.
+
+        Only a result the platform gave counts: an account created, not
+        created, or to be verified. A system that failed before a code was
+        handed over is left for another press of Onboard, which needs no new
+        sign-in, so the browser stays open for it.
+        """
+        codes = {target.code for target in watching.targets} | set(watching.links)
+        if not codes:
+            return False
+        for code in codes:
+            progress = watching.progress.get(code)
+            if progress is None:
+                return False
+            if progress.state in ("onboarded", "unknown"):
+                continue
+            if progress.state == "failed" and progress.reason == "rpa_create_failed":
+                continue
+            return False
+        return True
+
+    async def _close_if_done(self, watching: Watch, *, round_over: bool = False) -> None:
+        """Close the whole browser once nothing is left to authorize in it.
+
+        Closing takes the onboarding tab and the code tab with it. A system of
+        the same press that is still on its way keeps the browser open; only
+        when every one of them has a result is it closed and the profile
+        released.
+        """
+        if self.watches.get(watching.profile_id) is not watching:
+            return
+        if watching.running() and not round_over:
+            return
+        if not self._every_target_settled(watching):
+            return
+        try:
+            await self.manager.browser_sessions.close_and_release(watching.profile_id)
+            logger.info(f"Browser closed after onboarding profile {watching.profile_id}")
+        except Exception as exc:  # noqa: BLE001 - the record is written; a stuck close is not one
+            logger.warning(f"Browser not closed after onboarding: {type(exc).__name__}")
 
     async def shutdown(self) -> None:
         for profile_id in list(self.watches):

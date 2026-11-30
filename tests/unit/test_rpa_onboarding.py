@@ -787,6 +787,67 @@ async def test_orders_made_while_the_table_checked_its_states_are_carried_over(t
     connection.close()
 
 
+async def test_records_made_before_their_reason_was_kept_are_carried_over(tmp_path):
+    """The reason column was added later; the rows made before it stay as they were."""
+    import sqlite3
+
+    from camoufox_pm.core.rpa_onboarding.store import initialize_tables
+
+    connection = sqlite3.connect(tmp_path / "old.db")
+    connection.row_factory = sqlite3.Row
+    connection.execute("""
+        CREATE TABLE rpa_onboarding_record (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at TIMESTAMP NOT NULL,
+            profile_id TEXT NOT NULL,
+            profile_name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            system TEXT NOT NULL,
+            system_name TEXT NOT NULL,
+            order_no TEXT,
+            result TEXT NOT NULL CHECK (result IN ('done', 'failed', 'unknown'))
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX rpa_onboarding_record_profile ON rpa_onboarding_record (profile_id, id)"
+    )
+    connection.execute(
+        "INSERT INTO rpa_onboarding_record "
+        "(id, at, profile_id, profile_name, email, system, system_name, order_no, result) "
+        "VALUES (3, 't', 'p18', 'UK 18', 'u@example.com', 'iwz', 'ClaudeGateway', 'IWZ-1', "
+        "'failed')"
+    )
+    connection.commit()
+
+    initialize_tables(connection)
+    initialize_tables(connection)
+
+    row = dict(connection.execute("SELECT * FROM rpa_onboarding_record").fetchone())
+    assert (row["result"], row["reason"]) == ("failed", None)
+    # The column is there for what comes next.
+    connection.execute("UPDATE rpa_onboarding_record SET reason = 'why' WHERE id = 3")
+    assert (
+        connection.execute("SELECT reason FROM rpa_onboarding_record").fetchone()["reason"] == "why"
+    )
+    connection.close()
+
+
+def test_a_record_keeps_the_platforms_reason(store):
+    store.add_record(
+        "p18",
+        "UK 18",
+        "u@example.com",
+        "iwz",
+        "ClaudeGateway",
+        "failed",
+        "IWZ-1",
+        "该账号已存在",
+    )
+    rows, total, _left = store.records(None)
+    assert total == 1
+    assert (rows[0]["result"], rows[0]["reason"]) == ("failed", "该账号已存在")
+
+
 async def test_an_orders_states_are_the_codes_to_keep(store):
     order = store.add_order("p18", "User18@Example.com", "iwz", "IWZ-ACC-1")
 

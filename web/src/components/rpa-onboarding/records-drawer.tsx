@@ -141,21 +141,22 @@ function Drawer({ onClose }: { onClose: () => void }) {
               <tr className="text-left text-ink-dim">
                 <th className="sticky top-0 z-10 w-[60px] bg-surface py-2 pr-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[104px]">{t('Time')}</th>
                 <th className="sticky top-0 z-10 bg-surface px-2 py-2 font-normal shadow-[0_1px_var(--color-line)]">{t('Profile')}</th>
-                <th className="sticky top-0 z-10 w-[36%] bg-surface px-2 py-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[200px]">{t('System / order')}</th>
-                <th className="sticky top-0 z-10 w-[78px] bg-surface py-2 pl-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[124px]">{t('Result')}</th>
+                <th className="sticky top-0 z-10 w-[36%] bg-surface px-2 py-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[170px]">{t('System / order')}</th>
+                <th className="sticky top-0 z-10 w-[78px] bg-surface py-2 pl-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[100px]">{t('Result')}</th>
+                <th className="sticky top-0 z-10 hidden w-[160px] bg-surface py-2 pl-2 font-normal shadow-[0_1px_var(--color-line)] sm:table-cell">{t('Reason')}</th>
               </tr>
             </thead>
             <tbody>
-              {rows === null && !failed && <tr><td colSpan={4} className="py-5 text-center text-ink-dim">{t('Loading…')}</td></tr>}
+              {rows === null && !failed && <tr><td colSpan={5} className="py-5 text-center text-ink-dim">{t('Loading…')}</td></tr>}
               {rows === null && failed && (
                 <tr>
-                  <td colSpan={4} className="py-5 text-center text-danger" role="alert">
+                  <td colSpan={5} className="py-5 text-center text-danger" role="alert">
                     {t('The records could not be read.')}
                     <button type="button" className="btn btn-default ml-3" onClick={() => read()}>{t('Retry')}</button>
                   </td>
                 </tr>
               )}
-              {rows?.length === 0 && <tr><td colSpan={4} className="py-5 text-center text-ink-dim">{t('No records yet.')}</td></tr>}
+              {rows?.length === 0 && <tr><td colSpan={5} className="py-5 text-center text-ink-dim">{t('No records yet.')}</td></tr>}
               {shown.map(record => (
                 <tr key={record.id} className="border-b border-line last:border-b-0">
                   <td className="py-2.5 pr-2 align-top tabular-nums">{time(record.at)}</td>
@@ -171,6 +172,9 @@ function Drawer({ onClose }: { onClose: () => void }) {
                     )}
                   </td>
                   <td className={`py-2.5 pl-2 align-top ${TONES[RESULTS[record.result].tone]}`}>{t(RESULTS[record.result].text)}</td>
+                  <td className="hidden py-2.5 pl-2 align-top text-ink-dim [overflow-wrap:anywhere] sm:table-cell" data-testid="rpa-record-reason">
+                    {record.reason ?? ''}
+                  </td>
                 </tr>
               ))}
             </tbody>

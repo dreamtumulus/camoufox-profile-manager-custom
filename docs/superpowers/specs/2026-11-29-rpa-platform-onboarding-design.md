@@ -1418,3 +1418,52 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 - **没有向真实的 RPA 平台提交过授权码**（那会在 ClaudeGateway 里建出真账号）。请求的写法是照平台源码和替身平台写的；真实平台接受、拒绝、结果未知这三种回答都没有实际收到过。
 - 打包后的安装版、Windows、Linux 没有试。
 
+
+### 11.7 结果后关闭整个浏览器，失败原因入记录（2026-11-30）
+
+真机验收走到 S1 回填后，你定了两处，并说明了 S1 这次失败的性质：
+
+1. **平台给出结果后，成功、创建失败、结果未知都自动关掉整个浏览器**，不只关授权码标签页。
+2. **操作记录加一列「原因」**，失败和未知时保存平台原话；浏览器关掉后还能看到。
+3. S1 返回的「订阅档位 team（Standard 席位） 不支持上号」是 **S1 自己的业务结果**：S1 已经关闭了上号通道，所以这个失败是正常的，不是应用或平台故障。应用把它当平台结果处理是对的；S1 的成功路径要等通道重新开。
+
+#### 做了的
+
+- **失败原因入记录。** `rpa_onboarding_record` 加 `reason` 列（迁移：旧表 `ALTER TABLE` 加列，旧记录为 NULL）；`failed` / `unknown` 写平台原话，`done` 为 NULL；`GET /records` 每行多 `reason`；抽屉加「原因」列，窄窗口（640 以下）隐藏这一列，避免横向滚动。
+- **平台出结果后关整个浏览器。** `_settle` 写记录、审计、关授权码标签页之后，若这一行的所有系统都已有平台结果，就关闭整个浏览器并释放配置；授权码页和 onboarding 页一起关。
+- **多系统不会在第一个结果后就关。** 等所有系统都有结果再关，否则会打断后面系统的授权；判断在 `_every_target_settled`。
+- **只关「平台已给结果」的。** 成功、`rpa_create_failed`、`unknown` 会关；连链接都没取到的失败（平台拒绝、排队超时、浏览器没了等）保留浏览器，方便再点「上号」重试，不用重新登录。这是原来的重试路径，没有被这次改动拿掉。
+- **页面在监听结束时重读范围。** 浏览器一关，`/progress` 里这一行就没了；页面发现监听中的行变少时重新读 `scope`，所以成功后行会变「已上号」，失败后行回「未上号」，原因在操作记录里。
+- **终态在进度里存在的时间很短。** 页面不保证看到 `onboarded` / `failed` 的进度状态；成功看范围，失败看记录。这是「有结果就关浏览器」的直接后果。
+
+#### 和之前说法不同的地方
+
+- 11.5 / 11.6 写的是「只关授权码那个标签页，停在 onboarding 的标签页和浏览器都不动」。现在平台给出结果后会关整个浏览器；没取到链接的失败仍保留浏览器。
+- 操作记录原来只有四列（时间、配置、系统/单号、结果），现在多一列原因。
+
+#### 文件
+
+| 位置 | 内容 |
+| --- | --- |
+| `src/camoufox_pm/core/rpa_onboarding/store.py` | 记录表加 `reason` 和迁移；`add_record` / `records` 带上原因 |
+| `src/camoufox_pm/core/rpa_onboarding/watch.py` | `_settle` 写原因；全部有结果后关整个浏览器；`_every_target_settled` |
+| `src/camoufox_pm/api/models/rpa_onboarding.py` | 记录模型加 `reason` |
+| `web/src/lib/rpa-onboarding.ts`、`components/rpa-onboarding/records-drawer.tsx`、`app/rpa-onboarding/page.tsx`、两份文案 | 原因列；监听结束后重读范围 |
+| `tests/unit/test_rpa_onboarding.py`、`test_rpa_watch.py`、`tests/integration/test_api_rpa_onboarding.py`、`tests/support` | 迁移、原因、关闭浏览器、范围刷新 |
+| `web/tests/rpa_onboarding_ui.py` | 原因列、浏览器关闭后范围刷新 |
+| `docs/api.md` | 记录字段、关闭整个浏览器 |
+
+#### 验证
+
+- 后端 RPA 相关 **342 项**通过（单元与接口）；全套 `tests/unit tests/integration`（不含 `test_system_proxy.py`）**3186 项通过、22 项跳过、0 失败**；`ruff check`、`ruff format --check`、RPA 模块 `mypy` 通过。
+- 前端 `tsc`、`eslint`、单测 **97 项**通过；页面测试 **73 项**在 Chrome 里通过，含「浏览器关掉后范围被重新读」和「抽屉原因列」。
+- 真实数据里旧的 `CCMAX-ACC-20261130-000008` 记录是在加列之前写的，`reason` 为 NULL；新的失败/未知记录会带原因。应用已重启，迁移已执行。
+- **2026-11-30 20:00 用新号 `frances.foster@barolo.study`、同一行两个系统跑了一遍**：S1 先开链接，ClaudeGateway 后开；ClaudeGateway 成功（`IWZ-ACC-20261130-000003`，记录 `done`，记已上号），S1 返回关闭通道的业务失败（`CCMAX-ACC-20261130-000009`，记录 `failed`，原因列是 S1 原话）；两边都有结果后**整个浏览器自动关闭**，`/progress` 变空，配置范围只剩 S1 未上号。详细记录见 [验收记录](rpa-onboarding-acceptance-2026-11-30.md)。
+- 11.6 里「真实 claude.ai / 真实平台没有验证」的部分，这一轮已经补上：真实 claude.ai 登录和 onboarding、真实授权页与 callback 页、真实平台取单/取链接/回填，都走通了。
+
+#### 没有验证的
+
+- S1 成功路径（通道关闭）。
+- ClaudeGateway 的失败/未知分支：这次它成功了；这两种由单元和接口测试覆盖，没有在真实平台上强制制造。
+- 链接过期、手动关浏览器、应用重启：还没有在真实链路上走。自动关浏览器这次已经走到。
+- Windows、Linux、打包后的安装版。

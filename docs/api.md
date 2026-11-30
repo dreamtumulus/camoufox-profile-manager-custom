@@ -951,9 +951,10 @@ address the caller may see; what was chosen before then stays.
 One record for each onboarding of one account to one system, and what came of
 it, whatever the system and the scope. A record is written when the platform
 has a result for a code that was handed over: the account created, not
-created, or to be verified. This is the route the records drawer of the RPA
-onboarding page reads. Administrators and operators may call it; a viewer
-gets `403`.
+created, or to be verified. A failure or an unknown result keeps the
+platform's own words in `reason`, so they still read after the browser has
+been closed. This is the route the records drawer of the RPA onboarding page
+reads. Administrators and operators may call it; a viewer gets `403`.
 
 ```http
 GET /api/v1/rpa-onboarding/records?limit=100             the newest records
@@ -972,7 +973,8 @@ GET /api/v1/rpa-onboarding/records?limit=100&before=156  those older than record
       "system": "iwz",
       "system_name": "ClaudeGateway",
       "order_no": "IWZ-ACC-20261130-000123",
-      "result": "done"
+      "result": "done",
+      "reason": null
     }
   ],
   "total": 255,
@@ -986,6 +988,7 @@ GET /api/v1/rpa-onboarding/records?limit=100&before=156  those older than record
 | `profile_name`, `system_name` | What the profile and the system were called when it happened, so a record still reads after the profile is renamed or deleted, or the system leaves the platform. |
 | `order_no` | The platform's number for the order; `null` when it failed before one was given. |
 | `result` | `done`, `failed`, or `unknown` for an onboarding whose outcome the platform could not say. |
+| `reason` | The platform's own words when it failed or gave no clear result; `null` when the account was created. It holds no key, authorization link or authorization code. |
 | `total` | Every record, whatever the page. |
 | `left` | How many are older than the last of `records`. |
 
@@ -1097,9 +1100,9 @@ When the button is pressed:
 
 | The platform says | What is done |
 | --- | --- |
-| `succeeded` | The account is recorded as onboarded to that system, a record is written (`done`), and the tab is closed. |
-| `failed`, with the system's reason | A record is written (`failed`), the tab is closed, and the row says the reason. It is not onboarded. |
-| `unknown` | A record is written (`unknown`), the tab is closed, and the row says the result is to be verified. It is not onboarded, and nothing keeps it from being gone through again: whoever does so should look in the system first, since the account may exist. |
+| `succeeded` | The account is recorded as onboarded to that system, a record is written (`done`), and the whole browser is closed. |
+| `failed`, with the system's reason | A record is written (`failed`, with `reason`), the whole browser is closed, and the row says the reason. It is not onboarded. |
+| `unknown` | A record is written (`unknown`, with `reason`), the whole browser is closed, and the row says the result is to be verified. It is not onboarded, and nothing keeps it from being gone through again: whoever does so should look in the system first, since the account may exist. |
 | a refusal, or no answer | Nothing is recorded and the tab stays open: the row says why, and the button can be pressed again. |
 
 After an error of the platform's own in the middle of the flow (a `5xx`), or
@@ -1108,10 +1111,12 @@ one the platform had already handed to the system is treated as `unknown`,
 since the account may exist.
 
 The code is handed over once: presses while it is being handed over, or after
-there is a result, do nothing. Only the tab with the code is closed; the tab
-on the onboarding page and the browser are left. A later link for the same
-system takes the earlier one's place, whose tab is then no longer watched:
-its code would be refused.
+there is a result, do nothing. Once every system of that press has a result,
+the whole browser is closed with the code's tab and the onboarding tab, and
+the profile is released. A system that failed before a code was handed over
+keeps the browser open, so that another press of Onboard needs no new
+sign-in. A later link for the same system takes the earlier one's place,
+whose tab is then no longer watched: its code would be refused.
 
 The platform gives a link three minutes to be answered with its code, counted
 from when the link was handed out.

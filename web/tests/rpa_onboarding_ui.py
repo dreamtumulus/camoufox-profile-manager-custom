@@ -80,6 +80,9 @@ def records():
             # The oldest one failed before the platform gave it a number.
             "order_no": None if number == 1 else f"IWZ-ACC-20261129-{number - 132:06d}" if number > 132 else f"IWZ-ACC-20261128-{number:06d}",
             "result": "failed" if number == 1 else result,
+            "reason": {"failed": "该账号已存在", "unknown": "创建超时，结果未知", "done": None}[
+                "failed" if number == 1 else result
+            ],
         })
     return made
 
@@ -1051,6 +1054,19 @@ class RpaOnboardingUI(DesktopUI):
         expect(first.get_by_test_id("rpa-record-order")).to_have_text("IWZ-ACC-20261130-000001")
         expect(first).to_contain_text("Onboarded")
 
+    def test_a_browser_closed_with_its_result_is_read_into_the_scope(self):
+        self.open()
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("018").click()
+        # A watched row first, as when the browser is open and waiting.
+        self.progress["sample-018"] = {"iwz": at("waiting")}
+        expect(self.state_of("018")).to_have_text("Waiting for sign-in…", timeout=6000)
+        # The server closes the browser as soon as it has a result: the row leaves progress.
+        self.progress = {}
+        self.rows["de9"][1]["onboarded"] = ["iwz"]
+        expect(self.state_of("018")).to_have_text("Already onboarded", timeout=6000)
+        expect(self.onboard("018")).to_be_disabled()
+
     def test_an_account_that_was_not_created_says_what_the_system_said(self):
         self.progress = {"sample-018": {"iwz": at("failed", "rpa_create_failed", "该账号已存在")},
                          "sample-017": {"iwz": at("unknown", message="创建超时，结果未知")},
@@ -1250,7 +1266,7 @@ class RpaOnboardingUI(DesktopUI):
         self.assertAlmostEqual(spot["width"], 720, delta=1)
         self.assertAlmostEqual(spot["y"], 0, delta=1)
         self.assertAlmostEqual(spot["height"], size["height"], delta=1)
-        expect(drawer.locator("thead th")).to_have_text(["Time", "Profile", "System / order", "Result"])
+        expect(drawer.locator("thead th")).to_have_text(["Time", "Profile", "System / order", "Result", "Reason"])
         expect(self.page.get_by_test_id("rpa-records-total")).to_have_text("255 in all, newest first. Every system and every scope is here.")
         first = drawer.locator("tbody tr").first
         expect(first).to_contain_text("德国住宅9-018")
@@ -1259,6 +1275,10 @@ class RpaOnboardingUI(DesktopUI):
         expect(first.get_by_test_id("rpa-record-order")).to_have_text("IWZ-ACC-20261129-000123")
         for result in ["Onboarded", "Creation failed", "Result unknown, to be verified"]:
             expect(drawer.locator("tbody")).to_contain_text(result)
+        # The platform's own reason for a failure or an unknown result is kept.
+        expect(drawer.get_by_test_id("rpa-record-reason").first).to_have_text("")
+        expect(drawer.locator("tbody")).to_contain_text("该账号已存在")
+        expect(drawer.locator("tbody")).to_contain_text("创建超时，结果未知")
 
         drawer.get_by_role("button", name="Close").click()
         expect(drawer).to_have_count(0)

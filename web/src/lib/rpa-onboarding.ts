@@ -90,6 +90,8 @@ export interface OnboardingRecord {
   /** The platform's number for the order; null when it failed before one was given. */
   order_no: string | null
   result: RecordResult
+  /** The platform's own words when it failed or gave no clear result; null when the account was created. */
+  reason: string | null
 }
 
 /** What is filled in for each system: { system: { parameter: value } }. */

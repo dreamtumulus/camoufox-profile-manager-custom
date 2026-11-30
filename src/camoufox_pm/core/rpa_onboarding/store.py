@@ -84,9 +84,11 @@ def initialize_tables(connection: sqlite3.Connection) -> None:
             system TEXT NOT NULL,
             system_name TEXT NOT NULL,
             order_no TEXT,
-            result TEXT NOT NULL CHECK (result IN ('done', 'failed', 'unknown'))
+            result TEXT NOT NULL CHECK (result IN ('done', 'failed', 'unknown')),
+            reason TEXT
         )
     """)
+    _records_with_reason(connection)
     connection.execute(
         "CREATE INDEX IF NOT EXISTS rpa_onboarding_record_profile "
         "ON rpa_onboarding_record (profile_id, id)"
@@ -141,6 +143,22 @@ def _orders_without_state_check(connection: sqlite3.Connection) -> None:
             "email, system, order_no, state, reason FROM rpa_onboarding_order_old"
         )
         connection.execute("DROP TABLE rpa_onboarding_order_old")
+
+
+def _records_with_reason(connection: sqlite3.Connection) -> None:
+    """Add the reason column to records made before it was kept.
+
+    A record of a failure or an unknown result keeps the platform's own words;
+    records made before this have none. `ALTER TABLE` keeps every row as it is.
+    """
+    names = {
+        str(column["name"])
+        for column in connection.execute("PRAGMA table_info(rpa_onboarding_record)")
+    }
+    if "reason" in names:
+        return
+    with connection:
+        connection.execute("ALTER TABLE rpa_onboarding_record ADD COLUMN reason TEXT")
 
 
 def preview_of(key: str) -> str:
@@ -324,19 +342,32 @@ class RpaStore:
         system_name: str,
         result: str,
         order_no: str | None = None,
+        reason: str | None = None,
     ) -> int:
         """Record one onboarding of one account to one system; returns the record's id.
 
-        `result` is "done", "failed" or "unknown". Called when the platform
-        has a result for a code handed over. A record holds no key,
-        authorization link or authorization code, and has no place for one.
+        `result` is "done", "failed" or "unknown"; `reason` is the platform's
+        own words when it failed or gave no clear result, and None when the
+        account was created. Called when the platform has a result for a code
+        handed over. A record holds no key, authorization link or
+        authorization code, and has no place for one.
         """
         with self.connection:
             cursor = self.connection.execute(
                 "INSERT INTO rpa_onboarding_record "
-                "(at, profile_id, profile_name, email, system, system_name, order_no, result) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (_now(), profile_id, profile_name, email, system, system_name, order_no, result),
+                "(at, profile_id, profile_name, email, system, system_name, order_no, result, "
+                "reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    _now(),
+                    profile_id,
+                    profile_name,
+                    email,
+                    system,
+                    system_name,
+                    order_no,
+                    result,
+                    reason,
+                ),
             )
         return int(cursor.lastrowid or 0)
 
@@ -369,7 +400,8 @@ class RpaStore:
             dict(row)
             for row in self.connection.execute(
                 "SELECT id, at, profile_id, profile_name, email, system, system_name, order_no, "
-                f"result FROM rpa_onboarding_record WHERE id < ?{seen} ORDER BY id DESC LIMIT ?",
+                f"result, reason FROM rpa_onboarding_record WHERE id < ?{seen} "
+                "ORDER BY id DESC LIMIT ?",
                 [before if before is not None else 2**62, *seen_values, limit],
             )
         ]

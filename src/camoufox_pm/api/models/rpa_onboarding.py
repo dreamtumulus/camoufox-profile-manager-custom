@@ -143,6 +143,9 @@ class RecordData(BaseModel):
     #: The platform's number for the order; None when it failed before one was given.
     order_no: str | None = None
     result: Literal["done", "failed", "unknown"]
+    #: The platform's own words when it failed or gave no clear result; None when the
+    #: account was created, or when the platform gave no reason.
+    reason: str | None = None
 
 
 class RecordsData(BaseModel):

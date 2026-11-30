@@ -1718,5 +1718,6 @@
   "Waiting for Copy code…": "等待复制授权码…",
   "Submitting the code…": "正在提交授权码…",
   "The page shows no code for this link.": "页面上没有这条链接的授权码。",
-  "The account was not created.": "账号没有创建成功。"
+  "The account was not created.": "账号没有创建成功。",
+  "Reason": "原因"
 }

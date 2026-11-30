@@ -148,6 +148,18 @@ export default function RpaOnboardingPage() {
     rpaOnboardingAPI.scope().then(read => { if (asked === scopeAsked.current) setScope(read) }).catch(() => {})
   }, [settledNow])
 
+  // A browser closed when its flow is done takes the row out of progress: what
+  // it came to is read from the scope again.
+  const watchedRows = Object.keys(progress).length
+  const watchedBefore = useRef(0)
+  useEffect(() => {
+    if (watchedRows < watchedBefore.current) {
+      const asked = ++scopeAsked.current
+      rpaOnboardingAPI.scope().then(read => { if (asked === scopeAsked.current) setScope(read) }).catch(() => {})
+    }
+    watchedBefore.current = watchedRows
+  }, [watchedRows])
+
   const moving = progressMoving(progress)
   useEffect(() => {
     // Only while something is on its way: a row that has its link, or failed, is not asked about.
