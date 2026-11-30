@@ -19,25 +19,21 @@ profile's browser and is deliberately not disguised:
 There is one at a time for the whole installation. Whoever may use the page
 sees it open and may close it.
 
-Since nothing names the graphics card, Camoufox reads this computer's own
-before each first launch, by starting the whole browser once, window and all,
-and closing it again. `known_gpu` has it read without a window where that is
-known to give the same answer, and remembers the answer on this computer.
+Since nothing names the graphics card, Camoufox reads this computer's own;
+`host_device` has that answer remembered on this computer, as it does for the
+profiles' browsers, and writes the record of the window.
 """
 
 import asyncio
-import json
 import shutil
-import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
 
-from .. import browser_install
+from .. import browser_install, host_device
 from ..browser_session import BrowserLaunchError, BrowserSessionManager, BrowserTerminationError
 from ..onboarding import OnboardingError
 
@@ -55,13 +51,8 @@ SYSTEM_PROXY = 5
 WINDOW_CLOSED, APPLICATION_STOPPED = "window_closed", "application_stopped"
 #: Its data folders are named so; only these are swept.
 DATA_PREFIX = "window-"
-#: The graphics card read for a browser build, kept beside the data folders.
-GPU_FILE = "gpu.json"
-#: Firefox's own record of how its windows were left, in a data folder.
-WINDOW_FILE = "xulstore.json"
-#: The window to go back to from maximized: this large at most, with at least
-#: this much of the screen left around it.
-NORMAL_SIZE, NORMAL_MARGIN = (1280, 729), (160, 171)
+#: Where an earlier version kept the graphics card it had read; removed when swept.
+_OLD_GPU_FILE = "gpu.json"
 #: How long a browser may be without a window before it is taken for closed.
 #: On macOS closing the last window leaves the application running.
 EMPTY_FOR = 0.6
@@ -83,106 +74,6 @@ def launch_options(data: Path) -> dict[str, Any]:
         # outright so that nothing on the way to the launch decides otherwise.
         "firefox_user_prefs": {"network.proxy.type": SYSTEM_PROXY},
     }
-
-
-def window_left(screen: tuple[int, int] | None) -> dict[str, str]:
-    """How the window is said to have been left: maximized, over a centred normal window.
-
-    `screen` is the display's size as Firefox counts it; without one only
-    "maximized" is said, and the normal window is wherever Firefox puts it.
-    """
-    left = {"sizemode": "maximized"}
-    if screen is not None:
-        width, height = (
-            max(min(most, have - margin), have // 2)
-            for most, have, margin in zip(NORMAL_SIZE, screen, NORMAL_MARGIN, strict=True)
-        )
-        left.update(
-            screenX=str((screen[0] - width) // 2),
-            screenY=str((screen[1] - height) // 2),
-            width=str(width),
-            height=str(height),
-        )
-    return left
-
-
-def _screen() -> tuple[int, int] | None:
-    """This computer's largest display, in the units Firefox lays windows out in."""
-    try:
-        from camoufox.display import largest_display
-
-        display = largest_display()
-    except Exception:  # noqa: BLE001 - no display to ask is not a reason to fail the launch
-        return None
-    return None if display is None else (int(display.width), int(display.height))
-
-
-def write_window(data: Path, screen: tuple[int, int] | None) -> None:
-    """Say in a new data folder how its window was left, before the browser first reads it."""
-    record = {"chrome://browser/content/browser.xhtml": {"main-window": window_left(screen)}}
-    (data / WINDOW_FILE).write_text(json.dumps(record), encoding="utf-8")
-
-
-def _remembered_gpu(file: Path, browser: str) -> tuple[str, str] | None:
-    try:
-        kept = json.loads(file.read_text(encoding="utf-8"))
-        vendor, renderer = kept["gpu"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    if (
-        kept.get("browser") != browser
-        or not isinstance(vendor, str)
-        or not isinstance(renderer, str)
-    ):
-        return None
-    return vendor, renderer
-
-
-@contextmanager
-def known_gpu(folder: Path) -> Iterator[None]:
-    """While a launch is made, answer Camoufox's question about this computer's graphics card.
-
-    Camoufox asks by starting the browser, with a window when the launch has
-    one, and remembers the answer only until the application stops. Here the
-    answer is kept in `folder` for the browser build it was read from, so the
-    question costs a launch once per build; and on macOS, where the same card
-    is found without a window, that one launch shows none. Elsewhere it is
-    asked as Camoufox would ask, since a browser without a window may draw on
-    another device there.
-
-    `host_gpu` is Camoufox's own function, looked up by name each time it
-    asks; a Camoufox without it is left to ask in its own way.
-    """
-    try:
-        from camoufox import utils as camoufox_utils
-    except ImportError:
-        yield
-        return
-    ask = getattr(camoufox_utils, "host_gpu", None)
-    if ask is None:
-        yield
-        return
-    file = folder / GPU_FILE
-
-    def host_gpu(executable_path: Any, headless: bool, env: Any, prefs: Any) -> Any:
-        browser = str(executable_path)
-        remembered = _remembered_gpu(file, browser)
-        if remembered is not None:
-            return remembered
-        found = ask(executable_path, True if sys.platform == "darwin" else headless, env, prefs)
-        if found:
-            try:
-                folder.mkdir(parents=True, exist_ok=True)
-                file.write_text(json.dumps({"browser": browser, "gpu": list(found)}), "utf-8")
-            except OSError as exc:
-                logger.warning(f"The graphics card could not be remembered: {exc}")
-        return found
-
-    camoufox_utils.host_gpu = host_gpu
-    try:
-        yield
-    finally:
-        camoufox_utils.host_gpu = ask
 
 
 def _remove(folder: Path) -> None:
@@ -209,6 +100,7 @@ class Firefox:
         if self.root.is_dir():
             for left in self.root.glob(f"{DATA_PREFIX}*"):
                 _remove(left)
+            (self.root / _OLD_GPU_FILE).unlink(missing_ok=True)
 
     async def open(self) -> State:
         """Open it, or leave it open. Raises OnboardingError when it cannot be started."""
@@ -227,11 +119,11 @@ class Firefox:
             try:
                 self.root.mkdir(parents=True, exist_ok=True)
                 data = Path(tempfile.mkdtemp(prefix=DATA_PREFIX, dir=self.root))
-                write_window(data, await asyncio.to_thread(_screen))
-                with known_gpu(self.root):
-                    session = await self.sessions.launch(
-                        NAME, launch_options(data), on_exit=self._window_closed
-                    )
+                host_device.write_window(data, await asyncio.to_thread(host_device.screen))
+                host_device.remember_gpu(self.root.parent)
+                session = await self.sessions.launch(
+                    NAME, launch_options(data), on_exit=self._window_closed
+                )
             except BaseException as exc:
                 self.state = "closed"
                 if data is not None:

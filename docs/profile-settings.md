@@ -21,7 +21,7 @@ upgrade procedure. Measurements from older builds are labelled separately.
 | `languages`            | list[str]   | e.g. `["en-US", "en"]`                        |
 | `timezone`             | str \| null | e.g. `Europe/Berlin`; forwarded to Camoufox   |
 | `locale`               | str \| null | e.g. `en_US`                                  |
-| `window_width/height`  | int \| null | Browser window size                           |
+| `window_width/height`  | int \| null | Window size of a profile that has no pinned machine yet; a pinned profile opens maximized (see below) |
 | `geolocation`          | dict \| null| `{lat, lon, accuracy?}`; enables spoofed geo  |
 | `hardware_concurrency` | int \| null | CPU cores reported to the page                |
 | `device_memory`        | int \| null | Stored intent (not all values map to Camoufox)|
@@ -88,6 +88,37 @@ Only the machine is frozen:
 Location and locale are deliberately left out: freezing them would pin a Berlin
 timezone onto a profile that later moves to a Tokyo proxy, and a timezone that
 contradicts the exit IP is easier to spot than no spoofing at all.
+
+### What follows the computer instead
+
+Three things of the pin are stored but not handed to a browser that is started
+with a window. They follow the computer the application is being used on
+(`core/host_device.py`):
+
+| | What a page sees |
+| --- | --- |
+| The screen (`screen.*`) | This computer's own display, at its own scaling. |
+| The window (`window.*`) | A window maximized from its first frame; Restore goes to a window in the middle of the screen. `window_width/height` is not used. |
+| The graphics card (`webGl*`) | This computer's own, **when the pin is of this computer's operating system**. A profile pinned as another system cannot claim this computer's card and keeps the one it was pinned with. |
+
+Everything else is replayed from the pin as before: the user agent and platform,
+the processor, fonts, voices, media devices and the audio seed.
+
+What this gives up: on one computer every profile now shows the same screen and,
+for profiles of that computer's system, the same graphics card. Moved to another
+computer, a profile shows that computer's.
+
+The pin itself is not rewritten, so the values it was made with are still there.
+A browser started without a window is handed the whole pin, as before. A launch
+that asks for a window size (`window_size` in the launch request) opens at that
+size instead of maximized, and still shows this computer's screen and card.
+
+The window is maximized by saying so in the profile's data folder
+(`xulstore.json`, Firefox's own record of how its windows were left) before each
+launch. This computer's card is read by starting the browser once per browser
+build, without a window on macOS, and kept in `host-gpu.json` beside the
+database; without that, Camoufox would start and close a second browser before
+every first launch of a session.
 
 Legacy pins may contain `canvas:seed` or `fonts:spacing_seed` from older builds.
 Camoufox 0.5.8 no longer generates those fields. Preserving an old config value

@@ -1032,11 +1032,9 @@ What is opened:
   `rpa-firefox/` beside the database, removed when it closes. What an unclean
   exit left there is removed when the application next starts.
 
-The first time it is opened for a build of the browser, this computer's
-graphics card is read first, which takes about as long as starting the
-browser once more. The answer is kept in `rpa-firefox/gpu.json`, so later
-openings skip it. On macOS it is read without a window; elsewhere a second
-window opens and closes during that first opening only.
+Its window and this computer's graphics card are arranged as for a profile's
+browser; see "What follows the computer instead" in
+[profile-settings.md](profile-settings.md).
 
 It is `closed` again, and its data removed, when `POST /close` is called, when
 its window is closed by hand (also where closing the last window leaves the

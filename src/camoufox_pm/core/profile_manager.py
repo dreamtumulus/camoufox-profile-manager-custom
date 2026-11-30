@@ -10,7 +10,7 @@ from loguru import logger
 
 from camoufox_pm.config import get_settings
 
-from . import fingerprint_store, profile_archive, profile_cache, proxy_check
+from . import fingerprint_store, host_device, profile_archive, profile_cache, proxy_check
 from .browser_session import BrowserSessionManager
 from .database import EmailTaken, StaleWriteError, StorageManager
 from .extension_library import managed_default_exclusions, resolve_profile_addons
@@ -1193,6 +1193,16 @@ class ProfileManager:
                     profile.fpgen_sample = None
             if pinned:
                 options["config"] = {**pinned, **options.get("config", {})}
+                if not options.get("headless"):
+                    # The screen, the window and, on its own system, the graphics
+                    # card are this computer's, not the pin's: see host_device.
+                    # A window size asked for with this launch is left as asked.
+                    host_device.remember_gpu(self.data_dir)
+                    host_device.leave_to_this_computer(
+                        options,
+                        fingerprint_store.pinned_os(pinned),
+                        keep_window=bool(window_size) or "window" in kwargs,
+                    )
 
             # A targeted write of the two columns a launch owns, not a whole
             # Profile: writing the row back would revert anything edited while

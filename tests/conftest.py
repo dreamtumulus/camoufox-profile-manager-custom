@@ -155,3 +155,16 @@ async def profile_manager(tmp_path, monkeypatch, request):
         monkeypatch.setattr("camoufox_pm.core.browser_install.ensure_browser_ready", lambda: None)
     yield manager
     await storage.close()
+
+
+@pytest.fixture(autouse=True)
+def _camoufoxs_own_gpu_question():
+    """A launch has Camoufox's `host_gpu` replaced for the life of the process: undo it per test."""
+    yield
+    try:
+        from camoufox import utils
+    except ImportError:
+        return
+    asks = getattr(getattr(utils, "host_gpu", None), "asks", None)
+    if asks is not None:
+        utils.host_gpu = asks

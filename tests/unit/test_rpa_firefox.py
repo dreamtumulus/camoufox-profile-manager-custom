@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from camoufox_pm.core import browser_install
+from camoufox_pm.core import browser_install, host_device
 from camoufox_pm.core import browser_session as bs
 from camoufox_pm.core.browser_session import BrowserLaunchError
 from camoufox_pm.core.onboarding import OnboardingError
@@ -84,7 +84,7 @@ def launched(monkeypatch):
     monkeypatch.setattr(bs, "AsyncCamoufox", start)
     monkeypatch.setattr(browser_install, "ensure_browser_ready", lambda: None)
     monkeypatch.setattr(firefox, "EMPTY_FOR", 0.01)
-    monkeypatch.setattr(firefox, "_screen", lambda: (1440, 900))
+    monkeypatch.setattr(host_device, "screen", lambda: (1440, 900))
     return made
 
 
@@ -141,41 +141,6 @@ def test_no_extension_of_ours_is_loaded(tmp_path):
 # --- how the window is left ----------------------------------------------------
 
 
-def test_the_window_is_said_to_have_been_left_maximized_over_a_centred_one():
-    assert firefox.window_left((1440, 900)) == {
-        "sizemode": "maximized",
-        "screenX": "80",
-        "screenY": "85",
-        "width": "1280",
-        "height": "729",
-    }
-
-
-@pytest.mark.parametrize(
-    ("screen", "window"),
-    [
-        # A large display: the usual size, in the middle.
-        ((2560, 1440), (640, 355, 1280, 729)),
-        ((1920, 1080), (320, 175, 1280, 729)),
-        # A small one: room is left around the window.
-        ((1366, 768), (80, 85, 1206, 597)),
-        # A very small one: never less than half the display each way.
-        ((300, 200), (75, 50, 150, 100)),
-    ],
-)
-def test_the_normal_window_is_centred_and_fits_the_display(screen, window):
-    left = firefox.window_left(screen)
-
-    assert tuple(int(left[key]) for key in ("screenX", "screenY", "width", "height")) == window
-    x, y, width, height = window
-    assert (x, y) == ((screen[0] - width) // 2, (screen[1] - height) // 2)
-    assert left["sizemode"] == "maximized"
-
-
-def test_without_a_display_to_ask_only_maximized_is_said():
-    assert firefox.window_left(None) == {"sizemode": "maximized"}
-
-
 async def test_how_the_window_was_left_is_in_the_folder_before_the_browser_reads_it(
     browser, launched, monkeypatch
 ):
@@ -193,12 +158,14 @@ async def test_how_the_window_was_left_is_in_the_folder_before_the_browser_reads
     await browser.open()
 
     assert seen["record"] == {
-        "chrome://browser/content/browser.xhtml": {"main-window": firefox.window_left((1440, 900))}
+        "chrome://browser/content/browser.xhtml": {
+            "main-window": host_device.window_left((1440, 900))
+        }
     }
 
 
 async def test_a_computer_whose_display_cannot_be_asked_still_opens(browser, launched, monkeypatch):
-    monkeypatch.setattr(firefox, "_screen", lambda: None)
+    monkeypatch.setattr(host_device, "screen", lambda: None)
 
     assert await browser.open() == "open"
 
@@ -211,125 +178,18 @@ async def test_a_computer_whose_display_cannot_be_asked_still_opens(browser, lau
 # --- this computer's graphics card ---------------------------------------------
 
 
-class Asked:
-    """Stands in for Camoufox's own way of reading the graphics card: a whole launch."""
-
-    def __init__(self, answer=("Intel Inc.", "Intel(R) HD Graphics, or similar")):
-        self.answer = answer
-        self.calls: list[tuple] = []
-
-    def __call__(self, executable_path, headless, env, prefs):
-        self.calls.append((str(executable_path), headless))
-        return self.answer
-
-
-@pytest.fixture
-def asked(monkeypatch):
-    from camoufox import utils
-
-    stand_in = Asked()
-    monkeypatch.setattr(utils, "host_gpu", stand_in)
-    return stand_in
-
-
-def ask(folder, browser="/browsers/158/camoufox", headless=False):
-    """Ask as Camoufox does while a launch is made."""
-    from camoufox import utils
-
-    with firefox.known_gpu(folder):
-        return utils.host_gpu(browser, headless, {}, {})
-
-
-def test_the_graphics_card_is_read_once_and_remembered(tmp_path, asked):
-    first = ask(tmp_path)
-    again = ask(tmp_path)
-
-    assert first == again == ("Intel Inc.", "Intel(R) HD Graphics, or similar")
-    assert len(asked.calls) == 1
-    assert json.loads((tmp_path / "gpu.json").read_text()) == {
-        "browser": "/browsers/158/camoufox",
-        "gpu": ["Intel Inc.", "Intel(R) HD Graphics, or similar"],
-    }
-
-
-@pytest.mark.parametrize(("platform", "windowless"), [("darwin", True), ("win32", False)])
-def test_it_is_read_without_a_window_only_where_that_is_known_to_agree(
-    tmp_path, asked, monkeypatch, platform, windowless
-):
-    monkeypatch.setattr(firefox.sys, "platform", platform)
-
-    ask(tmp_path, headless=False)
-
-    assert asked.calls == [("/browsers/158/camoufox", windowless)]
-
-
-def test_another_build_of_the_browser_is_asked_anew(tmp_path, asked):
-    ask(tmp_path, browser="/browsers/158/camoufox")
-
-    ask(tmp_path, browser="/browsers/159/camoufox")
-
-    assert [call[0] for call in asked.calls] == ["/browsers/158/camoufox", "/browsers/159/camoufox"]
-    assert json.loads((tmp_path / "gpu.json").read_text())["browser"] == "/browsers/159/camoufox"
-
-
-@pytest.mark.parametrize("kept", ["", "not json", "[]", '{"browser": "/browsers/158/camoufox"}'])
-def test_what_cannot_be_read_back_is_asked_again(tmp_path, asked, kept):
-    (tmp_path / "gpu.json").write_text(kept)
-
-    assert ask(tmp_path) == asked.answer
-    assert len(asked.calls) == 1
-
-
-def test_a_computer_without_one_is_not_remembered_as_such(tmp_path, asked):
-    asked.answer = None
-
-    assert ask(tmp_path) is None
-    assert ask(tmp_path) is None
-
-    assert len(asked.calls) == 2
-    assert not (tmp_path / "gpu.json").exists()
-
-
-def test_camoufoxs_own_way_of_asking_is_back_once_the_launch_is_made(tmp_path, asked):
-    from camoufox import utils
-
-    with firefox.known_gpu(tmp_path):
-        assert utils.host_gpu is not asked
-    assert utils.host_gpu is asked
-
-    with pytest.raises(RuntimeError), firefox.known_gpu(tmp_path):
-        raise RuntimeError("the launch failed")
-    assert utils.host_gpu is asked
-
-
-def test_a_camoufox_that_asks_differently_is_left_to_itself(tmp_path, monkeypatch):
-    from camoufox import utils
-
-    monkeypatch.delattr(utils, "host_gpu")
-
-    with firefox.known_gpu(tmp_path):
-        assert not hasattr(utils, "host_gpu")
-
-
-def test_camoufox_still_asks_the_way_this_relies_on():
-    """If this fails after an upgrade, the first launch shows a second window again."""
-    import inspect
-
-    from camoufox import utils
-
-    assert list(inspect.signature(utils.host_gpu).parameters) == [
-        "executable_path",
-        "headless",
-        "env",
-        "prefs",
-    ]
-    assert "host_gpu(" in inspect.getsource(utils.launch_options)
-
-
-async def test_the_card_is_asked_for_while_the_browser_is_started(
-    browser, launched, asked, monkeypatch
+async def test_this_computers_card_is_remembered_beside_the_installations_data(
+    browser, launched, monkeypatch, tmp_path
 ):
     from camoufox import utils
+
+    calls = []
+
+    def own(executable_path, headless, env, prefs):
+        calls.append(headless)
+        return ("Intel Inc.", "Intel(R) HD Graphics, or similar")
+
+    monkeypatch.setattr(utils, "host_gpu", own)
 
     class Asking(Camoufox):
         async def start(self):
@@ -343,9 +203,10 @@ async def test_the_card_is_asked_for_while_the_browser_is_started(
     await browser.close()
     await browser.open()
 
-    assert len(asked.calls) == 1
-    assert (browser.root / "gpu.json").is_file()
-    assert utils.host_gpu is asked
+    assert len(calls) == 1
+    # Shared with the profiles' browsers, so not among its own data folders.
+    assert (tmp_path / "host-gpu.json").is_file()
+    assert not (browser.root / "gpu.json").exists()
 
 
 # --- opening and closing -------------------------------------------------------
@@ -606,8 +467,9 @@ async def test_what_an_unclean_exit_left_is_swept(tmp_path, launched):
     firefox.Firefox(tmp_path).sweep()
 
     assert not left.exists()
-    # The graphics card is remembered across starts; nothing else of the installation is touched.
-    assert (tmp_path / "rpa-firefox" / "gpu.json").is_file()
+    # Where an earlier version kept the card it had read; it is kept elsewhere now.
+    assert not (tmp_path / "rpa-firefox" / "gpu.json").exists()
+    # Nothing else of the installation is touched.
     assert (tmp_path / "profiles").is_dir()
     # Nothing to sweep is nothing to do.
     firefox.Firefox(tmp_path / "elsewhere").sweep()

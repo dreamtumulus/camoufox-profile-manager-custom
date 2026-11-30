@@ -4,12 +4,13 @@ CRUD over the API is covered in tests/integration; these are the parts of the
 manager that touch the filesystem or a profile's identity.
 """
 
+import json
 import shutil
 from pathlib import Path
 
 import pytest
 
-from camoufox_pm.core import fingerprint_store
+from camoufox_pm.core import fingerprint_store, host_device
 from camoufox_pm.core import profile_manager as pm_module
 
 PINNED = {
@@ -207,6 +208,9 @@ def launches(profile_manager, monkeypatch):
 
     monkeypatch.setattr(profile_manager.browser_sessions, "launch", fake_launch)
     monkeypatch.setattr(pm_module.fingerprint_store, "resolve", lambda *_args, **_kw: {})
+    # Not this machine's: the pinned profiles of these tests are Windows machines.
+    monkeypatch.setattr(host_device, "host_os", lambda: "macos")
+    monkeypatch.setattr(host_device, "screen", lambda: (1440, 900))
     return recorded
 
 
@@ -258,8 +262,70 @@ async def test_a_pinned_machine_is_replayed_on_every_launch(profile_manager, lau
 
     await profile_manager.launch_browser(profile.id)
 
-    assert launches[0]["config"]["webGl:renderer"] == PINNED["webGl:renderer"]
-    assert launches[0]["config"]["screen.width"] == 2560
+    config = launches[0]["config"]
+    assert config["navigator.userAgent"] == PINNED["navigator.userAgent"]
+    assert config["navigator.platform"] == "Win32"
+    # A Windows machine on another system keeps the card it was pinned with.
+    assert config["webGl:renderer"] == PINNED["webGl:renderer"]
+
+
+@pytest.mark.asyncio
+async def test_the_screen_and_the_window_are_this_computers_not_the_pins(profile_manager, launches):
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id)
+
+    options = launches[0]
+    assert not [key for key in options["config"] if key.startswith(("screen.", "window."))]
+    assert options["fingerprint_preset"] == {"screen": {}}
+    # No size is asked for: the window opens maximized, as its data folder says it was left.
+    assert "window" not in options and options["no_viewport"] is True
+    left = json.loads((Path(options["user_data_dir"]) / "xulstore.json").read_text())
+    assert left["chrome://browser/content/browser.xhtml"]["main-window"] == host_device.window_left(
+        (1440, 900)
+    )
+    # The pin is kept whole: what the browser is handed differs, not what is stored.
+    stored = await profile_manager.get_profile(profile.id)
+    assert stored.fingerprint["screen.width"] == 2560
+    assert stored.fingerprint["webGl:renderer"] == PINNED["webGl:renderer"]
+
+
+@pytest.mark.asyncio
+async def test_the_card_is_this_computers_for_a_profile_of_its_own_system(
+    profile_manager, launches, monkeypatch
+):
+    monkeypatch.setattr(host_device, "host_os", lambda: "windows")
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id)
+
+    config = launches[0]["config"]
+    assert not [key for key in config if key.startswith("webGl")]
+    assert config["navigator.userAgent"] == PINNED["navigator.userAgent"]
+
+
+@pytest.mark.asyncio
+async def test_a_browser_without_a_window_keeps_the_pin_whole(profile_manager, launches):
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id, headless=True)
+
+    options = launches[0]
+    assert options["config"]["screen.width"] == 2560
+    assert "fingerprint_preset" not in options
+    assert not (Path(options["user_data_dir"]) / "xulstore.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_profile_asked_for_at_a_size_opens_at_that_size(profile_manager, launches):
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id, window_size="1600x900")
+
+    options = launches[0]
+    assert options["window"] == (1600, 900)
+    assert "screen.width" not in options["config"]
+    assert not (Path(options["user_data_dir"]) / "xulstore.json").exists()
 
 
 @pytest.mark.asyncio
@@ -274,8 +340,7 @@ async def test_existing_pin_keeps_native_zero_screen_origin(profile_manager, lau
 
     await profile_manager.launch_browser(profile.id)
 
-    config = launches[0]["config"]
-    assert config["screen.availLeft"] == config["screen.availTop"] == 0
+    # Still mended in what is stored, though the screen is no longer handed over.
     stored = await profile_manager.get_profile(profile.id)
     assert stored.fingerprint["screen.availLeft"] == 0
     assert stored.fingerprint["screen.availTop"] == 0
