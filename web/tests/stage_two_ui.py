@@ -475,10 +475,20 @@ class StageTwoUI(DesktopUI):
             body, {"name": "Reusable work", "profile_id": "profile-1", "profile_row_version": 3}
         )
 
-    def test_stage_two_row_menu_extension_assignment_retains_removed_library_snapshot(self):
+    def test_stage_two_extensions_are_not_in_a_profiles_menu(self):
         self.open_profiles()
         self.open_actions("Account 001")
-        self.page.get_by_role("menuitem", name="Extensions", exact=True).click()
+        expect(self.page.get_by_role("menuitem", name="Cookies", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("menuitem", name="Extensions", exact=True)).to_have_count(0)
+        self.assertFalse(any("extensions" in path for _, path, _ in self.calls))
+
+    def test_stage_two_extension_assignment_retains_removed_library_snapshot(self):
+        # The profiles page no longer leads to a profile's extensions; the library page still does.
+        self.page.goto(f"{self.origin}/extensions/")
+        self.page.get_by_role("button", name="Manage profile extensions", exact=True).click()
+        chooser = self.page.get_by_role("dialog")
+        chooser.locator("select").select_option(label="Account 001")
+        chooser.get_by_role("button", name="Continue", exact=True).click()
         dialog = self.page.get_by_role("dialog")
         expect(dialog.get_by_text("Retained Snapshot", exact=True)).to_be_visible()
         dialog.get_by_role("checkbox").first.check()
@@ -498,6 +508,13 @@ class StageTwoUI(DesktopUI):
                 "retained_refs": ["snapshot-orphan"],
             },
         )
+
+    def test_stage_two_extension_library_is_not_in_the_menu(self):
+        self.open_profiles()
+        menu = self.page.locator("aside nav")
+        expect(menu.get_by_role("link", name="Templates", exact=True)).to_be_visible()
+        expect(menu.get_by_role("link", name="Extensions", exact=True)).to_have_count(0)
+        expect(menu.locator("a[href*=extensions]")).to_have_count(0)
 
     def test_stage_two_extension_upload_uses_multipart_boundary(self):
         self.page.goto(f"{self.origin}/extensions/")

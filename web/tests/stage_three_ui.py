@@ -217,7 +217,7 @@ class StageThreeUI(StageTwoUI):
         expect(dialog.get_by_role("button", name="Import cookies")).to_have_count(0)
         expect(dialog.get_by_label("Paste cookies or choose a file")).to_have_count(0)
 
-    def test_operator_extensions_only_fetch_assigned_snapshots(self):
+    def test_operator_has_no_extensions_entry_and_fetches_no_library(self):
         self.role = "operator"
         self.profiles[0]["permissions"] = {
             "view": True,
@@ -227,11 +227,9 @@ class StageThreeUI(StageTwoUI):
         }
         self.page.goto(self.origin + "/")
         self.page.get_by_role("button", name="Actions for Account 001").click()
-        self.page.get_by_role("menuitem", name="Extensions", exact=True).click()
-        dialog = self.page.get_by_role("dialog")
-        expect(dialog.get_by_text("Retained Snapshot")).to_be_visible()
-        expect(dialog.get_by_role("button", name="Save extensions")).to_have_count(0)
-        self.assertFalse(any(path == "/extensions" for _, path, _ in self.calls))
+        expect(self.page.get_by_role("menu")).to_be_visible()
+        expect(self.page.get_by_role("menuitem", name="Extensions", exact=True)).to_have_count(0)
+        self.assertFalse(any("extensions" in path for _, path, _ in self.calls))
 
     def test_revoked_grant_clears_profile_state(self):
         self.role = "operator"

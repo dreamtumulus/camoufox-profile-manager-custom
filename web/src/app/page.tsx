@@ -22,7 +22,6 @@ import {
   Trash2,
   Tags,
   Cookie,
-  Puzzle,
   Bookmark,
   Upload,
   Users,
@@ -37,7 +36,6 @@ import { EmptyState } from '@/components/empty-state'
 import { ConfirmDialog, Modal } from '@/components/modal'
 import { ProfileForm } from '@/components/profile-form'
 import { CookieTransfer } from '@/components/cookie-transfer'
-import { ProfileExtensionsModal } from '@/components/profile-extensions-modal'
 import { TemplateFromProfileModal } from '@/components/template-from-profile-modal'
 import { ProfileTagsDialog } from '@/components/profile-tags-dialog'
 import { ProfileGroupDialog } from '@/components/profile-group-dialog'
@@ -125,7 +123,6 @@ export default function ProfilesPage() {
   }>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [cookiesFor, setCookiesFor] = useState<Profile | null>(null)
-  const [extensionsFor, setExtensionsFor] = useState<Profile | null>(null)
   const [templateFor, setTemplateFor] = useState<Profile | null>(null)
   const [tagsFor, setTagsFor] = useState<Profile[] | null>(null)
   const [groupFor, setGroupFor] = useState<Profile[] | null>(null)
@@ -1134,7 +1131,6 @@ export default function ProfilesPage() {
                             <MenuItem icon={<Globe size={13} />} allowed={canManageAccess} label={t('Device synchronization')} onClick={() => { setSyncFor(profile); closeMenu(profile.id) }} />
                             <MenuItem icon={<Cookie size={13} />} allowed={can(profile, 'edit') || can(profile, 'export')} label={t('Cookies')} onClick={() => { setCookiesFor(profile); closeMenu(profile.id) }} />
                             <MenuItem icon={<Bookmark size={13} />} allowed={canManageAccess} label={t('Save as template')} onClick={() => { setTemplateFor(profile); closeMenu(profile.id) }} />
-                            <MenuItem icon={<Puzzle size={13} />} allowed={can(profile, 'edit')} label={t('Extensions')} onClick={() => { setExtensionsFor(profile); closeMenu(profile.id) }} />
                             <MenuItem
                               icon={<PackageOpen size={13} />}
                               allowed={can(profile, 'export')} label={t('Export…')}
@@ -1201,7 +1197,6 @@ export default function ProfilesPage() {
       {cookiesFor && <CookieTransfer profile={cookiesFor} onClose={() => setCookiesFor(null)} onChanged={loadProfiles} />}
       {templateFor && <TemplateFromProfileModal profile={templateFor} onClose={() => setTemplateFor(null)} onSaved={loadProfiles} />}
       {syncFor && <ProfileSyncPanel profile={syncFor === 'available' ? null : syncFor} running={syncFor !== 'available' && running.has(syncFor.id)} onClose={() => setSyncFor(null)} onSaved={loadProfiles} />}
-      {extensionsFor && <ProfileExtensionsModal profile={extensionsFor} onClose={() => setExtensionsFor(null)} onSaved={loadProfiles} />}
       {tagsFor && <ProfileTagsDialog profiles={tagsFor} onClose={() => setTagsFor(null)} onUpdated={updated => { setProfiles(current => current.map(profile => updated.find(item => item.id === profile.id) ?? profile)); setSelected(new Set()) }} />}
       {groupFor && <ProfileGroupDialog profiles={groupFor} groups={groups} onClose={() => { setGroupFor(null); loadGroups() }} onUpdated={updated => { setProfiles(current => current.map(profile => updated.find(item => item.id === profile.id) ?? profile)); setSelected(new Set()) }} />}
       {emailImport && <ProfileEmailImport

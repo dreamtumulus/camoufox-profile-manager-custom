@@ -10,7 +10,6 @@ import {
   type DevicePreset,
 } from "@/lib/api";
 import { templatesAPI, type ProfileTemplate } from "@/lib/templates-api";
-import { extensionsAPI, type ExtensionMetadata } from "@/lib/extensions-api";
 import { detectTemplateOs, uniqueTemplateName } from "@/lib/template-defaults";
 
 export function TemplateEditor({
@@ -59,32 +58,9 @@ export function TemplateEditor({
   const [presetId, setPresetId] = useState(template?.fingerprint_preset_id ?? "");
   const [presets, setPresets] = useState<DevicePreset[]>([]);
 
-  const [library, setLibrary] = useState<ExtensionMetadata[]>([]);
-  const [libraryError, setLibraryError] = useState<string | null>(null);
-  const [replaceExtensions, setReplaceExtensions] = useState(!template);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
-  useEffect(() => {
-    extensionsAPI
-      .list()
-      .then((items) => {
-        setLibrary(items);
-        setSelected(
-          new Set(
-            items
-              .filter((item) =>
-                template?.extensions.some(
-                  (extension) => extension.sha256 === item.sha256,
-                ),
-              )
-              .map((item) => item.id!),
-          ),
-        );
-      })
-      .catch((err) => setLibraryError(String(err)));
-  }, [template]);
   useEffect(() => {
     presetsAPI.list().then(setPresets).catch(() => setPresets([]));
   }, []);
@@ -119,7 +95,6 @@ export function TemplateEditor({
         browser_settings: parsed,
         fingerprint_source: fingerprintSource,
         fingerprint_preset_id: fingerprintSource === "preset" ? presetId || null : null,
-        ...(replaceExtensions ? { extension_ids: [...selected] } : {}),
       };
       const saved = template
         ? await templatesAPI.update(template, draft)
@@ -148,9 +123,7 @@ export function TemplateEditor({
           <button
             className="btn btn-primary"
             onClick={save}
-            disabled={
-              busy || stale || !name.trim() || (!template && !!libraryError)
-            }
+            disabled={busy || stale || !name.trim()}
           >
             {busy ? t("Saving…") : t("Save template")}
           </button>
@@ -310,58 +283,13 @@ export function TemplateEditor({
             onChange={(event) => setAdvanced(event.target.value)}
           />
         </details>
-        <fieldset className="border-t border-line pt-4">
-          <legend className="font-medium">{t("Extensions")}</legend>
-          {template && (
-            <>
-              <p className="mb-2 text-ink-dim">
-                {template.extensions
-                  .map((item) => `${item.name} ${item.version}`)
-                  .join(", ") || t("No extensions")}
-              </p>
-              <label className="flex gap-2">
-                <input
-                  type="checkbox"
-                  checked={replaceExtensions}
-                  onChange={(event) =>
-                    setReplaceExtensions(event.target.checked)
-                  }
-                />
-                {t("Replace saved extension snapshots")}
-              </label>
-            </>
-          )}
-          {replaceExtensions &&
-            library.map((item) => (
-              <label key={item.id} className="mt-2 flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={selected.has(item.id!)}
-                  onChange={() =>
-                    setSelected((old) => {
-                      const next = new Set(old);
-                      if (next.has(item.id!)) next.delete(item.id!);
-                      else next.add(item.id!);
-                      return next;
-                    })
-                  }
-                />
-                <span>
-                  {item.name}{" "}
-                  <span className="font-mono text-ink-dim">{item.version}</span>
-                  <span className="block break-all text-[11px] text-ink-dim">
-                    {item.permissions.join(", ") ||
-                      t("No declared permissions")}
-                  </span>
-                </span>
-              </label>
-            ))}
-          {libraryError && (
-            <p className="text-danger" role="alert">
-              {t("Could not load extension library")}
-            </p>
-          )}
-        </fieldset>
+        {/* Extensions are not chosen here. Snapshots a template already has stay with it, and are said. */}
+        {template && template.extensions.length > 0 && (
+          <p className="border-t border-line pt-4 text-ink-dim" data-testid="template-extensions">
+            {t("Extensions")}:{" "}
+            {template.extensions.map((item) => `${item.name} ${item.version}`).join(", ")}
+          </p>
+        )}
         <p className="text-ink-dim">
           {t(
             "New profiles receive fresh browser data and different device fingerprints. Duplicate samples and duplicate real-device presets are refused.",

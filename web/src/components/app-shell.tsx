@@ -3,13 +3,15 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { CalendarClock, Copy, KeyRound, Layers, LogOut, Puzzle, Settings, Network, Trash2, UserRoundCheck, Users, Shield, Workflow } from 'lucide-react'
+import { CalendarClock, Copy, KeyRound, Layers, LogOut, Settings, Network, Trash2, UserRoundCheck, Users, Shield, Workflow } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
 import { LanguageSelector } from '@/components/language-selector'
 import { useAuth } from '@/components/login-gate'
 import { systemAPI } from '@/lib/api'
 
+// The extension library has no entry here: its page is still served at
+// /extensions/, but the menu does not lead to it.
 const NAV = [
   { href: '/', label: 'Profiles', icon: Users },
   { href: '/auto-onboarding/', label: 'Auto onboarding', icon: UserRoundCheck },
@@ -17,7 +19,6 @@ const NAV = [
   { href: '/onboarding/', label: 'Claude Team onboarding', icon: KeyRound },
   { href: '/proxies/', label: 'Proxy library', icon: Network },
   { href: '/templates/', label: 'Templates', icon: Copy },
-  { href: '/extensions/', label: 'Extensions', icon: Puzzle },
   { href: '/groups/', label: 'Groups', icon: Layers },
   { href: '/schedules/', label: 'Schedules', icon: CalendarClock },
   { href: '/trash/', label: 'Trash', icon: Trash2 },

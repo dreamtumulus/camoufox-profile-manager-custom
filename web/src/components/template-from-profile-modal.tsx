@@ -71,7 +71,7 @@ export function TemplateFromProfileModal({
       />
       <p className="mt-3 text-ink-dim">
         {t(
-          "Copies browser settings, notes, tags and extension snapshots. Cookies, logins, proxy credentials and pinned fingerprints are excluded. Stop the profile before saving a template.",
+          "Copies browser settings, notes and tags. Cookies, logins, proxy credentials and pinned fingerprints are excluded. Stop the profile before saving a template.",
         )}
       </p>
       {error && (
