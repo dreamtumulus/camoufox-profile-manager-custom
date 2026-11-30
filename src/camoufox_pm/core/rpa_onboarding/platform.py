@@ -276,4 +276,139 @@ async def read_systems(url: str, key: str) -> list[dict[str, Any]]:
         )
     for item, detail in zip(found, details, strict=True):
         item["params"], item["params_supported"] = params_of(detail.get("input_schema"))
+        item["order_apply"] = _order_apply(detail.get("order"))
     return found
+
+
+# --- onboarding: an order number, and the authorize link ----------------------
+
+#: How long one call for a link may take: the platform lets a call wait two
+#: minutes for its turn in the system's session, and the flow itself tries for
+#: a link three times, half a minute each.
+LINK_TIMEOUT = 300.0
+
+
+class PlatformRefused(OnboardingError):
+    """The platform answered, and would not: with its own code and its own words."""
+
+    def __init__(self, code: str, message: str, status: int):
+        super().__init__(message or code, 409, "rpa_platform_refused")
+        self.platform_code = code
+        self.platform_status = status
+
+
+def _order_apply(order: Any) -> dict[str, str] | None:
+    """What to send for an order number, as the flow's own guide gives it; None when it needs none."""
+    apply = order.get("apply") if isinstance(order, dict) else None
+    if not isinstance(apply, dict) or not apply:
+        return None
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in apply.items()):
+        return None
+    return dict(apply)
+
+
+def params_for(system: dict[str, Any], values: dict[str, str]) -> dict[str, Any] | None:
+    """What is filled in for a system, as its link flow takes it; None while it cannot be onboarded to.
+
+    Empty values are left out, and a number is sent as one. None when a
+    required parameter is empty, a number is not one, or the flow asks for
+    something no form here can show.
+    """
+    if not system.get("params_supported", False):
+        return None
+    params: dict[str, Any] = {}
+    for field in system.get("params") or []:
+        value = str(values.get(field["key"], "")).strip()
+        if not value:
+            if field.get("required"):
+                return None
+            continue
+        if field.get("type") == "number":
+            try:
+                params[field["key"]] = int(value) if value.lstrip("-").isdigit() else float(value)
+            except ValueError:
+                return None
+        else:
+            params[field["key"]] = value
+    return params
+
+
+async def _send(
+    client: httpx.AsyncClient, url: str, key: str, path: str, body: dict[str, Any]
+) -> dict[str, Any]:
+    """One request that changes something on the platform, answered with a JSON object.
+
+    Unlike a read, this asks the platform to do something, so an answer of its
+    own that says no is kept as it is: `PlatformRefused`, with its code.
+    """
+    try:
+        response = await client.post(
+            f"{url}{path}", json=body, headers={KEY_HEADER: key, "Accept": "application/json"}
+        )
+    except httpx.HTTPError as exc:
+        raise OnboardingError(
+            f"The RPA platform could not be reached: {type(exc).__name__}", 503, "rpa_unavailable"
+        ) from exc
+    if response.status_code == 401:
+        raise KeyRefused()
+    try:
+        answer = response.json()
+    except ValueError as exc:
+        raise _not_a_platform() from exc
+    if not isinstance(answer, dict):
+        raise _not_a_platform()
+    if response.status_code in (200, 201, 202):
+        return answer
+    error = answer.get("error")
+    if isinstance(error, dict) and isinstance(error.get("code"), str) and error["code"]:
+        message = error.get("message")
+        raise PlatformRefused(
+            error["code"], message if isinstance(message, str) else "", response.status_code
+        )
+    raise _not_a_platform()
+
+
+async def apply_order(url: str, key: str, apply: dict[str, str]) -> str:
+    """Ask the platform for an order number, and return it."""
+    async with _client() as client:
+        answer = await _send(client, url, key, "/api/orders", apply)
+    number = answer.get("order_no")
+    if not isinstance(number, str) or not number:
+        raise _not_a_platform()
+    return number
+
+
+async def get_auth_link(
+    url: str, key: str, system: str, version: str, order_no: str | None, params: dict[str, Any]
+) -> tuple[str, str | None]:
+    """Ask a system for the authorize link of an order.
+
+    ("link", the link) when it is this order's turn; ("queued", None) while
+    another order is ahead, to be asked again with the same number; and
+    ("settled", its status) for an order that already has its final result.
+    The link is a one-time credential: it is returned and never logged.
+    """
+    body: dict[str, Any] = {"params": params, "mode": "sync"}
+    if order_no is not None:
+        body["order_no"] = order_no
+    path = (
+        f"/api/systems/{quote(system, safe='')}/versions/{quote(version, safe='')}"
+        f"/flows/{LINK_FLOW}/execute"
+    )
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(LINK_TIMEOUT, connect=5), transport=transport, follow_redirects=False
+    )
+    async with client:
+        answer = await _send(client, url, key, path, body)
+    result = answer.get("result")
+    if not isinstance(result, dict):
+        raise _not_a_platform()
+    link = result.get("auth_link")
+    if isinstance(link, str) and link:
+        return "link", link
+    status = result.get("status")
+    if status == "queued":
+        return "queued", None
+    if isinstance(status, str) and status:
+        return "settled", status
+    raise _not_a_platform()

@@ -344,7 +344,9 @@ async def test_the_platform_as_it_is_today_has_one_system_to_onboard_to(remote):
 
     assert systems == [
         {"code": "iwz", "name": "ClaudeGateway", "version": "v1", "open": True,
-         "params": [], "params_supported": True},
+         "params": [], "params_supported": True,
+         # What to send for an order number, as the flow's own guide gives it.
+         "order_apply": {"system": "iwz", "kind": "account"}},
     ]  # fmt: skip
     # The demo system has neither flow, so nothing more is asked about it.
     assert remote.paths() == [
@@ -512,3 +514,148 @@ async def test_what_is_filled_in_is_kept_by_system_and_replaced_whole(store):
     store.save_values("oneday", {"node": "worker-02"})
 
     assert store.values()["oneday"] == {"node": "worker-02"}
+
+
+# --- an order number, and the authorize link ------------------------------------
+
+
+async def test_an_order_number_is_asked_for_as_the_flows_guide_says(remote):
+    number = await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+
+    assert number == "IWZ-ACC-20261130-000001"
+    assert remote.orders[number]["status"] == "issued"
+    method, url, key = remote.asked[-1]
+    assert (method, httpx.URL(url).path, key) == ("POST", "/api/orders", KEY)
+
+
+async def test_the_link_is_asked_for_with_the_number_beside_the_parameters(remote):
+    number = await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+
+    kind, link = await platform.get_auth_link(URL, KEY, "iwz", "v1", number, {})
+
+    assert kind == "link" and link == remote.links[number]
+    # The number is not a parameter; the call waits for its result and makes no task.
+    assert remote.link_requests == [{"params": {}, "mode": "sync", "order_no": number}]
+    assert httpx.URL(remote.asked[-1][1]).path == (
+        "/api/systems/iwz/versions/v1/flows/get_auth_link/execute"
+    )
+
+
+async def test_an_order_behind_another_is_queued_and_asked_for_again(remote):
+    number = await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+    remote.queued["iwz"] = 1
+
+    assert await platform.get_auth_link(URL, KEY, "iwz", "v1", number, {}) == ("queued", None)
+    kind, link = await platform.get_auth_link(URL, KEY, "iwz", "v1", number, {})
+
+    assert kind == "link" and link
+
+
+async def test_an_order_that_has_its_result_is_said_to_be_settled(remote):
+    remote.answer = httpx.Response(
+        200, json={"result": {"order_no": "IWZ-ACC-1", "status": "succeeded"}}
+    )
+
+    assert await platform.get_auth_link(URL, KEY, "iwz", "v1", "IWZ-ACC-1", {}) == (
+        "settled",
+        "succeeded",
+    )
+
+
+@pytest.mark.parametrize(
+    ("refused", "code"),
+    [
+        ((409, "SESSION_NOT_READY", "会话未启动"), "SESSION_NOT_READY"),
+        ((502, "FLOW_STEP_FAILED", "生成授权链接失败"), "FLOW_STEP_FAILED"),
+        ((503, "SESSION_BUSY_TIMEOUT", "排队超时"), "SESSION_BUSY_TIMEOUT"),
+    ],
+)
+async def test_what_the_platform_refuses_is_kept_in_its_own_words(remote, refused, code):
+    number = await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+    remote.refuse_link = refused
+
+    with pytest.raises(platform.PlatformRefused) as error:
+        await platform.get_auth_link(URL, KEY, "iwz", "v1", number, {})
+
+    assert error.value.code == "rpa_platform_refused"
+    assert error.value.platform_code == code
+    assert str(error.value) == refused[2]
+
+
+async def test_a_key_refused_while_acting_is_a_refused_key(remote):
+    remote.disabled.add(KEY)
+
+    with pytest.raises(platform.KeyRefused):
+        await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+
+
+async def test_a_platform_that_cannot_be_reached_while_acting_is_unavailable(remote):
+    remote.down = True
+
+    with pytest.raises(OnboardingError) as error:
+        await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+
+    assert (error.value.status_code, error.value.code) == (503, "rpa_unavailable")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, text="<html>"),
+        httpx.Response(200, json=[]),
+        httpx.Response(201, json={"order": "x"}),
+        httpx.Response(500, json={"detail": "boom"}),
+    ],
+)
+async def test_what_does_not_answer_like_the_platform_gives_no_order(remote, answer):
+    remote.answer = answer
+
+    with pytest.raises(OnboardingError) as error:
+        await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+
+    assert error.value.code == "rpa_response_invalid"
+
+
+@pytest.mark.parametrize(
+    ("order", "apply"),
+    [
+        ({"apply": {"system": "iwz", "kind": "account"}}, {"system": "iwz", "kind": "account"}),
+        (None, None),
+        ({}, None),
+        ({"apply": {}}, None),
+        ({"apply": {"system": 7}}, None),
+        ("account", None),
+    ],
+)
+def test_what_to_send_for_an_order_is_taken_from_the_guide_or_not_at_all(order, apply):
+    assert platform._order_apply(order) == apply
+
+
+FIELDS = [
+    {"key": "node", "type": "select", "required": True},
+    {"key": "limit", "type": "number", "required": False},
+    {"key": "note", "type": "text", "required": False},
+]
+
+
+@pytest.mark.parametrize(
+    ("values", "sent"),
+    [
+        ({"node": "worker-01"}, {"node": "worker-01"}),
+        ({"node": " worker-01 ", "limit": "3", "note": ""}, {"node": "worker-01", "limit": 3}),
+        ({"node": "w", "limit": "2.5", "note": "x"}, {"node": "w", "limit": 2.5, "note": "x"}),
+        # A required one is missing, or a number is not one: not to be onboarded to yet.
+        ({}, None),
+        ({"node": "  "}, None),
+        ({"node": "w", "limit": "many"}, None),
+    ],
+)
+def test_what_is_filled_in_is_sent_as_the_flow_takes_it(values, sent):
+    system = {"params": FIELDS, "params_supported": True}
+
+    assert platform.params_for(system, values) == sent
+
+
+def test_a_system_no_form_can_show_is_not_onboarded_to():
+    assert platform.params_for({"params": [], "params_supported": False}, {}) is None
+    assert platform.params_for({"params": [], "params_supported": True}, {"stray": "x"}) == {}

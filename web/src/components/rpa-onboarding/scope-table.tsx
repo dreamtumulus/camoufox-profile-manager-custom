@@ -3,12 +3,15 @@
 import { useI18n } from '@/components/i18n-provider'
 import {
   countsOf,
+  failureSaid,
   nothingChosen,
+  PROGRESS,
   rowAction,
   ROW_REASONS,
   type ParamValues,
   type RpaConnection,
   type RpaSystem,
+  type RowsProgress,
   type ScopeGroup,
   type ScopeRow,
 } from '@/lib/rpa-onboarding'
@@ -21,7 +24,8 @@ import {
  * with where each one's own proxy comes out, whether its account is on each
  * chosen system, and one Onboard button. Nothing is written under the button:
  * why it is disabled, or which systems it would onboard to, is its tooltip.
- * While a row's browser is being opened its button says so and waits.
+ * While a row's browser is being opened its button says so and waits. Once
+ * it is open, each system's line says how far the row has come with it.
  */
 export function ScopeTable({
   connection,
@@ -33,6 +37,7 @@ export function ScopeTable({
   unread,
   loading,
   opening,
+  progress,
   onGroup,
   onOnboard,
 }: {
@@ -49,6 +54,8 @@ export function ScopeTable({
   loading: boolean
   /** The rows whose browser is being opened just now. */
   opening: ReadonlySet<string>
+  /** How far the rows whose browser is watched have come with each system. */
+  progress: RowsProgress
   onGroup: (group: string) => void
   onOnboard: (row: ScopeRow, systems: RpaSystem[]) => void
 }) {
@@ -123,9 +130,7 @@ export function ScopeTable({
                   {chosen.map(system => (
                     <div key={system.code} className="flex flex-wrap gap-x-2.5 [&+&]:mt-1" data-system={system.code}>
                       <span className="text-ink-dim sm:min-w-[96px]">{system.name}</span>
-                      {row.onboarded.includes(system.code)
-                        ? <span className="text-ok">{t('Already onboarded')}</span>
-                        : <span className="text-ink-dim">{t('Not onboarded yet')}</span>}
+                      <SystemState onboarded={row.onboarded.includes(system.code)} progress={progress[row.profile_id]?.[system.code]} />
                     </div>
                   ))}
                 </td>
@@ -148,4 +153,18 @@ export function ScopeTable({
       </table>
     </div>
   )
+}
+
+/** Where a row stands with one system: onboarded, on its way since Onboard was pressed, or neither. */
+function SystemState({ onboarded, progress }: { onboarded: boolean; progress: RowsProgress[string][string] | undefined }) {
+  const { t } = useI18n()
+  if (onboarded) return <span className="text-ok">{t('Already onboarded')}</span>
+  if (!progress) return <span className="text-ink-dim">{t('Not onboarded yet')}</span>
+  if (progress.state === 'failed') {
+    const said = failureSaid(progress)
+    // The platform's own words are shown as it gave them.
+    return <span className="min-w-0 text-danger [overflow-wrap:anywhere]" data-progress="failed">{said.own ? t(said.text) : said.text}</span>
+  }
+  const now = PROGRESS[progress.state]
+  return <span className={now.tone === 'ok' ? 'text-ok' : 'text-ink-dim'} data-progress={progress.state}>{t(now.text)}</span>
 }

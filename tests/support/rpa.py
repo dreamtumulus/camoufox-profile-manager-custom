@@ -58,6 +58,16 @@ class Platform:
         self.schemas: dict[str, Any] = {"iwz": EMPTY_SCHEMA}
         # Set to a path to answer that one with 503, as when what it depends on is down.
         self.unavailable: str | None = None
+        # The orders it has issued, in order: {number: {"system", "kind", "status"}}.
+        self.orders: dict[str, dict[str, str]] = {}
+        # How many more times each system answers "queued" before it hands a link out.
+        self.queued: dict[str, int] = {}
+        # Set to (status, code, message) to have that refused: taking an order, or a link.
+        self.refuse_order: tuple[int, str, str] | None = None
+        self.refuse_link: tuple[int, str, str] | None = None
+        # The links it handed out, by order number, and the bodies it was sent for them.
+        self.links: dict[str, str] = {}
+        self.link_requests: list[dict[str, Any]] = []
 
     def add_system(
         self, code: str, name: str, schema: Any = None, session: str | None = "ready", **entry: Any
@@ -80,8 +90,6 @@ class Platform:
             raise httpx.ConnectError("connection refused", request=request)
         if self.answer is not None:
             return self.answer
-        if request.method != "GET":
-            return httpx.Response(405, json={"detail": "Method Not Allowed"})
         caller = None
         if self.auth_required:
             if presented not in self.keys or presented in self.disabled:
@@ -103,6 +111,10 @@ class Platform:
                 503,
                 json={"status": "failed", "trace_id": "t", "error": {"code": "X", "message": "x"}},
             )
+        if request.method == "POST":
+            return self.act(request, path)
+        if request.method != "GET":
+            return httpx.Response(405, json={"detail": "Method Not Allowed"})
         if path == "/api/admin/api-keys":
             listed = [
                 {**entry, "enabled": key not in self.disabled, "current": entry is caller}
@@ -173,6 +185,68 @@ class Platform:
                     "supports_dry_run": False,
                     "item_key": None,
                     "input_schema": self.schemas.get(code),
+                    # The two onboarding flows belong to an order; the guide says how to take one.
+                    "order": {
+                        "kind": "account",
+                        "display_name": "新建账号",
+                        "apply": {"system": code, "kind": "account"},
+                        "steps": ["get_auth_link", "submit_auth_code"],
+                    }
+                    if business in ("get_auth_link", "submit_auth_code")
+                    else None,
+                },
+            )
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    def act(self, request: httpx.Request, path: str) -> httpx.Response:
+        """The requests that change something: taking an order number, and asking for a link."""
+        import json
+
+        body = json.loads(request.content or b"{}")
+        if path == "/api/orders":
+            if self.refuse_order is not None:
+                return refusal(*self.refuse_order)
+            code = body.get("system")
+            if set(body) != {"system", "kind"} or code not in self.configured:
+                return refusal(422, "FLOW_INPUT_INVALID", "请求体不合格")
+            number = f"{code.upper()}-ACC-20261130-{len(self.orders) + 1:06d}"
+            self.orders[number] = {"system": code, "kind": body["kind"], "status": "issued"}
+            return httpx.Response(201, json={"order_no": number, **self.orders[number]})
+        parts = path.split("/")
+        # /api/systems/{code}/versions/{version}/flows/get_auth_link/execute
+        if len(parts) == 9 and parts[7:] == ["get_auth_link", "execute"]:
+            code = parts[3]
+            self.link_requests.append(body)
+            if set(body) - {"params", "mode", "dry_run", "order_no"}:
+                return refusal(422, "FLOW_INPUT_INVALID", "最外层有不认识的字段")
+            if self.sessions.get(code, ("", ""))[0] not in ("ready", "busy", "recovering"):
+                return refusal(409, "SESSION_NOT_READY", "会话未启动")
+            order = self.orders.get(body.get("order_no"))
+            if order is None:
+                return refusal(404, "ORDER_NOT_FOUND", "没有这个单号")
+            if order["system"] != code:
+                return refusal(409, "ORDER_MISMATCH", "单号是别的系统的")
+            if self.refuse_link is not None:
+                return refusal(*self.refuse_link)
+            number = body["order_no"]
+            order["status"] = "processing"
+            if self.queued.get(code, 0) > 0:
+                self.queued[code] -= 1
+                result: dict[str, Any] = {"order_no": number, "status": "queued"}
+            else:
+                self.links[number] = (
+                    f"https://claude.ai/oauth/authorize?state={len(self.links):04x}&for={number}"
+                )
+                result = {"order_no": number, "auth_link": self.links[number]}
+            return httpx.Response(
+                200,
+                json={
+                    "system": code,
+                    "version": parts[5],
+                    "business": "get_auth_link",
+                    "dry_run": False,
+                    "result": result,
+                    "task_id": None,
                 },
             )
         return httpx.Response(404, json={"detail": "Not Found"})
@@ -180,6 +254,14 @@ class Platform:
 
 # What pydantic makes of a flow that takes no parameters, as ClaudeGateway's does.
 EMPTY_SCHEMA = {"additionalProperties": False, "properties": {}, "title": "Input", "type": "object"}
+
+
+def refusal(status: int, code: str, message: str) -> httpx.Response:
+    """The platform saying no, in its own shape."""
+    return httpx.Response(
+        status,
+        json={"status": "failed", "trace_id": "t", "error": {"code": code, "message": message}},
+    )
 
 
 def configured(name: str, **entry: Any) -> dict[str, Any]:

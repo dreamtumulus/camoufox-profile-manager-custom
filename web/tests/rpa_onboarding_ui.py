@@ -39,9 +39,10 @@ SCOPE = "/rpa-onboarding/scope"
 RECORDS = "/rpa-onboarding/records"
 FIREFOX = "/rpa-onboarding/firefox"
 OPEN_ROW = "/rpa-onboarding/rows"
+PROGRESS = "/rpa-onboarding/progress"
 # When the first of the stand-in's records was made; one every seven minutes since.
 STARTED = datetime(2026, 11, 28, 6, 0)
-OPENING = [("GET", "/rpa-onboarding/connection"), ("GET", SCOPE), ("GET", SYSTEMS), ("GET", FIREFOX)]
+OPENING = [("GET", "/rpa-onboarding/connection"), ("GET", SCOPE), ("GET", SYSTEMS), ("GET", FIREFOX), ("GET", PROGRESS)]
 
 
 FIREFOX_PROBLEMS = {
@@ -49,6 +50,11 @@ FIREFOX_PROBLEMS = {
     "rpa_firefox_failed": (503, "The bundled browser could not be started"),
     "rpa_firefox_not_closed": (503, "The bundled browser could not be closed"),
 }
+
+
+def at(state, reason=None, message=None, order_no=None):
+    """How far a row has come with a system, as the server reports it."""
+    return {"state": state, "reason": reason, "message": message, "order_no": order_no}
 
 
 def account(number, name, email, exit_ip, *onboarded):
@@ -141,6 +147,8 @@ class RpaOnboardingUI(DesktopUI):
         # The profiles whose browser runs, and why one would not start: as the server says it.
         self.running = set()
         self.launch_problem = None
+        # How far the watched rows have come: {profile: {system: {state, reason, message, order_no}}}.
+        self.progress = {}
         # Every onboarding recorded so far, oldest first; set the flag to have reading them fail.
         self.records = records()
         self.records_fail = False
@@ -222,7 +230,13 @@ class RpaOnboardingUI(DesktopUI):
                 return route.fulfill(status=status, json={"error": {"code": code, "message": message}})
             was = profile in self.running
             self.running.add(profile)
-            return route.fulfill(json={"profile_id": profile, "browser": "already_running" if was else "launched", "url": "https://claude.ai"})
+            # Watched from now on for what is ticked; what is known of a system is kept.
+            known = self.progress.get(profile, {})
+            self.progress[profile] = {code: known.get(code, at("waiting")) for code in sorted(self.picked)}
+            return route.fulfill(json={"profile_id": profile, "browser": "already_running" if was else "launched",
+                                       "url": "https://claude.ai", "systems": sorted(self.picked)})
+        if path == PROGRESS and request.method == "GET":
+            return route.fulfill(json={"rows": self.progress})
         if path == SCOPE and request.method == "GET":
             return route.fulfill(json=self.scope_data())
         if path == SCOPE and request.method == "PUT":
@@ -306,6 +320,10 @@ class RpaOnboardingUI(DesktopUI):
     def fx(self):
         return self.page.get_by_test_id("rpa-firefox")
 
+    def state_of(self, profile, system="iwz"):
+        """What a row says of a system, beside the system's name."""
+        return self.row(profile).locator(f"[data-system={system}] span").nth(1)
+
     def press_fx(self, to):
         """Press the Firefox button and wait for the server's answer to it."""
         with self.page.expect_response(lambda response: response.url.endswith(f"{FIREFOX}/{to}")):
@@ -342,15 +360,20 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("main header")).to_have_count(0)
         note = self.page.get_by_test_id("rpa-sample-note")
         expect(note).to_have_text(
-            "Onboard only opens the profile’s browser on claude.ai for now. "
+            "Onboard opens the profile’s browser on claude.ai and, once it goes from sign-in to onboarding, "
+            "opens each system’s authorize link in a new tab. "
             "The steps after that are not built, so there are no onboarding records yet."
         )
 
     def test_nothing_of_the_old_way_of_working_is_on_the_page(self):
         self.open()
-        text = self.page.locator("main").inner_text()
+        # The note at the top says what Onboard does now, and may name the authorize link;
+        # what must not come back are the old page's buttons and its box for a code.
+        text = self.page.locator("main").inner_text().replace(self.page.get_by_test_id("rpa-sample-note").inner_text(), "")
         for word in ["Run", "Stop", "authorize link", "Authorization code", "Finish authorizing", "Close browser", "Submit"]:
             self.assertNotIn(word, text)
+        for name in ["Run", "Stop", "Generate authorize link", "Finish authorizing", "Submit"]:
+            expect(self.page.get_by_role("button", name=name, exact=True)).to_have_count(0)
         expect(self.page.locator("main textarea")).to_have_count(0)
         expect(self.page.get_by_role("dialog")).to_have_count(0)
 
@@ -359,8 +382,10 @@ class RpaOnboardingUI(DesktopUI):
         with self.page.expect_response(lambda response: response.url.endswith("/open")):
             self.onboard("018").click()
         expect(self.onboard("018")).to_be_enabled()
-        # One request, for this row; the platform's routes are not asked, and no record is read.
-        self.assertEqual(self.asked()[len(OPENING):], [("POST", f"{OPEN_ROW}/sample-018/open")])
+        expect(self.state_of("018")).to_have_text("Waiting for sign-in…")
+        # One request to open this row's browser, then how far it has come; no record is read.
+        self.assertEqual(self.asked()[len(OPENING):][:2], [("POST", f"{OPEN_ROW}/sample-018/open"), ("GET", PROGRESS)])
+        self.assertEqual(set(self.asked()[len(OPENING):][1:]), {("GET", PROGRESS)})
         self.assertEqual(self.running, {"sample-018"})
 
     def test_a_server_that_cannot_be_reached_is_said_and_can_be_retried(self):
@@ -478,7 +503,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.block().get_by_role("button", name="Cancel")).to_have_count(0)
         expect(self.page.get_by_test_id("rpa-url")).to_have_count(0)
         expect(self.empty()).to_contain_text("Once an address and a key are saved and verified")
-        self.assertEqual(sorted(self.asked()), sorted([OPENING[0], OPENING[1], OPENING[3]]), "nothing to read the systems with")
+        self.assertEqual(sorted(self.asked()), sorted([OPENING[0], OPENING[1], OPENING[3], OPENING[4]]), "nothing to read the systems with")
         # The profiles are this installation's own, so they are listed all the same.
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(4)
         expect(self.row("018")).to_contain_text("Shown once the RPA platform is connected")
@@ -500,7 +525,7 @@ class RpaOnboardingUI(DesktopUI):
         self.refresh()
         # The key is checked, then the systems are read again; the profiles are read again as well.
         since = self.asked()[len(OPENING):]
-        self.assertEqual(sorted(since), sorted([("POST", "/rpa-onboarding/connection/refresh"), ("GET", SYSTEMS), ("GET", SCOPE), ("GET", FIREFOX)]))
+        self.assertEqual(sorted(since), sorted([("POST", "/rpa-onboarding/connection/refresh"), ("GET", SYSTEMS), ("GET", SCOPE), ("GET", FIREFOX), ("GET", PROGRESS)]))
         self.assertLess(since.index(("POST", "/rpa-onboarding/connection/refresh")), since.index(("GET", SYSTEMS)))
         self.assertEqual(self.block().inner_text().split("\n"), ["ADDRESS AND KEY", URL, MASKED, "Refresh", "Change"])
         expect(self.panels()).to_have_count(2)
@@ -918,12 +943,12 @@ class RpaOnboardingUI(DesktopUI):
         # Only this row waits.
         expect(self.onboard("017")).to_be_enabled()
         self.page.unroute(f"**/api/v1{OPEN_ROW}/sample-018/open")
-        held[0].fulfill(json={"profile_id": "sample-018", "browser": "launched", "url": "https://claude.ai"})
+        held[0].fallback()
 
         expect(self.onboard("018")).to_be_enabled()
         expect(self.onboard("018")).to_have_attribute("title", "Will onboard to: ClaudeGateway")
-        # Step one records nothing and onboards nothing: the row stands as it did.
-        expect(self.row("018").locator("[data-system=iwz]")).to_contain_text("Not onboarded yet")
+        # Nothing is recorded or onboarded: the row now waits for its browser to be signed in.
+        expect(self.row("018").locator("[data-system=iwz]")).to_have_text("ClaudeGatewayWaiting for sign-in…")
         expect(self.page.get_by_role("dialog")).to_have_count(0)
         expect(self.page.get_by_role("status").filter(has_text="Could not launch browser")).to_have_count(0)
 
@@ -953,6 +978,82 @@ class RpaOnboardingUI(DesktopUI):
         with self.page.expect_response(lambda response: response.url.endswith("/open")):
             self.onboard("018").click()
         self.assertEqual(self.running, {"sample-018"})
+
+    # --- how far a row has come ------------------------------------------------------
+
+    def test_a_row_says_how_far_it_has_come_as_its_browser_is_signed_in(self):
+        self.open()
+        expect(self.state_of("018")).to_have_text("Not onboarded yet")
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("018").click()
+        said = self.state_of("018")
+        expect(said).to_have_text("Waiting for sign-in…")
+        # The server goes on by itself; the page learns of it by asking.
+        for state, text in [("applying", "Getting the authorize link…"), ("queued", "Queued…")]:
+            self.progress["sample-018"]["iwz"] = at(state, order_no="IWZ-ACC-20261130-000001")
+            expect(said).to_have_text(text, timeout=6000)
+        self.progress["sample-018"]["iwz"] = at("opened", order_no="IWZ-ACC-20261130-000001")
+        expect(said).to_have_text("Authorize link opened", timeout=6000)
+        self.assertEqual(said.evaluate("item => getComputedStyle(item).color"), "rgb(63, 185, 80)")
+        # Neither the order number nor anything of the link is on the page.
+        self.assertNotIn("IWZ-ACC", self.page.locator("main").inner_text())
+        # The other rows stand as they did, and this one can be pressed again.
+        expect(self.state_of("017")).to_have_text("Not onboarded yet")
+        expect(self.onboard("018")).to_be_enabled()
+        if SHOTS:
+            Path(SHOTS).mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=f"{SHOTS}/progress.png")
+
+    def test_progress_is_no_longer_asked_for_once_nothing_is_on_its_way(self):
+        self.open()
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("018").click()
+        expect(self.state_of("018")).to_have_text("Waiting for sign-in…")
+        self.progress["sample-018"]["iwz"] = at("opened")
+        expect(self.state_of("018")).to_have_text("Authorize link opened", timeout=6000)
+        asked = len([call for call in self.asked() if call == ("GET", PROGRESS)])
+        self.page.wait_for_timeout(2600)
+        self.assertEqual(len([call for call in self.asked() if call == ("GET", PROGRESS)]), asked)
+
+    def test_a_system_that_failed_says_why_in_red(self):
+        self.progress = {"sample-018": {"iwz": at("failed", "rpa_platform_refused", "SESSION_NOT_READY: 会话未启动")},
+                         "sample-017": {"iwz": at("failed", "rpa_queue_timeout")},
+                         "sample-016": {"iwz": at("failed", "something_new")}}
+        self.open()
+        # The platform's own words as it gave them; this app's words for its own codes.
+        expect(self.state_of("018")).to_have_text("SESSION_NOT_READY: 会话未启动")
+        expect(self.state_of("017")).to_have_text("Still queued after 10 minutes.")
+        expect(self.state_of("016")).to_have_text("The authorize link was not opened.")
+        self.assertEqual(self.state_of("018").evaluate("item => getComputedStyle(item).color"), "rgb(242, 85, 90)")
+        # Pressing Onboard again is how it is gone through again.
+        expect(self.onboard("018")).to_be_enabled()
+        # A long reason wraps inside its column.
+        self.progress["sample-018"]["iwz"] = at("failed", "rpa_platform_refused", "FLOW_STEP_FAILED: " + "生成授权链接失败，" * 12)
+        self.refresh()
+        expect(self.state_of("018")).to_contain_text("FLOW_STEP_FAILED")
+        self.assertTrue(self.page.locator("main").evaluate("item => item.scrollWidth <= item.clientWidth"))
+
+    def test_a_row_already_on_its_way_says_so_when_the_page_is_opened(self):
+        self.progress = {"sample-017": {"iwz": at("queued")}}
+        self.open()
+        expect(self.state_of("017")).to_have_text("Queued…")
+        self.progress["sample-017"]["iwz"] = at("opened")
+        expect(self.state_of("017")).to_have_text("Authorize link opened", timeout=6000)
+
+    def test_an_account_that_is_onboarded_says_that_whatever_its_progress(self):
+        self.progress = {"sample-019": {"iwz": at("opened")}}
+        self.open()
+        expect(self.state_of("019")).to_have_text("Already onboarded")
+
+    def test_each_chosen_system_has_its_own_line_of_progress(self):
+        self.open()
+        self.pick("oneday").check()
+        self.toggle("oneday").click()
+        self.system("oneday").get_by_label("Exit node").select_option("worker-01")
+        self.progress = {"sample-018": {"iwz": at("opened"), "oneday": at("fetching")}}
+        self.refresh()
+        expect(self.state_of("018", "iwz")).to_have_text("Authorize link opened")
+        expect(self.state_of("018", "oneday")).to_have_text("Getting the authorize link…")
 
     # --- the Firefox button --------------------------------------------------------
 
@@ -1281,6 +1382,15 @@ class RpaOnboardingUI(DesktopUI):
         self.page.unroute(f"**/api/v1{OPEN_ROW}/sample-018/open")
         held[0].fallback()
         expect(self.row("018").get_by_role("button", name="上号")).to_be_enabled()
+        expect(self.state_of("018")).to_have_text("等待登录…")
+        self.progress["sample-018"]["iwz"] = at("opened")
+        expect(self.state_of("018")).to_have_text("授权链接已打开", timeout=6000)
+        self.progress = {"sample-017": {"iwz": at("failed", "rpa_queue_timeout")}}
+        self.block().get_by_role("button", name="刷新").click()
+        expect(self.state_of("017")).to_have_text("排队超过 10 分钟。")
+        self.progress = {}
+        self.block().get_by_role("button", name="刷新").click()
+        expect(self.state_of("017")).to_have_text("未上号")
         if SHOTS:
             Path(SHOTS).mkdir(parents=True, exist_ok=True)
             self.page.screenshot(path=f"{SHOTS}/page.png", full_page=True)

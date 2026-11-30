@@ -11,7 +11,7 @@ import { RecordsDrawer } from '@/components/rpa-onboarding/records-drawer'
 import { ScopeTable } from '@/components/rpa-onboarding/scope-table'
 import { SystemPanels } from '@/components/rpa-onboarding/system-panels'
 import { useToast } from '@/components/toast'
-import { chosenSystems, defaultOpen, FIREFOX_WATCH_MS, type FirefoxState, type ParamValues } from '@/lib/rpa-onboarding'
+import { chosenSystems, defaultOpen, FIREFOX_WATCH_MS, PROGRESS_WATCH_MS, progressMoving, type FirefoxState, type ParamValues, type RowsProgress } from '@/lib/rpa-onboarding'
 import { connectionErrorSaid, firefoxErrorSaid, rpaOnboardingAPI, type RpaConnection, type RpaScope, type RpaSystem } from '@/lib/rpa-onboarding-api'
 
 /** The server's codes for a failure in which the platform, not the form, had the last word. */
@@ -36,8 +36,11 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  *
  * Onboarding is built a step at a time. Pressing Onboard on a row does its
  * first step: the row's own browser is opened, as Run on the profiles page
- * opens it, on claude.ai. The steps after that are not built, so there is no
- * record to show yet.
+ * opens it, on claude.ai. The second happens on the server by itself: when
+ * that browser goes from the sign-in page to onboarding, an authorize link is
+ * had from the platform for each system and opened in a new tab; each
+ * system's line in the row says how far that has come. The steps after that
+ * are not built, so there is no record to show yet.
  *
  * The heading of the first block carries the Firefox button, which opens the
  * built-in browser for casual use and closes it again. It has nothing to do
@@ -62,6 +65,8 @@ export default function RpaOnboardingPage() {
   const [firefox, setFirefox] = useState<FirefoxState>('closed')
   // The rows whose browser is being opened: each one's button waits meanwhile.
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set())
+  // How far the rows whose browser is watched have come with each system.
+  const [progress, setProgress] = useState<RowsProgress>({})
   // True while this page is itself opening or closing the browser: what is read meanwhile is not shown.
   const firefoxActing = useRef(false)
   // Each reading of the scope is numbered, so a slower answer to an earlier one is dropped.
@@ -117,6 +122,27 @@ export default function RpaOnboardingPage() {
       if (!firefoxActing.current) setFirefox(read.state)
     } catch { /* The button keeps saying what it said. */ }
   }, [])
+
+  /** Ask how far the watched rows have come. Best effort: what is shown stays when it cannot be asked. */
+  const readProgress = useCallback(async () => {
+    try {
+      setProgress((await rpaOnboardingAPI.progress()).rows)
+    } catch { /* The rows keep saying what they said. */ }
+  }, [])
+
+  useEffect(() => {
+    // A browser opened earlier, or by someone else, may be on its way already.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    readProgress()
+  }, [readProgress])
+
+  const moving = progressMoving(progress)
+  useEffect(() => {
+    // Only while something is on its way: a row that has its link, or failed, is not asked about.
+    if (!moving) return
+    const timer = setInterval(readProgress, PROGRESS_WATCH_MS)
+    return () => clearInterval(timer)
+  }, [moving, readProgress])
 
   useEffect(() => {
     // Someone else on this installation may have it open already.
@@ -174,6 +200,8 @@ export default function RpaOnboardingPage() {
     setOpening(current => new Set(current).add(profileId))
     try {
       await rpaOnboardingAPI.openRow(profileId)
+      // The browser is watched from now on: show where the row stands at once.
+      await readProgress()
     } catch (err) {
       // What stood in the way is the launch's own sentence, as on the profiles page.
       toast('error', t('Could not launch browser'), err instanceof Error ? t(err.message) : String(err))
@@ -189,6 +217,7 @@ export default function RpaOnboardingPage() {
   async function refresh() {
     setRefreshing(true)
     readFirefox()
+    readProgress()
     // The profiles are read again too, whatever the platform answers. Best effort: what is shown stays otherwise.
     const asked = ++scopeAsked.current
     rpaOnboardingAPI.scope().then(read => { if (asked === scopeAsked.current) setScope(read) }).catch(() => {})
@@ -279,7 +308,7 @@ export default function RpaOnboardingPage() {
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
       <p className="rounded-md border border-dashed border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn" role="note" data-testid="rpa-sample-note">
-        {t('Onboard only opens the profile’s browser on claude.ai for now. The steps after that are not built, so there are no onboarding records yet.')}
+        {t('Onboard opens the profile’s browser on claude.ai and, once it goes from sign-in to onboarding, opens each system’s authorize link in a new tab. The steps after that are not built, so there are no onboarding records yet.')}
       </p>
 
       <section aria-labelledby="rpa-block-connection">
@@ -327,6 +356,7 @@ export default function RpaOnboardingPage() {
           unread={problem !== null || systems === null}
           loading={choosing !== null}
           opening={opening}
+          progress={progress}
           onGroup={choose}
           onOnboard={row => onboard(row.profile_id)}
         />

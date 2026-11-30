@@ -971,16 +971,27 @@ class Tab:
         self.url = url
         self.fronted = 0
         self.went: list[str] = []
+        self.handlers: dict[str, list] = {}
 
     def is_closed(self):
         return False
+
+    def on(self, event, handler):
+        self.handlers.setdefault(event, []).append(handler)
 
     async def bring_to_front(self):
         self.fronted += 1
 
     async def goto(self, url, **_options):
         self.went.append(url)
+        self.moves(url)
+
+    def moves(self, url):
+        """Its address changes, by the page's own doing or the person's."""
         self.url = url
+        frame = type("Frame", (), {"url": url, "parent_frame": None})()
+        for handler in self.handlers.get("framenavigated", []):
+            handler(frame)
 
 
 class RowBrowser:
@@ -990,19 +1001,24 @@ class RowBrowser:
         self.started: list[dict] = []
         self.fail: Exception | None = None
         self.tabs = [Tab()]
+        self.listeners: dict[str, list] = {}
         browser = self
         self.context = type(
             "Context",
             (),
             {
                 "pages": property(lambda _self: browser.tabs),
-                "on": lambda *_: None,
+                "on": lambda _self, event, handler: browser.listeners.setdefault(event, []).append(
+                    handler
+                ),
                 "new_page": lambda _self: browser.new_tab(),
             },
         )()
 
     async def new_tab(self):
         self.tabs.append(Tab())
+        for handler in self.listeners.get("page", []):
+            handler(self.tabs[-1])
         return self.tabs[-1]
 
     def launch(self, **options):
@@ -1071,6 +1087,8 @@ async def test_onboarding_a_row_opens_its_browser_on_claude(client, remote, row_
         "profile_id": profile["id"],
         "browser": "launched",
         "url": "https://claude.ai",
+        # No connection is saved, so there is no system to watch the browser for.
+        "systems": [],
     }
     (options,) = row_browser.started
     # The profile's own browser: its data folder, with a window.
@@ -1193,6 +1211,216 @@ async def test_a_profile_open_on_another_instance_is_said(client, remote, row_br
     assert row_browser.started == []
 
 
+# --- onboarding, step two: from sign-in to onboarding, the authorize link --------------
+
+
+@pytest.fixture
+def fast(monkeypatch):
+    from camoufox_pm.core.rpa_onboarding import watch
+
+    monkeypatch.setattr(watch, "RETRY_EVERY", 0.01)
+    # One for an installation: every test is an installation of its own.
+    monkeypatch.setattr(watch, "_onboarding", None)
+    # The link is opened by the session manager's own code; a tab is had by opening one.
+    from camoufox_pm.core import browser_session
+
+    async def new_tab(context):
+        return await context.new_page()
+
+    monkeypatch.setattr(browser_session, "_new_tab", new_tab)
+
+
+async def ready(client, *picked):
+    """A saved connection, and these systems ticked."""
+    assert (await save(client)).status_code == 200
+    for code in picked or ("iwz",):
+        await client.put(f"{BASE}/systems/{code}/picked", json={"picked": True})
+
+
+async def progress_of(client):
+    response = await client.get(f"{BASE}/progress")
+    assert response.status_code == 200
+    return response.json()["rows"]
+
+
+async def settled(client, profile, state, system="iwz"):
+    """Wait for a row to come to a state with a system, and return what is said of it."""
+    for _ in range(200):
+        said = (await progress_of(client)).get(profile["id"], {}).get(system)
+        if said and said["state"] == state:
+            return said
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"never {state}: {await progress_of(client)}")
+
+
+async def sign_in_to_onboarding(row_browser):
+    tab = row_browser.tabs[0]
+    tab.moves("https://claude.ai/login")
+    tab.moves("https://claude.ai/onboarding")
+
+
+async def test_pressing_onboard_has_the_browser_watched_for_the_chosen_systems(
+    client, remote, row_browser, fast
+):
+    await ready(client)
+    profile = await a_row(client)
+    asked = len(remote.asked)
+
+    opened = await open_row(client, profile)
+    await shown(row_browser)
+
+    assert opened.json()["systems"] == ["iwz"]
+    assert await progress_of(client) == {
+        profile["id"]: {
+            "iwz": {"state": "waiting", "reason": None, "message": None, "order_no": None}
+        }
+    }
+    # The press read the platform's systems; it took no order and asked for no link.
+    assert all(method == "GET" for method, _url, _key in remote.asked[asked:])
+    assert remote.orders == {}
+
+
+async def test_from_sign_in_to_onboarding_the_link_is_opened_in_a_new_tab(
+    client, remote, row_browser, fast
+):
+    await ready(client)
+    profile = await a_row(client)
+    await open_row(client, profile)
+    await shown(row_browser)
+
+    await sign_in_to_onboarding(row_browser)
+    said = await settled(client, profile, "opened")
+
+    (number,) = remote.orders
+    assert said["order_no"] == number
+    # A tab beside the one that is on claude.ai, which is left where it is.
+    first, second = row_browser.tabs
+    assert first.url == "https://claude.ai/onboarding"
+    for _ in range(50):
+        if second.went:
+            break
+        await asyncio.sleep(0.01)
+    assert second.went == [remote.links[number]]
+    assert audited("open_rpa_auth_link") == [("open_rpa_auth_link", profile["id"])]
+    # The order is kept; the link is in no table and in no answer.
+    dump = "\n".join(dependencies.get_storage_manager().db._connection.iterdump())
+    assert number in dump and remote.links[number] not in dump
+    assert remote.links[number] not in (await client.get(f"{BASE}/progress")).text
+    # Step two writes no record and onboards nothing.
+    assert (await records_of(client))["total"] == 0
+    assert (await scope_of(client))["rows"][0]["onboarded"] == []
+
+
+async def test_only_what_is_ticked_open_and_filled_in_is_watched_for(
+    client, remote, row_browser, fast
+):
+    remote.add_system("crm", "CRM pool")
+    remote.add_system("closed", "Closed one", session="stopped")
+    remote.add_system(
+        "needy",
+        "Needs a node",
+        schema={
+            "type": "object",
+            "properties": {"node": {"type": "string", "title": "Node"}},
+            "required": ["node"],
+        },
+    )
+    await ready(client, "iwz", "closed", "needy")
+    profile = await a_row(client)
+
+    opened = await open_row(client, profile)
+
+    # Not ticked, not open on the platform, a required parameter empty: none of those.
+    assert opened.json()["systems"] == ["iwz"]
+
+    await client.put(f"{BASE}/systems/needy/params", json={"values": {"node": "worker-01"}})
+    again = await open_row(client, profile)
+    assert again.json()["systems"] == ["iwz", "needy"]
+    await sign_in_to_onboarding(row_browser)
+    await settled(client, profile, "opened", "needy")
+    # What is filled in goes with the request for the link, not with the order.
+    assert [body["params"] for body in remote.link_requests] == [{}, {"node": "worker-01"}]
+
+
+async def test_a_platform_that_refuses_is_said_in_its_own_words(client, remote, row_browser, fast):
+    await ready(client)
+    profile = await a_row(client)
+    await open_row(client, profile)
+    await shown(row_browser)
+    remote.refuse_link = (502, "FLOW_STEP_FAILED", "生成授权链接失败: 等待 30 秒超时")
+
+    await sign_in_to_onboarding(row_browser)
+    said = await settled(client, profile, "failed")
+
+    assert said["reason"] == "rpa_platform_refused"
+    assert said["message"] == "FLOW_STEP_FAILED: 生成授权链接失败: 等待 30 秒超时"
+    assert len(row_browser.tabs) == 1
+
+
+async def test_pressing_onboard_again_on_the_onboarding_page_goes_through_what_failed(
+    client, remote, row_browser, fast
+):
+    await ready(client)
+    profile = await a_row(client)
+    await open_row(client, profile)
+    await shown(row_browser)
+    remote.sessions["iwz"] = ("stopped", "v1")
+    # Open when Onboard was pressed, closed by the time the browser got to onboarding.
+    await sign_in_to_onboarding(row_browser)
+    await settled(client, profile, "failed")
+    remote.sessions["iwz"] = ("ready", "v1")
+    tab = row_browser.tabs[0]
+    loaded = list(tab.went)
+
+    again = await open_row(client, profile)
+    await settled(client, profile, "opened")
+
+    assert again.json()["browser"] == "already_running"
+    assert len(remote.orders) == 2
+    # The tab on the onboarding page is neither loaded again nor brought to the front.
+    assert tab.went == loaded and tab.fronted == 0
+    assert len(row_browser.tabs) == 2
+
+
+async def test_with_no_system_to_onboard_to_the_browser_is_opened_and_not_watched(
+    client, remote, row_browser, fast
+):
+    await save(client)
+    profile = await a_row(client)
+
+    opened = await open_row(client, profile)
+    await shown(row_browser)
+    await sign_in_to_onboarding(row_browser)
+    await asyncio.sleep(0.03)
+
+    assert opened.json() == {
+        "profile_id": profile["id"],
+        "browser": "launched",
+        "url": "https://claude.ai",
+        "systems": [],
+    }
+    assert await progress_of(client) == {} and remote.orders == {}
+
+
+@pytest.mark.parametrize("failing", ["down", "refused"])
+async def test_a_platform_that_cannot_be_read_does_not_keep_the_browser_from_opening(
+    client, remote, row_browser, fast, failing
+):
+    await ready(client)
+    profile = await a_row(client)
+    if failing == "down":
+        remote.down = True
+    else:
+        remote.disabled.add(KEY)
+
+    opened = await open_row(client, profile)
+
+    assert opened.status_code == 200
+    assert opened.json()["systems"] == []
+    assert len(row_browser.started) == 1
+    assert (await connection_of(client))["refused"] is (failing == "refused")
+
+
 # --- who may ---------------------------------------------------------------------
 
 
@@ -1227,6 +1455,7 @@ async def test_a_viewer_has_no_business_with_the_key(client, remote, monkeypatch
         ("post", "firefox/open", {}),
         ("post", "firefox/close", {}),
         ("post", "rows/some-profile/open", {}),
+        ("get", "progress", {}),
     ):
         response = await getattr(client, method)(f"{BASE}/{path}", **body)
         assert response.status_code == 403, f"{method} {path}"
@@ -1311,6 +1540,39 @@ async def test_an_operator_opens_only_the_rows_granted_for_launching(
 
     assert refused.status_code in (403, 404)
     assert len(row_browser.started) == 1
+
+
+async def test_an_operator_sees_the_progress_of_the_rows_granted_only(
+    client, remote, row_browser, fast, monkeypatch
+):
+    await ready(client)
+    uk = await group(client, "UK")
+    mine = await account(client, uk, "UK 17", "user17@example.com", exit_ip=None)
+    other = await account(client, uk, "UK 18", "user18@example.com", exit_ip=None)
+    await open_row(client, other)
+    await sign_in(client, "operator", monkeypatch)
+    await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
+    await open_row(client, mine)
+
+    assert set(await progress_of(client)) == {mine["id"]}
+    # The order an operator's press leads to is taken in the operator's name.
+    await sign_in_to_onboarding(row_browser)
+    await settled(client, mine, "opened")
+    connection = dependencies.get_storage_manager().db._connection
+    for _ in range(200):
+        named = {
+            tuple(row)
+            for row in connection.execute(
+                "SELECT actor_username, object_id FROM audit_events "
+                "WHERE action = 'open_rpa_auth_link'"
+            )
+        }
+        if len(named) == 2:
+            break
+        await asyncio.sleep(0.01)
+    # The stand-in is one browser for both rows, so both came to onboarding: each
+    # link is recorded for whoever pressed Onboard on that row.
+    assert named == {(None, other["id"]), ("member", mine["id"])}
 
 
 async def test_the_unversioned_prefix_serves_the_same_routes(client, remote):

@@ -158,6 +158,9 @@ async def lifespan(app: FastAPI):
                 from camoufox_pm.core.rpa_onboarding import firefox as casual_browser
 
                 await casual_browser.shutdown()
+                from camoufox_pm.core.rpa_onboarding import watch as onboarding_watch
+
+                await onboarding_watch.shutdown()
                 # Stop renewal before releasing any of this instance's leases.
                 await profile_manager.browser_sessions.stop_heartbeat()
                 try:

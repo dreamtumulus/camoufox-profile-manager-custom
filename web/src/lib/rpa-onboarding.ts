@@ -225,6 +225,58 @@ export function nextRecords(left: number): number {
   return Math.min(RECORDS_PAGE, Math.max(0, left))
 }
 
+/** How far one row has come with one system since Onboard was pressed on it. */
+export interface SystemProgress {
+  state: 'waiting' | 'applying' | 'fetching' | 'queued' | 'opened' | 'failed'
+  /** Why it failed, by the server's code. */
+  reason: string | null
+  /** The platform's own code and words, when it was the platform that refused. */
+  message: string | null
+  order_no: string | null
+}
+
+/** { profile id: { system code: how far it has come } }, for the rows whose browser is watched. */
+export type RowsProgress = Record<string, Record<string, SystemProgress>>
+
+/** What the row says of a system while it is on its way: the words, and their tone. */
+export const PROGRESS: Record<Exclude<SystemProgress['state'], 'failed'>, { text: string; tone: 'dim' | 'ok' }> = {
+  waiting: { text: 'Waiting for sign-in…', tone: 'dim' },
+  applying: { text: 'Getting the authorize link…', tone: 'dim' },
+  fetching: { text: 'Getting the authorize link…', tone: 'dim' },
+  queued: { text: 'Queued…', tone: 'dim' },
+  opened: { text: 'Authorize link opened', tone: 'ok' },
+}
+
+/** Why no authorize link was opened, by the server's code. */
+export const PROGRESS_FAILURES: Record<string, string> = {
+  rpa_key_refused: 'The RPA platform refused the key.',
+  rpa_unavailable: 'The RPA platform could not be reached.',
+  rpa_response_invalid: 'The RPA platform did not answer as expected.',
+  rpa_connection_missing: 'No connection to the RPA platform is saved.',
+  rpa_queue_timeout: 'Still queued after 10 minutes.',
+  rpa_order_settled: 'The order already has its result.',
+  rpa_link_invalid: 'The platform’s link is not one that can be opened.',
+  rpa_browser_gone: 'The browser was closed.',
+}
+
+/**
+ * What to say of a system that failed: the platform's own words when it was
+ * the platform that refused, which are shown as given; else this app's words
+ * for the code, to be translated.
+ */
+export function failureSaid(progress: Pick<SystemProgress, 'reason' | 'message'>): { text: string; own: boolean } {
+  if (progress.reason === 'rpa_platform_refused' && progress.message) return { text: progress.message, own: false }
+  return { text: PROGRESS_FAILURES[progress.reason ?? ''] ?? 'The authorize link was not opened.', own: true }
+}
+
+/** Whether anything is still on its way, so that it is worth asking again. */
+export function progressMoving(rows: RowsProgress): boolean {
+  return Object.values(rows).some(systems => Object.values(systems).some(item => item.state !== 'opened' && item.state !== 'failed'))
+}
+
+/** How often the page asks how far the watched rows have come, while any is on its way. */
+export const PROGRESS_WATCH_MS = 2000
+
 /** The built-in browser for casual use: closed, open, or on its way to either. */
 export type FirefoxState = 'closed' | 'opening' | 'open' | 'closing'
 
@@ -264,6 +316,9 @@ export const RPA_TEXTS: string[] = [
   ...Object.values(SYSTEMS_PROBLEMS),
   ...Object.values(FIREFOX_BUTTON).flatMap(item => [item.label, item.title]),
   ...Object.values(FIREFOX_ERRORS),
+  ...Object.values(PROGRESS).map(item => item.text),
+  ...Object.values(PROGRESS_FAILURES),
+  'The authorize link was not opened.',
   ...Object.values(FIXED_SETTINGS).flatMap(items => items.flatMap(item => [item.label, ...(item.literal ? [] : [item.value])])),
   ...Object.values(ROW_REASONS),
   ...Object.values(RESULTS).map(result => result.text),

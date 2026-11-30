@@ -20,6 +20,10 @@ import {
   FIREFOX_ERRORS,
   firefoxBusy,
   nextRecords,
+  PROGRESS,
+  failureSaid,
+  progressMoving,
+  type SystemProgress,
   rowAction,
   type RpaConnection,
   type RpaSystem,
@@ -187,6 +191,25 @@ test('the Firefox button says what a press would do, and waits while the browser
   assert.equal(new Set(Object.values(FIREFOX_BUTTON).map(item => item.label)).size, 4)
   assert.equal(new Set(Object.values(FIREFOX_BUTTON).map(item => item.title)).size, 4)
   for (const code of ['rpa_firefox_not_installed', 'rpa_firefox_failed', 'rpa_firefox_not_closed']) assert.ok(FIREFOX_ERRORS[code], code)
+})
+
+test('a row says how far it has come with a system, and why it stopped', () => {
+  assert.deepEqual(Object.keys(PROGRESS), ['waiting', 'applying', 'fetching', 'queued', 'opened'])
+  // Taking the order and asking for the link read the same: both are getting the link.
+  assert.equal(PROGRESS.applying.text, PROGRESS.fetching.text)
+  assert.equal(PROGRESS.opened.tone, 'ok')
+  // The platform's own words are shown as given; this app's are translated.
+  assert.deepEqual(failureSaid({ reason: 'rpa_platform_refused', message: 'SESSION_NOT_READY: 会话未启动' }), { text: 'SESSION_NOT_READY: 会话未启动', own: false })
+  assert.deepEqual(failureSaid({ reason: 'rpa_queue_timeout', message: null }), { text: 'Still queued after 10 minutes.', own: true })
+  assert.deepEqual(failureSaid({ reason: 'rpa_platform_refused', message: null }), { text: 'The authorize link was not opened.', own: true })
+  assert.deepEqual(failureSaid({ reason: 'something_new', message: null }), { text: 'The authorize link was not opened.', own: true })
+})
+
+test('progress is asked for only while something is on its way', () => {
+  const at = (state: SystemProgress['state']): SystemProgress => ({ state, reason: null, message: null, order_no: null })
+  assert.equal(progressMoving({}), false)
+  assert.equal(progressMoving({ p1: { iwz: at('opened') }, p2: { iwz: at('failed') } }), false)
+  for (const state of ['waiting', 'applying', 'fetching', 'queued'] as const) assert.equal(progressMoving({ p1: { iwz: at('opened'), crm: at(state) } }), true, state)
 })
 
 test('every message this page takes from its rules is in every catalog', () => {

@@ -1,5 +1,5 @@
 import { ApiRequestError, apiRequest } from './api'
-import { FIREFOX_ERRORS, RECORDS_PAGE, type FirefoxState, type OnboardingRecord, type ScopeGroup, type ScopeRow, type RpaSystem as SystemRules } from './rpa-onboarding'
+import { FIREFOX_ERRORS, RECORDS_PAGE, type FirefoxState, type OnboardingRecord, type RowsProgress, type ScopeGroup, type ScopeRow, type RpaSystem as SystemRules } from './rpa-onboarding'
 
 const PREFIX = '/api/v1/rpa-onboarding'
 
@@ -83,10 +83,17 @@ export const rpaOnboardingAPI = {
   /**
    * Onboarding, step one: the row's own browser, started as Run starts it or
    * used as it is when it runs already, on claude.ai. Answers once it is open.
+   * `systems` are the ones the browser is watched for from then on.
    */
   openRow: (profileId: string) =>
-    apiRequest<{ profile_id: string; browser: 'launched' | 'already_running'; url: string }>(
+    apiRequest<{ profile_id: string; browser: 'launched' | 'already_running'; url: string; systems: string[] }>(
       `${PREFIX}/rows/${encodeURIComponent(profileId)}/open`, { method: 'POST' }),
+  /**
+   * How far the rows being onboarded have come: step two, in which a row's
+   * browser going from the sign-in page to onboarding has an authorize link
+   * opened for each system.
+   */
+  progress: () => apiRequest<{ rows: RowsProgress }>(`${PREFIX}/progress`),
   /** The newest records, or those older than the record with the id `before`. */
   records: (before?: number) =>
     apiRequest<RpaRecords>(`${PREFIX}/records?limit=${RECORDS_PAGE}${before === undefined ? '' : `&before=${before}`}`),

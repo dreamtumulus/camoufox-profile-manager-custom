@@ -996,15 +996,18 @@ authorization link or authorization code.
 
 ## RPA onboarding: a row
 
-Onboarding an account is built a step at a time. So far there is its first
-step, behind the Onboard button of a row.
+Onboarding an account is built a step at a time. So far there are its first
+two steps, both begun by the Onboard button of a row.
 
 ```http
-POST /api/v1/rpa-onboarding/rows/{profile_id}/open   open the row's browser on claude.ai
+POST /api/v1/rpa-onboarding/rows/{profile_id}/open   step one: open the row's browser on claude.ai, and have it watched
+GET  /api/v1/rpa-onboarding/progress                 step two: how far the watched rows have come
 ```
 
+### Step one: the row's browser on claude.ai
+
 ```json
-{"profile_id": "p18", "browser": "launched", "url": "https://claude.ai"}
+{"profile_id": "p18", "browser": "launched", "url": "https://claude.ai", "systems": ["iwz"]}
 ```
 
 It starts the profile's own browser exactly as launching the profile does:
@@ -1016,8 +1019,15 @@ is brought to the front without being loaded again, and a tab is opened only
 when it has none. With automation on in Settings, the profile's address is
 entered on a sign-in page this call opened, as after a launch.
 
-Nothing is asked of the RPA platform, no connection needs to be saved, and no
-record is written. The caller needs the right to launch the profile.
+`systems` are the systems the browser is watched for from this call on, in
+the order the platform lists them: those ticked here, open on the platform,
+with everything they ask for filled in, and not ones the account is on
+already. The platform's systems are read for this, and nothing more is asked
+of it. `systems` is empty, and the browser is opened all the same, when
+nothing qualifies, no connection is saved, or the platform cannot be read.
+Calling again settles the systems anew.
+
+The caller needs the right to launch the profile.
 
 | Answer | Code | Meaning |
 | --- | --- | --- |
@@ -1027,6 +1037,86 @@ record is written. The caller needs the right to launch the profile.
 
 Each call that opened or showed the browser is recorded in the audit log as
 `open_rpa_row`.
+
+### Step two: from sign-in to onboarding, the authorize link
+
+Nothing calls for this step: the server does it by itself while the browser
+of step one is open. It reads the address of every tab of that browser, and
+nothing else of any page.
+
+When **one tab that was on `https://claude.ai/login` comes to
+`https://claude.ai/onboarding`**, the systems of `systems` are gone through,
+one after the other, at once and without waiting for the page to load:
+
+1. an order number is asked of the platform (`POST /api/orders`, with the body
+   the flow's own guide gives);
+2. the system's authorize link is asked for with that number (`get_auth_link`),
+   again every 5 seconds while the platform says another order is ahead, for
+   10 minutes at most;
+3. the link is opened in a new tab of the same browser. The tab that came to
+   onboarding is left where it is.
+
+A system that fails says why, and the next one is gone on with.
+
+What counts as that passage: both addresses with anything below or after them
+(`/login/…`, `/onboarding?…`), on `claude.ai` or `www.claude.ai`, over HTTPS,
+in the same tab; other addresses in between, such as a sign-in provider's, do
+not break it. A tab that reaches onboarding without having been on the
+sign-in page does not count, nor does one that goes from the sign-in page
+anywhere else. Every later passage starts another round, with new order
+numbers, as long as the browser is open; one that happens while a round is
+under way does not start a second. The watching has no time limit and ends
+with the browser. It is kept in memory, so nothing is watched after the
+application restarts.
+
+One thing starts a round without a passage: calling step one again for a row
+that has a system which failed, while a tab of its browser is on the
+onboarding page. Only the systems that failed are gone through then.
+
+```json
+{
+  "rows": {
+    "p18": {
+      "iwz": {"state": "opened", "reason": null, "message": null, "order_no": "IWZ-ACC-20261130-000123"}
+    }
+  }
+}
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `waiting` | The browser has not gone from the sign-in page to onboarding yet. |
+| `applying` | An order number is being asked for. |
+| `fetching` | The authorize link is being asked for. |
+| `queued` | Another order is ahead on the platform; it is asked again every 5 seconds. |
+| `opened` | The link is open in a tab of the browser. |
+| `failed` | No link was opened; `reason` says why. |
+
+| `reason` | Meaning |
+| --- | --- |
+| `rpa_platform_refused` | The platform answered and would not. `message` is its own code and words, such as `SESSION_NOT_READY: …` for a system it has closed since. |
+| `rpa_queue_timeout` | Still queued after 10 minutes. |
+| `rpa_key_refused` | The platform no longer accepts the key; also noted on the connection. |
+| `rpa_unavailable`, `rpa_response_invalid` | The platform could not be reached, or did not answer like itself. |
+| `rpa_connection_missing` | The connection was removed meanwhile. |
+| `rpa_order_settled` | The platform says the order already has its final result. |
+| `rpa_link_invalid` | What the platform handed out is not an HTTPS address; it is not opened. |
+| `rpa_browser_gone` | The browser was closed before the link could be opened. |
+
+`GET /progress` reports the rows whose browser is watched and is still open,
+for profiles the caller may see. A row whose browser was closed is not
+reported.
+
+The order number is kept, in `rpa_onboarding_order`, with how far it came: the
+later steps go on with it. **The authorize link is kept nowhere.** It is a
+one-time credential: it goes from the platform's answer to the browser, and is
+in no table, no log and no answer of this API. A link that was opened is
+recorded in the audit log as `open_rpa_auth_link`, for whoever pressed Onboard
+on the row, without the link.
+
+The platform gives a link three minutes to be answered with its code. The
+step that answers it is not built, so for now an opened link lapses there and
+its order stays `processing` on the platform until it expires.
 
 ## RPA onboarding: the casual browser
 

@@ -164,3 +164,24 @@ class RowOpenData(BaseModel):
     browser: Literal["launched", "already_running"]
     #: The page the browser was sent to.
     url: str
+    #: The codes of the systems the browser is now watched for: an authorize
+    #: link is opened for each when it goes from the sign-in page to onboarding.
+    #: Empty when nothing is chosen or the platform could not be read.
+    systems: list[str] = Field(default_factory=list)
+
+
+class SystemProgress(BaseModel):
+    #: "waiting" for the browser to go from sign-in to onboarding; "applying"
+    #: for an order number; "fetching" the link; "queued" behind another order;
+    #: "opened" once the link is open in a tab; "failed".
+    state: Literal["waiting", "applying", "fetching", "queued", "opened", "failed"]
+    #: Why it failed, by this app's code.
+    reason: str | None = None
+    #: The platform's own code and words, when it was the platform that refused.
+    message: str | None = None
+    order_no: str | None = None
+
+
+class ProgressData(BaseModel):
+    #: { profile id: { system code: how far it has come } }, for the rows being watched.
+    rows: dict[str, dict[str, SystemProgress]]

@@ -11,10 +11,12 @@ No route here opens or closes a system: that is done on the platform.
 The configuration scope is this installation's own: one group, shared by every
 system, and its profiles that have an email address.
 
-Onboarding a row is built a step at a time. So far there is its first step:
-the row's own browser is opened, as Run on the profiles page opens it, and
-sent to claude.ai. Nothing is asked of the platform yet, so the records, which
-are read here, are still to be written.
+Onboarding a row is built a step at a time. Its first step opens the row's own
+browser, as Run on the profiles page opens it, on claude.ai. Its second watches
+that browser: when a tab goes from the sign-in page to onboarding, an order
+number and the authorize link are asked of the platform for each chosen
+system, and the link is opened in a new tab. The steps after that are not
+built, so the records, which are read here, are still to be written.
 
 The page also opens and closes a browser for casual use: the bundled one, as
 this computer is, on the system's own proxy settings, with nothing kept. It
@@ -27,6 +29,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from loguru import logger
 
 from camoufox_pm.api.access import (
+    current_principal,
     is_admin,
     record_audit,
     require_onboarding,
@@ -43,6 +46,7 @@ from camoufox_pm.api.models.rpa_onboarding import (
     ParamsRequest,
     PickedData,
     PickedRequest,
+    ProgressData,
     RecordData,
     RecordsData,
     RowOpenData,
@@ -51,13 +55,14 @@ from camoufox_pm.api.models.rpa_onboarding import (
     ScopeRequest,
     ScopeRow,
     SystemData,
+    SystemProgress,
     SystemsData,
 )
 from camoufox_pm.api.principal import Principal
 from camoufox_pm.core.app_settings import automation_enabled
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
-from camoufox_pm.core.rpa_onboarding import firefox, platform, scope
+from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, watch
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
 
 # A system's code as the platform's system management holds it to.
@@ -400,7 +405,13 @@ CLAUDE = "https://claude.ai"
         "running for the profile is used as it is: a tab it has on claude.ai is brought to "
         "the front, and one is opened only when it has none. With automation on in "
         "Settings, the profile's address is entered on a sign-in page that was just "
-        "opened, as after a launch. Nothing is asked of the RPA platform. Needs the right "
+        "opened, as after a launch. The browser is then watched for the systems that are "
+        "ticked, open on the platform and not yet onboarded (`systems`): each time one of "
+        "its tabs goes from claude.ai/login to claude.ai/onboarding, an order number and "
+        "the authorize link are asked of the platform for each in turn and the link is "
+        "opened in a new tab; `GET /rpa-onboarding/progress` says how far that has come. "
+        "A system that failed is gone through again by calling this once more while a tab "
+        "is on the onboarding page. Needs the right "
         "to launch the profile. 409 `rpa_row_unavailable` for a profile that is in no "
         "group or has no email address, 409 `rpa_browser_locked` when another instance "
         "has the profile open, 500 `rpa_browser_failed` when the browser does not start."
@@ -416,6 +427,9 @@ async def open_row(profile_id: str):
             409,
             "rpa_row_unavailable",
         )
+    # The systems are settled now, at the press, so that the moment the browser
+    # comes to onboarding nothing stands between it and the link but the two calls.
+    targets = await _targets(profile)
     sessions = manager.browser_sessions
     was_running = sessions.is_running(profile_id)
     if not was_running:
@@ -436,9 +450,19 @@ async def open_row(profile_id: str):
             raise OnboardingError(
                 str(exc) if is_admin() else "Profile operation failed", 500, "rpa_browser_failed"
             ) from exc
+    # Watched before the page is opened, so that no address it passes is missed.
+    onboarding = watch.of(manager)
+    watching = (
+        onboarding.watch(profile_id, profile.email, targets, current_principal())
+        if targets
+        else None
+    )
+    # A system that failed is gone through again at once when the browser is on
+    # the onboarding page already; nothing is brought to the front or opened then.
+    retried = watching is not None and was_running and onboarding.retry(watching)
     # A tab it already has on the site is shown as it is; otherwise the page is
     # opened, and only then may the address be entered on it.
-    if not (was_running and await sessions.show_site(profile_id, CLAUDE)):
+    if not retried and not (was_running and await sessions.show_site(profile_id, CLAUDE)):
         email = profile.email if automation_enabled(manager.storage) else None
         sessions.open_start_page(profile_id, CLAUDE, email=email)
     await record_audit("open_rpa_row", profile_id)
@@ -446,4 +470,77 @@ async def open_row(profile_id: str):
         profile_id=profile_id,
         browser="already_running" if was_running else "launched",
         url=CLAUDE,
+        systems=[target.code for target in targets],
+    )
+
+
+async def _targets(profile) -> list[watch.Target]:
+    """The systems to onboard this row to now, as the platform has them at this moment.
+
+    Ticked here, open on the platform, with everything they ask for filled in,
+    and not ones the account is on already. None at all when no connection is
+    saved or the platform cannot be read: the browser is opened all the same.
+    """
+    store = _store()
+    credentials = store.credentials()
+    if credentials is None:
+        return []
+    try:
+        found = await platform.read_systems(*credentials)
+    except platform.KeyRefused:
+        store.refused()
+        return []
+    except OnboardingError:
+        return []
+    picked, values = store.picked(), store.values()
+    on = store.onboarded().get(scope.account_of(profile.id, profile.email), set())
+    targets = []
+    for item in found:
+        params = platform.params_for(item, values.get(item["code"], {}))
+        if (
+            item["code"] in picked
+            and item["open"]
+            and item["code"] not in on
+            and params is not None
+        ):
+            targets.append(
+                watch.Target(
+                    item["code"], item["name"], item["version"], item["order_apply"], params
+                )
+            )
+    return targets
+
+
+@router.get(
+    "/rpa-onboarding/progress",
+    response_model=ProgressData,
+    operation_id="read_rpa_onboarding_progress",
+    summary="How far the rows being onboarded have come.",
+    description=(
+        "For every row whose browser is watched since Onboard was pressed on it, and every "
+        "system that press was for: `waiting` for the browser to go from the sign-in page "
+        "to onboarding, `applying` for an order number, `fetching` the authorize link, "
+        "`queued` behind another order, `opened` once the link is open in a tab of the "
+        "browser, or `failed` with `reason`. A row whose browser was closed is no longer "
+        "reported. Kept in memory: nothing is watched after a restart. Only rows of "
+        "profiles the caller may see."
+    ),
+)
+async def read_progress():
+    allowed = await visible_profile_ids()
+    rows = watch.of(get_profile_manager()).progress()
+    return ProgressData(
+        rows={
+            profile_id: {
+                code: SystemProgress(
+                    state=progress.state,
+                    reason=progress.reason,
+                    message=progress.message,
+                    order_no=progress.order_no,
+                )
+                for code, progress in systems.items()
+            }
+            for profile_id, systems in rows.items()
+            if allowed is None or profile_id in allowed
+        }
     )

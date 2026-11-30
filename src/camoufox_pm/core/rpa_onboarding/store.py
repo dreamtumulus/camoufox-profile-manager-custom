@@ -91,6 +91,26 @@ def initialize_tables(connection: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS rpa_onboarding_record_profile "
         "ON rpa_onboarding_record (profile_id, id)"
     )
+    # An order taken on the platform for one account and one system, and how far
+    # it has come here. The number is what the later steps go on with. The
+    # authorize link is not kept, here or anywhere: it is a one-time credential.
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS rpa_onboarding_order (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TIMESTAMP NOT NULL,
+            updated_at TIMESTAMP NOT NULL,
+            profile_id TEXT NOT NULL,
+            email TEXT NOT NULL,
+            system TEXT NOT NULL,
+            order_no TEXT,
+            state TEXT NOT NULL CHECK (state IN ('fetching', 'opened', 'failed')),
+            reason TEXT
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS rpa_onboarding_order_profile "
+        "ON rpa_onboarding_order (profile_id, id)"
+    )
 
 
 def preview_of(key: str) -> str:
@@ -325,3 +345,39 @@ class RpaStore:
             )
         ]
         return rows, count(None), count(rows[-1]["id"]) if rows else 0
+
+    # --- the orders taken on the platform -------------------------------------------
+
+    def add_order(self, profile_id: str, email: str, system: str, order_no: str | None) -> int:
+        """Note an order just taken for this account and system; returns its id here.
+
+        `order_no` is None for a system whose flows take no order number.
+        """
+        now = _now()
+        with self.connection:
+            cursor = self.connection.execute(
+                "INSERT INTO rpa_onboarding_order "
+                "(created_at, updated_at, profile_id, email, system, order_no, state) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'fetching')",
+                (now, now, *account_of(profile_id, email), system, order_no),
+            )
+        return int(cursor.lastrowid or 0)
+
+    def set_order_state(self, order_id: int, state: str, reason: str | None = None) -> None:
+        """How far an order has come: "opened" once its link is open, or "failed" and why."""
+        with self.connection:
+            self.connection.execute(
+                "UPDATE rpa_onboarding_order SET state = ?, reason = ?, updated_at = ? WHERE id = ?",
+                (state, reason, _now(), order_id),
+            )
+
+    def orders(self, profile_id: str) -> list[dict[str, Any]]:
+        """The orders taken for a profile, newest first."""
+        return [
+            dict(row)
+            for row in self.connection.execute(
+                "SELECT id, created_at, updated_at, profile_id, email, system, order_no, state, "
+                "reason FROM rpa_onboarding_order WHERE profile_id = ? ORDER BY id DESC",
+                (profile_id,),
+            )
+        ]

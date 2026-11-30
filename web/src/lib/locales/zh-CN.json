@@ -1700,6 +1700,19 @@
   "The built-in browser is not installed yet. Install it in Settings first.": "内置的浏览器还没有安装，请先到设置里安装。",
   "The built-in browser could not be started.": "内置的浏览器启动不了。",
   "The built-in browser could not be closed. Close its window by hand.": "内置的浏览器关不掉，请手动关闭它的窗口。",
-  "Onboard only opens the profile’s browser on claude.ai for now. The steps after that are not built, so there are no onboarding records yet.": "「上号」现在只打开这个配置的浏览器并进入 claude.ai，之后的步骤还没有做，所以还没有操作记录。",
-  "Opening this profile’s browser": "正在打开这个配置的浏览器"
+  "Opening this profile’s browser": "正在打开这个配置的浏览器",
+  "Onboard opens the profile’s browser on claude.ai and, once it goes from sign-in to onboarding, opens each system’s authorize link in a new tab. The steps after that are not built, so there are no onboarding records yet.": "「上号」会打开这个配置的浏览器并进入 claude.ai；浏览器从登录页进入 onboarding 后，在新标签页里打开各系统的授权链接。之后的步骤还没有做，所以还没有操作记录。",
+  "Waiting for sign-in…": "等待登录…",
+  "Getting the authorize link…": "正在取授权链接…",
+  "Queued…": "排队中…",
+  "Authorize link opened": "授权链接已打开",
+  "The RPA platform refused the key.": "RPA 平台拒绝了密钥。",
+  "The RPA platform could not be reached.": "连不上 RPA 平台。",
+  "The RPA platform did not answer as expected.": "RPA 平台的回答不对。",
+  "No connection to the RPA platform is saved.": "还没有保存 RPA 平台的连接。",
+  "Still queued after 10 minutes.": "排队超过 10 分钟。",
+  "The order already has its result.": "这笔单已经有结果了。",
+  "The platform’s link is not one that can be opened.": "平台给的链接打不开。",
+  "The browser was closed.": "浏览器已经关闭。",
+  "The authorize link was not opened.": "授权链接没有打开。"
 }
