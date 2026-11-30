@@ -784,8 +784,9 @@ records `create_onboard_authorization`, `submit_onboard_code` and
 
 The address and key of the RPA platform that the RPA onboarding page works
 with. These routes keep the two and ask the platform whether it accepts the
-key; the systems it offers are read by the routes of the next section. Nothing
-here onboards an account yet. Administrators and operators may call them; a
+key; the systems it offers, the profiles to work on and the records are read
+by the routes of the next three sections, and the section after those is the
+page's casual browser. Nothing here onboards an account yet. Administrators and operators may call them; a
 viewer gets `403`.
 
 ```http
@@ -898,6 +899,162 @@ judged when an account is onboarded. At most 50 values; `422`
 (`rpa_params_invalid`) for a name or a value that is too long. Nothing a
 system's flow marks as secret is ever asked for here, so nothing kept by
 `params` is a secret.
+
+## RPA onboarding scope
+
+Which profiles the RPA onboarding page works on: one group, shared by every
+system, and its profiles that have an email address. This is the
+installation's own; the platform is not asked, and no connection needs to be
+saved. Nothing here onboards an account yet. Administrators and operators may
+call these; a viewer gets `403`.
+
+```http
+GET /api/v1/rpa-onboarding/scope    the groups, the chosen one, and its profiles
+PUT /api/v1/rpa-onboarding/scope    {"group": "<group id>"}: choose the group
+```
+
+```json
+{
+  "groups": [{"id": "g1", "name": "UK", "size": 2}],
+  "group": "g1",
+  "rows": [
+    {
+      "profile_id": "p18",
+      "name": "UK 18",
+      "email": "user18@example.com",
+      "exit_ip": "203.0.113.18",
+      "onboarded": ["iwz"]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `groups` | Every group with a profile that has an email address, and how many it has (`size`). A group is offered whether or not anything is left to onboard in it: it may be finished on one system and not started on another. |
+| `group` | The group whose profiles `rows` are: the saved one, or the first of `groups` when none is saved or the saved one can no longer be chosen. `null` when there is no group to choose. |
+| `rows` | The group's profiles that have an address, newest first and not paginated. |
+| `exit_ip` | Where the profile's own proxy came out when last checked; `null` when it was never checked or the check failed. |
+| `onboarded` | The codes of the systems this profile's account is on. An account is told by profile and address together, without regard to case. |
+
+A profile without an address, and one outside every group, is neither listed
+nor counted. Only profiles the caller may see count, so an operator is offered
+the groups of the profiles granted to them, with their own sizes.
+
+**`PUT`** keeps the group on this installation, one for everyone who uses it,
+and answers as `GET` does for the group just chosen. `404`
+(`rpa_scope_unavailable`) for a group that is gone or has no profile with an
+address the caller may see; what was chosen before then stays.
+
+## RPA onboarding records
+
+One record for each onboarding of one account to one system, and what came of
+it, whatever the system and the scope. Nothing onboards an account yet, so
+there is nothing to read so far: this is the route the records page of the
+RPA onboarding page reads. Administrators and operators may call it; a viewer
+gets `403`.
+
+```http
+GET /api/v1/rpa-onboarding/records?limit=100             the newest records
+GET /api/v1/rpa-onboarding/records?limit=100&before=156  those older than record 156
+```
+
+```json
+{
+  "records": [
+    {
+      "id": 255,
+      "at": "2026-11-30T09:12:00Z",
+      "profile_id": "p18",
+      "profile_name": "UK 18",
+      "email": "user18@example.com",
+      "system": "iwz",
+      "system_name": "ClaudeGateway",
+      "order_no": "IWZ-ACC-20261130-000123",
+      "result": "done"
+    }
+  ],
+  "total": 255,
+  "left": 155
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Runs in the order the onboardings happened. Pass the last one read as `before` to read the page after it; a record added meanwhile does not move the pages. |
+| `profile_name`, `system_name` | What the profile and the system were called when it happened, so a record still reads after the profile is renamed or deleted, or the system leaves the platform. |
+| `order_no` | The platform's number for the order; `null` when it failed before one was given. |
+| `result` | `done`, `failed`, or `unknown` for an onboarding whose outcome the platform could not say. |
+| `total` | Every record, whatever the page. |
+| `left` | How many are older than the last of `records`. |
+
+Records come newest first, at most `limit` of them (1 to 100, 100 unless
+given). Only records of profiles the caller may see are returned or counted,
+so an operator reads those of the profiles granted to them; a record of a
+profile deleted since is the administrator's to read. A record holds no key,
+authorization link or authorization code.
+
+## RPA onboarding: the casual browser
+
+The Firefox button of the RPA onboarding page opens the bundled browser for
+casual use and closes it again. It is no profile's browser and has nothing to
+do with the RPA platform: no connection needs to be saved. Administrators and
+operators may call these; a viewer gets `403`.
+
+```http
+GET  /api/v1/rpa-onboarding/firefox         {"state": "closed"}: whether it is open
+POST /api/v1/rpa-onboarding/firefox/open    open it; answers once it is
+POST /api/v1/rpa-onboarding/firefox/close   close it and remove its data
+```
+
+`state` is `closed`, `opening`, `open` or `closing`; the two in the middle are
+what a `GET` sees while another request is at it. There is one such browser
+for the whole installation, on the computer the server runs on: whoever may
+use the page sees it open and may close it, and opening one that is open
+answers `open` and starts nothing.
+
+What is opened:
+
+- **This computer as it is.** Nothing about the device is made up: the screen
+  a page sees is this computer's own, at its own scaling, and so are the
+  system and the graphics. This is unlike a profile's browser, which shows a
+  generated device.
+- **A maximized window.** It is maximized from the moment it appears, and
+  Restore lands on a window in the middle of the screen: its new data folder
+  says that is how the window was left, which the browser reads before it
+  draws one. No extension is loaded for this.
+- **The system's proxy settings.** It reaches the network as any browser on
+  this computer does: it follows the operating system's proxy settings, and
+  uses no proxy of its own, none from the library and no profile's. A site
+  sees whatever address this computer shows, which is its own address where
+  the system has no proxy set.
+- **Nothing kept.** It starts on an empty page with a new data folder under
+  `rpa-firefox/` beside the database, removed when it closes. What an unclean
+  exit left there is removed when the application next starts.
+
+The first time it is opened for a build of the browser, this computer's
+graphics card is read first, which takes about as long as starting the
+browser once more. The answer is kept in `rpa-firefox/gpu.json`, so later
+openings skip it. On macOS it is read without a window; elsewhere a second
+window opens and closes during that first opening only.
+
+It is `closed` again, and its data removed, when `POST /close` is called, when
+its window is closed by hand (also where closing the last window leaves the
+application running, as on macOS), and when the application stops.
+
+| Answer | Code | Meaning |
+| --- | --- | --- |
+| `409` | `rpa_firefox_not_installed` | The bundled browser is not installed yet; install it in Settings. |
+| `503` | `rpa_firefox_failed` | It did not start, for instance where the server has no desktop. Why is in the server log. |
+| `503` | `rpa_firefox_not_closed` | Its exit could not be confirmed; it is still reported `open`. |
+
+Every opening and every closing is recorded in the audit log. One made through
+these routes is recorded as whoever called them. A closing no request asked
+for is recorded as the system's, as `close_rpa_firefox` about `window_closed`
+when its window was closed by hand or the browser was quit, and about
+`application_stopped` when the application stopped with it open. An
+application that is killed outright records nothing; the browser's data is
+removed when it next starts.
 
 ## Bulk editing
 

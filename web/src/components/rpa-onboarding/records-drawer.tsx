@@ -1,42 +1,60 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
-import { RECORDS_PAGE, RESULTS, recordsShown, type OnboardingRecord, type RpaSystem } from '@/lib/rpa-onboarding'
+import { RECORDS_PAGE, RESULTS, nextRecords, type OnboardingRecord } from '@/lib/rpa-onboarding'
+import { rpaOnboardingAPI } from '@/lib/rpa-onboarding-api'
 
 const TONES = { ok: 'text-ok', danger: 'text-danger', warn: 'text-warn' } as const
 
 /**
  * Every onboarding so far, in a drawer that opens from the right.
  *
- * It shows the newest hundred when opened. When there are more, a button
- * under the last one adds the next hundred, as often as there are more; what
- * is already shown stays where it is. Closed with its ×, with Escape, or by
- * pressing outside it; focus then goes back to what opened it.
+ * It reads the newest hundred from the server when opened. When there are
+ * more, a button under the last one reads the next hundred, as often as there
+ * are more; what is already shown stays where it is. Closed with its ×, with
+ * Escape, or by pressing outside it; focus then goes back to what opened it.
  */
-export function RecordsDrawer({
-  open,
-  records,
-  systems,
-  onClose,
-}: {
-  open: boolean
-  /** Newest first, whatever the system and the scope. */
-  records: OnboardingRecord[]
-  systems: RpaSystem[]
-  onClose: () => void
-}) {
+export function RecordsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   // Mounted only while open, so every opening starts from the newest hundred.
-  return open ? <Drawer records={records} systems={systems} onClose={onClose} /> : null
+  return open ? <Drawer onClose={onClose} /> : null
 }
 
-function Drawer({ records, systems, onClose }: { records: OnboardingRecord[]; systems: RpaSystem[]; onClose: () => void }) {
+function Drawer({ onClose }: { onClose: () => void }) {
   const { t, locale } = useI18n()
   const panelRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
-  const [shown, setShown] = useState(RECORDS_PAGE)
+  // Null until the newest have been read.
+  const [rows, setRows] = useState<OnboardingRecord[] | null>(null)
+  // How many there were when the drawer was opened: one onboarded since is seen on the next opening.
+  const [total, setTotal] = useState(0)
+  const [left, setLeft] = useState(0)
+  const [reading, setReading] = useState(true)
+  const [failed, setFailed] = useState(false)
+
+  /** Read the newest records, or those older than the last one shown. */
+  const read = useCallback(async (before?: number) => {
+    setFailed(false)
+    setReading(true)
+    try {
+      const page = await rpaOnboardingAPI.records(before)
+      setRows(current => (before === undefined ? page.records : [...(current ?? []), ...page.records]))
+      if (before === undefined) setTotal(page.total)
+      setLeft(page.left)
+    } catch {
+      setFailed(true)
+    } finally {
+      setReading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    // The state it sets first is the state the drawer is mounted with; see the note on the profiles page.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    read()
+  }, [read])
 
   useEffect(() => {
     onCloseRef.current = onClose
@@ -80,8 +98,7 @@ function Drawer({ records, systems, onClose }: { records: OnboardingRecord[]; sy
     }
   }, [])
 
-  const { rows, left, next } = recordsShown(records, shown)
-  const nameOf = (code: string) => systems.find(system => system.code === code)?.name ?? code
+  const shown = rows ?? []
   const time = (at: string) =>
     new Date(at).toLocaleString(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -107,8 +124,8 @@ function Drawer({ records, systems, onClose }: { records: OnboardingRecord[]; sy
           <div>
             <h2 className="text-[14px] font-semibold">{t('Onboarding records')}</h2>
             <p className="mt-0.5 text-[12px] text-ink-dim" data-testid="rpa-records-total">
-              {records.length
-                ? t('{count} in all, newest first. Every system and every scope is here.', { count: records.length })
+              {total
+                ? t('{count} in all, newest first. Every system and every scope is here.', { count: total })
                 : t('Every system and every scope is here.')}
             </p>
           </div>
@@ -129,28 +146,45 @@ function Drawer({ records, systems, onClose }: { records: OnboardingRecord[]; sy
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={4} className="py-5 text-center text-ink-dim">{t('No records yet.')}</td></tr>}
-              {rows.map(record => (
-                <tr key={record.order} className="border-b border-line last:border-b-0">
+              {rows === null && !failed && <tr><td colSpan={4} className="py-5 text-center text-ink-dim">{t('Loading…')}</td></tr>}
+              {rows === null && failed && (
+                <tr>
+                  <td colSpan={4} className="py-5 text-center text-danger" role="alert">
+                    {t('The records could not be read.')}
+                    <button type="button" className="btn btn-default ml-3" onClick={() => read()}>{t('Retry')}</button>
+                  </td>
+                </tr>
+              )}
+              {rows?.length === 0 && <tr><td colSpan={4} className="py-5 text-center text-ink-dim">{t('No records yet.')}</td></tr>}
+              {shown.map(record => (
+                <tr key={record.id} className="border-b border-line last:border-b-0">
                   <td className="py-2.5 pr-2 align-top tabular-nums">{time(record.at)}</td>
                   <td className="px-2 py-2.5 align-top [overflow-wrap:anywhere]">
-                    {record.profile}
+                    {record.profile_name}
                     <div className="mt-0.5 font-mono text-[11px] text-ink-dim">{record.email}</div>
                   </td>
                   <td className="px-2 py-2.5 align-top">
-                    {nameOf(record.system)}
-                    <div className="mt-0.5 font-mono text-[11px] text-ink-dim [overflow-wrap:anywhere] sm:whitespace-nowrap" data-testid="rpa-record-order">{record.order}</div>
+                    {/* As it was called then: the system may have left the platform since. */}
+                    {record.system_name}
+                    {record.order_no && (
+                      <div className="mt-0.5 font-mono text-[11px] text-ink-dim [overflow-wrap:anywhere] sm:whitespace-nowrap" data-testid="rpa-record-order">{record.order_no}</div>
+                    )}
                   </td>
                   <td className={`py-2.5 pl-2 align-top ${TONES[RESULTS[record.result].tone]}`}>{t(RESULTS[record.result].text)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {records.length > RECORDS_PAGE && (
-            <div className="flex items-center justify-center gap-3 border-t border-line pb-1 pt-3" data-testid="rpa-records-foot">
+          {(left > 0 || shown.length > RECORDS_PAGE) && (
+            <div className="flex flex-wrap items-center justify-center gap-3 border-t border-line pb-1 pt-3" data-testid="rpa-records-foot">
+              {left > 0 && failed && <span className="text-[12px] text-danger" role="alert">{t('The records could not be read.')}</span>}
               {left > 0
-                ? <button type="button" className="btn btn-default" onClick={() => setShown(shown + RECORDS_PAGE)}>{t('Show {count} more ({left} left)', { count: next, left })}</button>
-                : <span className="text-[12px] text-ink-dim">{t('All {count} shown', { count: records.length })}</span>}
+                ? (
+                    <button type="button" className="btn btn-default" disabled={reading} onClick={() => read(shown[shown.length - 1].id)}>
+                      {t('Show {count} more ({left} left)', { count: nextRecords(left), left })}
+                    </button>
+                  )
+                : <span className="text-[12px] text-ink-dim">{t('All {count} shown', { count: shown.length })}</span>}
             </div>
           )}
         </div>

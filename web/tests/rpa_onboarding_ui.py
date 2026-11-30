@@ -1,4 +1,4 @@
-"""RPA onboarding: the connection to the platform, and the rest of the page ahead of its function.
+"""RPA onboarding: the connection, the systems and the scope, ahead of onboarding itself.
 
 .venv/bin/python web/tests/rpa_onboarding_ui.py
 Uses the same local server and isolated Chromium fixture as stage_one_ui.
@@ -8,10 +8,12 @@ here: a key the stand-in knows is accepted and anything else is refused as the
 server would, and the systems are whatever the stand-in platform has. It
 starts with two, so that what the page does with several can be seen: the one
 the platform has today, which asks for nothing, and one that asks for
-parameters. The profiles and the records are still sample data that the page
-carries itself. What is checked is the page: its three blocks, the address and
-key, choosing and opening systems, their parameters, the scope and its table,
-and the records drawer.
+parameters. The scope is real too: the stand-in has two groups with the
+profiles that used to be the page's sample rows, and keeps the one chosen. So
+are the records: the stand-in has 255 of them, as if accounts had been
+onboarded, and hands them out a hundred at a time. What is checked is
+the page: its three blocks, the address and key, choosing and opening systems,
+their parameters, the scope and its table, and the records drawer.
 
 Set RPA_ONBOARDING_SHOTS to a directory to have pictures of the page saved there.
 """
@@ -21,6 +23,7 @@ import json
 import os
 import re
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from playwright.sync_api import expect
@@ -33,6 +36,61 @@ KEY = "rpa_1a2b3c4d_abcdefghijklmnopqrstuvwxyz0123456789ABWx9z"
 SECOND = "rpa_9z8y7x6w_ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210zyAb12"
 MASKED, SECOND_MASKED = "rpa_1a2b3c4d…Wx9z", "rpa_9z8y7x6w…Ab12"
 SYSTEMS = "/rpa-onboarding/systems"
+SCOPE = "/rpa-onboarding/scope"
+RECORDS = "/rpa-onboarding/records"
+FIREFOX = "/rpa-onboarding/firefox"
+# When the first of the stand-in's records was made; one every seven minutes since.
+STARTED = datetime(2026, 11, 28, 6, 0)
+OPENING = [("GET", "/rpa-onboarding/connection"), ("GET", SCOPE), ("GET", SYSTEMS), ("GET", FIREFOX)]
+
+
+FIREFOX_PROBLEMS = {
+    "rpa_firefox_not_installed": (409, "The bundled browser is not installed yet"),
+    "rpa_firefox_failed": (503, "The bundled browser could not be started"),
+    "rpa_firefox_not_closed": (503, "The bundled browser could not be closed"),
+}
+
+
+def account(number, name, email, exit_ip, *onboarded):
+    return {"profile_id": f"sample-{number}", "name": name, "email": email, "exit_ip": exit_ip, "onboarded": list(onboarded)}
+
+
+def records():
+    """255 records, oldest first: enough for three pages, with every result among the newest."""
+    accounts = [(row["profile_id"], row["name"], row["email"]) for rows in ROWS.values() for row in rows]
+    newest = [("018", "done"), ("017", "unknown"), ("016", "failed"), ("019", "done"), ("032", "done")]
+    made = []
+    for number in range(1, 256):
+        back = 255 - number
+        if back < len(newest):
+            profile, name, email = next(item for item in accounts if item[0] == f"sample-{newest[back][0]}")
+            result = newest[back][1]
+        else:
+            profile, name, email = accounts[number % len(accounts)]
+            result = "failed" if number % 11 == 5 else "done"
+        made.append({
+            "id": number, "at": (STARTED + timedelta(minutes=7 * number)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "profile_id": profile, "profile_name": name, "email": email, "system": "iwz", "system_name": "ClaudeGateway",
+            # The oldest one failed before the platform gave it a number.
+            "order_no": None if number == 1 else f"IWZ-ACC-20261129-{number - 132:06d}" if number > 132 else f"IWZ-ACC-20261128-{number:06d}",
+            "result": "failed" if number == 1 else result,
+        })
+    return made
+
+
+GROUPS = [{"id": "de9", "name": "德国住宅9"}, {"id": "uk3", "name": "英国住宅3"}]
+ROWS = {
+    "de9": [
+        account("019", "德国住宅9-019", "mia.keller@example.test", "203.0.113.19", "iwz"),
+        account("018", "德国住宅9-018", "jonas.weber@example.test", "203.0.113.18"),
+        account("017", "德国住宅9-017", "lena.fischer@example.test", "203.0.113.17"),
+        account("016", "德国住宅9-016", "paul.schmidt@example.test", None),
+    ],
+    "uk3": [
+        account("032", "英国住宅3-032", "amy.turner@example.test", "198.51.100.32", "iwz"),
+        account("031", "英国住宅3-031", "tom.hughes@example.test", "198.51.100.31"),
+    ],
+}
 
 
 def system(code, name, **values):
@@ -72,6 +130,23 @@ class RpaOnboardingUI(DesktopUI):
         self.systems_problem = None
         # Set to have saving a tick or the parameters fail.
         self.saving_fails = False
+        # This installation's profiles by group, and the group chosen as the scope.
+        self.rows = copy.deepcopy(ROWS)
+        self.scope = None
+        # Set to have choosing a group fail.
+        self.choosing_fails = False
+        # The built-in browser for casual use: whether it is open, and why it would not open or close.
+        self.firefox = "closed"
+        self.firefox_problem = None
+        # Every onboarding recorded so far, oldest first; set the flag to have reading them fail.
+        self.records = records()
+        self.records_fail = False
+
+    def scope_data(self):
+        groups = [{**group, "size": len(self.rows[group["id"]])} for group in GROUPS if self.rows.get(group["id"])]
+        ids = [group["id"] for group in groups]
+        chosen = self.scope if self.scope in ids else (ids[0] if ids else None)
+        return {"groups": groups, "group": chosen, "rows": self.rows[chosen] if chosen else []}
 
     def connection(self):
         if self.saved is None:
@@ -122,6 +197,31 @@ class RpaOnboardingUI(DesktopUI):
                 return self.failure(route)
             self.refused = self.saved["key"] not in self.accepted
             return route.fulfill(json=self.connection())
+        if path.split("?")[0] == RECORDS and request.method == "GET":
+            if self.records_fail:
+                return route.fulfill(status=500, json={"error": {"code": "internal_error", "message": "The server could not read them"}})
+            query = dict(item.split("=") for item in path.split("?")[1].split("&")) if "?" in path else {}
+            before, limit = int(query.get("before", 10**9)), int(query.get("limit", 100))
+            older = [item for item in reversed(self.records) if item["id"] < before]
+            return route.fulfill(json={"records": older[:limit], "total": len(self.records), "left": max(0, len(older) - limit)})
+        if path == FIREFOX and request.method == "GET":
+            return route.fulfill(json={"state": self.firefox})
+        if path in (f"{FIREFOX}/open", f"{FIREFOX}/close") and request.method == "POST":
+            if self.firefox_problem:
+                status, message = FIREFOX_PROBLEMS[self.firefox_problem]
+                return route.fulfill(status=status, json={"error": {"code": self.firefox_problem, "message": message}})
+            self.firefox = "open" if path.endswith("/open") else "closed"
+            return route.fulfill(json={"state": self.firefox})
+        if path == SCOPE and request.method == "GET":
+            return route.fulfill(json=self.scope_data())
+        if path == SCOPE and request.method == "PUT":
+            group = request.post_data_json["group"]
+            if self.choosing_fails:
+                return route.fulfill(status=500, json={"error": {"code": "internal_error", "message": "The server could not save it"}})
+            if not self.rows.get(group):
+                return route.fulfill(status=404, json={"error": {"code": "rpa_scope_unavailable", "message": "This group has no profile with an email address"}})
+            self.scope = group
+            return route.fulfill(json=self.scope_data())
         if path == SYSTEMS and request.method == "GET":
             if self.saved is None:
                 return route.fulfill(status=409, json={"error": {"code": "rpa_connection_missing", "message": "Save an address and a key first"}})
@@ -189,6 +289,22 @@ class RpaOnboardingUI(DesktopUI):
         self.block().get_by_role("button", name="Refresh").click()
         expect(self.block().get_by_role("button", name="Refresh")).to_be_enabled()
 
+    def group(self):
+        return self.page.get_by_test_id("rpa-group")
+
+    def fx(self):
+        return self.page.get_by_test_id("rpa-firefox")
+
+    def press_fx(self, to):
+        """Press the Firefox button and wait for the server's answer to it."""
+        with self.page.expect_response(lambda response: response.url.endswith(f"{FIREFOX}/{to}")):
+            self.fx().click()
+
+    def choose(self, group):
+        """Choose a group, and wait for the server's answer to it."""
+        with self.page.expect_response(lambda response: response.url.endswith(SCOPE) and response.request.method == "PUT"):
+            self.group().select_option(group)
+
     def asked(self, method=None):
         return [call[:2] for call in self.requests if method is None or call[0] == method]
 
@@ -214,8 +330,7 @@ class RpaOnboardingUI(DesktopUI):
         self.assertLessEqual(self.box(heading)["width"], 1)
         expect(self.page.locator("main header")).to_have_count(0)
         note = self.page.get_by_test_id("rpa-sample-note")
-        expect(note).to_contain_text("The connection and the systems are the RPA platform’s own.")
-        expect(note).to_contain_text("profiles and records below are still sample data")
+        expect(note).to_have_text("Nothing here onboards an account yet, so there are no onboarding records either.")
 
     def test_nothing_of_the_old_way_of_working_is_on_the_page(self):
         self.open()
@@ -225,13 +340,12 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("main textarea")).to_have_count(0)
         expect(self.page.get_by_role("dialog")).to_have_count(0)
 
-    def test_onboarding_and_the_records_reach_no_route_yet(self):
+    def test_onboarding_reaches_no_route_yet(self):
         self.open()
         self.onboard("018").click()
-        self.page.get_by_role("button", name="View onboarding records").click()
-        self.page.get_by_test_id("rpa-group").select_option("uk3")
-        # Opening the page read the connection and the systems, once each, and nothing since.
-        self.assertEqual(self.asked(), [("GET", "/rpa-onboarding/connection"), ("GET", SYSTEMS)])
+        expect(self.page.get_by_role("status").filter(has_text=NOT_CONNECTED)).to_be_visible()
+        # Opening the page read the connection, the scope and the systems, once each, and nothing since.
+        self.assertEqual(sorted(self.asked()), sorted(OPENING))
 
     def test_a_server_that_cannot_be_reached_is_said_and_can_be_retried(self):
         self.page.route("**/api/v1/rpa-onboarding/connection", lambda route: route.abort())
@@ -348,7 +462,9 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.block().get_by_role("button", name="Cancel")).to_have_count(0)
         expect(self.page.get_by_test_id("rpa-url")).to_have_count(0)
         expect(self.empty()).to_contain_text("Once an address and a key are saved and verified")
-        self.assertEqual(self.asked(), [("GET", "/rpa-onboarding/connection")], "nothing to read the systems with")
+        self.assertEqual(sorted(self.asked()), sorted([OPENING[0], OPENING[1], OPENING[3]]), "nothing to read the systems with")
+        # The profiles are this installation's own, so they are listed all the same.
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(4)
         expect(self.row("018")).to_contain_text("Shown once the RPA platform is connected")
         expect(self.page.get_by_test_id("rpa-rows").get_by_role("button", name="Onboard", disabled=False)).to_have_count(0)
 
@@ -366,8 +482,10 @@ class RpaOnboardingUI(DesktopUI):
     def test_refresh_asks_the_platform_and_writes_nothing_while_all_is_well(self):
         self.open()
         self.refresh()
-        # The key is checked, then the systems are read again.
-        self.assertEqual(self.asked()[-2:], [("POST", "/rpa-onboarding/connection/refresh"), ("GET", SYSTEMS)])
+        # The key is checked, then the systems are read again; the profiles are read again as well.
+        since = self.asked()[len(OPENING):]
+        self.assertEqual(sorted(since), sorted([("POST", "/rpa-onboarding/connection/refresh"), ("GET", SYSTEMS), ("GET", SCOPE), ("GET", FIREFOX)]))
+        self.assertLess(since.index(("POST", "/rpa-onboarding/connection/refresh")), since.index(("GET", SYSTEMS)))
         self.assertEqual(self.block().inner_text().split("\n"), ["ADDRESS AND KEY", URL, MASKED, "Refresh", "Change"])
         expect(self.panels()).to_have_count(2)
 
@@ -612,7 +730,7 @@ class RpaOnboardingUI(DesktopUI):
 
         self.toggle("iwz").click()
         expect(self.system("iwz").locator("select, input:not([type=checkbox])")).to_have_count(0)
-        self.page.get_by_test_id("rpa-group").select_option("uk3")
+        self.choose("uk3")
         self.toggle("oneday").click()
         expect(body.get_by_label("Exit node")).to_have_value("worker-02")
         expect(body.get_by_label("Concurrency limit")).to_have_value("3")
@@ -650,12 +768,79 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_changing_the_scope_changes_the_table_and_every_systems_counts(self):
         self.open()
-        self.page.get_by_test_id("rpa-group").select_option("uk3")
+        self.choose("uk3")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
         expect(self.row("032")).to_be_visible()
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 1 to onboard · 1 onboarded")
         expect(self.system("oneday").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 2 to onboard · 0 onboarded")
         self.assertEqual(self.open_systems(), ["iwz"])
+
+    def test_the_chosen_group_is_kept_by_the_server_and_is_there_when_the_page_is_opened_again(self):
+        self.open()
+        expect(self.group()).to_have_value("de9")
+        self.choose("uk3")
+        self.assertEqual([(call[1], json.loads(call[2])) for call in self.requests if call[0] == "PUT"], [(SCOPE, {"group": "uk3"})])
+        self.assertEqual(self.scope, "uk3")
+        self.open()
+        expect(self.group()).to_have_value("uk3")
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
+        expect(self.row("031")).to_be_visible()
+
+    def test_while_a_groups_profiles_are_read_the_former_ones_are_not_shown_under_its_name(self):
+        self.open()
+        held = []
+        self.page.route(f"**/api/v1{SCOPE}", lambda route: held.append(route) if route.request.method == "PUT" else route.fallback())
+        self.group().select_option("uk3")
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_text(["Loading…"])
+        expect(self.group()).to_have_value("uk3")
+        self.page.unroute(f"**/api/v1{SCOPE}")
+        self.scope = "uk3"
+        held[0].fulfill(json=self.scope_data())
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
+
+    def test_a_group_that_could_not_be_chosen_is_said_and_the_former_one_stays(self):
+        self.open()
+        self.choosing_fails = True
+        self.choose("uk3")
+        expect(self.page.get_by_role("status").filter(has_text="The group was not chosen")).to_be_visible()
+        expect(self.group()).to_have_value("de9")
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(4)
+
+    def test_a_group_emptied_meanwhile_is_said_and_no_longer_offered(self):
+        self.open()
+        self.rows["uk3"] = []
+        self.choose("uk3")
+        expect(self.page.get_by_role("status").filter(has_text="The group was not chosen")).to_be_visible()
+        expect(self.group().locator("option")).to_have_text(["德国住宅9 · 4 profiles"])
+        expect(self.group()).to_have_value("de9")
+        expect(self.row("018")).to_be_visible()
+
+    def test_with_no_profile_that_can_be_onboarded_the_scope_says_so(self):
+        self.rows = {}
+        self.open()
+        expect(self.group()).to_be_disabled()
+        expect(self.group().locator("option")).to_have_text(["No profiles in a group with an email address"])
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_text(
+            ["No profile can be onboarded. Put profiles in a group and import their email addresses, then come back."]
+        )
+        expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: no profiles")
+
+    def test_profiles_changed_since_are_read_again_on_refresh(self):
+        self.open()
+        self.rows["de9"].insert(0, account("020", "德国住宅9-020", "nina.braun@example.test", None))
+        self.rows["de9"][1]["onboarded"] = ["iwz", "oneday"]
+        self.refresh()
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(5)
+        expect(self.group().locator("option").first).to_have_text("德国住宅9 · 5 profiles")
+        expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 4 to onboard · 1 onboarded")
+
+    def test_a_scope_that_cannot_be_read_is_said_and_can_be_retried(self):
+        self.page.route(f"**/api/v1{SCOPE}", lambda route: route.abort())
+        self.page.goto(f"{self.origin}/rpa-onboarding/")
+        expect(self.page.get_by_role("heading", name="Cannot reach the API")).to_be_visible()
+        self.page.unroute(f"**/api/v1{SCOPE}")
+        self.page.get_by_role("button", name="Retry").click()
+        expect(self.row("018")).to_be_visible()
 
     def test_the_table_has_four_columns_and_each_row_says_where_it_stands(self):
         self.open()
@@ -708,6 +893,126 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.get_by_role("status").filter(has_text=NOT_CONNECTED)).to_be_visible()
         expect(self.row("018").locator("[data-system=iwz]")).to_contain_text("Not onboarded yet")
         expect(self.page.get_by_role("dialog")).to_have_count(0)
+
+    # --- the Firefox button --------------------------------------------------------
+
+    def test_the_firefox_button_is_at_the_right_of_the_first_heading(self):
+        self.open()
+        expect(self.fx()).to_have_text("Firefox")
+        heading, panel = self.box(self.page.locator("#rpa-block-connection")), self.box(self.block())
+        spot, records = self.box(self.fx()), self.box(self.page.get_by_role("button", name="View onboarding records"))
+        self.assertAlmostEqual(spot["x"] + spot["width"], panel["x"] + panel["width"], delta=1)
+        self.assertAlmostEqual(spot["y"] + spot["height"] / 2, heading["y"] + heading["height"] / 2, delta=6)
+        self.assertLess(spot["y"] + spot["height"], panel["y"] + 1)
+        # The same button as the one that opens the records, right under each other.
+        self.assertAlmostEqual(spot["x"] + spot["width"], records["x"] + records["width"], delta=1)
+        self.assertAlmostEqual(spot["height"], records["height"], delta=1)
+        # Nothing is written beside the heading but the button, and nothing under the button.
+        expect(self.page.locator("#rpa-block-connection").locator("xpath=..")).to_have_text("1RPA platform connectionFirefox")
+        expect(self.fx()).to_have_attribute("title", "Open the built-in Firefox browser")
+        expect(self.fx()).to_have_attribute("aria-pressed", "false")
+        expect(self.page.get_by_test_id("rpa-firefox-dot")).to_have_count(0)
+        self.assertNotIn("built-in", self.page.locator("main").inner_text())
+
+    def test_the_firefox_button_opens_the_browser_and_then_closes_it(self):
+        self.open()
+        held = []
+        self.page.route(f"**/api/v1{FIREFOX}/open", lambda route: held.append(route))
+        self.fx().click()
+        expect(self.fx()).to_have_text("Opening…")
+        expect(self.fx()).to_be_disabled()
+        expect(self.fx()).to_have_attribute("title", "Opening the built-in Firefox browser")
+        self.page.unroute(f"**/api/v1{FIREFOX}/open")
+        self.firefox = "open"
+        held[0].fulfill(json={"state": "open"})
+
+        expect(self.fx()).to_have_text("Close Firefox")
+        expect(self.fx()).to_be_enabled()
+        expect(self.fx()).to_have_attribute("aria-pressed", "true")
+        expect(self.fx()).to_have_attribute("title", "The built-in Firefox browser is open; press to close it")
+        dot = self.page.get_by_test_id("rpa-firefox-dot")
+        self.assertEqual(dot.evaluate("item => getComputedStyle(item).backgroundColor"), "rgb(63, 185, 80)")
+        # Still at the right edge, though wider now.
+        spot, panel = self.box(self.fx()), self.box(self.block())
+        self.assertAlmostEqual(spot["x"] + spot["width"], panel["x"] + panel["width"], delta=1)
+        # The rest of the page works as before while it is open.
+        expect(self.onboard("018")).to_be_enabled()
+        expect(self.block().get_by_role("button", name="Refresh")).to_be_enabled()
+        if SHOTS:
+            Path(SHOTS).mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=f"{SHOTS}/firefox-open.png")
+
+        self.page.route(f"**/api/v1{FIREFOX}/close", lambda route: held.append(route))
+        self.fx().click()
+        expect(self.fx()).to_have_text("Closing…")
+        expect(self.fx()).to_be_disabled()
+        self.page.unroute(f"**/api/v1{FIREFOX}/close")
+        self.firefox = "closed"
+        held[1].fulfill(json={"state": "closed"})
+        expect(self.fx()).to_have_text("Firefox")
+        expect(self.fx()).to_be_enabled()
+        expect(self.page.get_by_test_id("rpa-firefox-dot")).to_have_count(0)
+        # One request to open and one to close; both were held here, before the stand-in.
+        self.assertEqual(
+            [(route.request.method, route.request.url.split("/api/v1", 1)[1]) for route in held],
+            [("POST", f"{FIREFOX}/open"), ("POST", f"{FIREFOX}/close")],
+        )
+
+    def test_a_browser_someone_else_opened_is_shown_open_and_can_be_closed(self):
+        self.firefox = "open"
+        self.open()
+        expect(self.fx()).to_have_text("Close Firefox")
+        self.press_fx("close")
+        expect(self.fx()).to_have_text("Firefox")
+        self.assertEqual(self.firefox, "closed")
+
+    def test_a_window_closed_by_hand_puts_the_button_back(self):
+        self.open()
+        self.press_fx("open")
+        expect(self.fx()).to_have_text("Close Firefox")
+        # Its window is closed in the browser itself; the page learns of it by asking.
+        self.firefox = "closed"
+        expect(self.fx()).to_have_text("Firefox", timeout=8000)
+        # Closed, it is no longer asked about.
+        asked = len([call for call in self.asked() if call == ("GET", FIREFOX)])
+        self.page.wait_for_timeout(3600)
+        self.assertEqual(len([call for call in self.asked() if call == ("GET", FIREFOX)]), asked)
+
+    def test_a_browser_that_is_not_installed_is_said_and_the_button_goes_back(self):
+        self.open()
+        self.firefox_problem = "rpa_firefox_not_installed"
+        self.press_fx("open")
+        toast = self.page.get_by_role("status").filter(has_text="Firefox did not open")
+        expect(toast).to_contain_text("The built-in browser is not installed yet. Install it in Settings first.")
+        expect(self.fx()).to_have_text("Firefox")
+        expect(self.fx()).to_be_enabled()
+        self.firefox_problem = "rpa_firefox_failed"
+        self.press_fx("open")
+        expect(self.page.get_by_role("status").filter(has_text="The built-in browser could not be started.")).to_be_visible()
+        expect(self.fx()).to_have_text("Firefox")
+
+    def test_a_browser_that_could_not_be_closed_is_said_and_stays_open(self):
+        self.firefox = "open"
+        self.open()
+        expect(self.fx()).to_have_text("Close Firefox")
+        self.firefox_problem = "rpa_firefox_not_closed"
+        self.press_fx("close")
+        toast = self.page.get_by_role("status").filter(has_text="Firefox was not closed")
+        expect(toast).to_contain_text("The built-in browser could not be closed. Close its window by hand.")
+        expect(self.fx()).to_have_text("Close Firefox")
+        expect(self.fx()).to_be_enabled()
+
+    def test_the_firefox_button_works_whatever_the_connection_is(self):
+        self.saved = None
+        self.open()
+        self.press_fx("open")
+        expect(self.fx()).to_have_text("Close Firefox")
+        self.press_fx("close")
+        self.saved = {"url": URL, "key": "rpa_unknown_key_0000"}
+        self.open()
+        expect(self.empty()).to_contain_text("Key invalid")
+        self.press_fx("open")
+        expect(self.fx()).to_have_text("Close Firefox")
 
     # --- the records ---------------------------------------------------------------
 
@@ -780,14 +1085,94 @@ class RpaOnboardingUI(DesktopUI):
         expect(rows).to_have_count(255)
         expect(self.page.get_by_test_id("rpa-records-foot")).to_have_text("All 255 shown")
         expect(drawer.get_by_role("button", name="Show")).to_have_count(0)
+        # Every record but the oldest has an order number, and no two share one.
         orders = drawer.get_by_test_id("rpa-record-order").all_inner_texts()
-        self.assertEqual(len(set(orders)), 255)
+        self.assertEqual(len(set(orders)), 254)
+        expect(rows.last.get_by_test_id("rpa-record-order")).to_have_count(0)
+        expect(rows.last).to_contain_text("Creation failed")
+        # Each page was asked for once, from where the one before ended.
+        self.assertEqual(
+            [call[1] for call in self.requests if call[1].startswith(RECORDS)],
+            [f"{RECORDS}?limit=100", f"{RECORDS}?limit=100&before=156", f"{RECORDS}?limit=100&before=56"],
+        )
 
         # Opened again, it starts from the newest hundred.
         self.page.keyboard.press("Escape")
         button.click()
         expect(rows).to_have_count(100)
         self.assertEqual(area.evaluate("item => item.scrollTop"), 0)
+
+    def test_with_nothing_onboarded_yet_the_drawer_says_there_are_no_records(self):
+        self.records = []
+        self.open()
+        self.page.get_by_role("button", name="View onboarding records").click()
+        drawer = self.page.get_by_role("dialog", name="Onboarding records")
+        expect(drawer.locator("tbody tr")).to_have_text(["No records yet."])
+        expect(self.page.get_by_test_id("rpa-records-total")).to_have_text("Every system and every scope is here.")
+        expect(self.page.get_by_test_id("rpa-records-foot")).to_have_count(0)
+
+    def test_fewer_than_a_hundred_records_have_no_button_under_them(self):
+        self.records = self.records[:7]
+        self.open()
+        self.page.get_by_role("button", name="View onboarding records").click()
+        drawer = self.page.get_by_role("dialog", name="Onboarding records")
+        expect(drawer.locator("tbody tr")).to_have_count(7)
+        expect(self.page.get_by_test_id("rpa-records-total")).to_have_text("7 in all, newest first. Every system and every scope is here.")
+        expect(self.page.get_by_test_id("rpa-records-foot")).to_have_count(0)
+
+    def test_a_record_reads_as_things_were_called_when_it_happened(self):
+        # Neither the profile nor the system is there any more.
+        self.records.append({
+            "id": 256, "at": "2026-11-30T09:00:00Z", "profile_id": "gone", "profile_name": "Former profile",
+            "email": "former@example.test", "system": "crm", "system_name": "CRM pool", "order_no": "CRM-7", "result": "done",
+        })
+        self.open()
+        self.page.get_by_role("button", name="View onboarding records").click()
+        first = self.page.get_by_role("dialog", name="Onboarding records").locator("tbody tr").first
+        expect(first).to_contain_text("Former profile")
+        expect(first).to_contain_text("former@example.test")
+        expect(first).to_contain_text("CRM pool")
+
+    def test_one_onboarded_while_the_drawer_is_open_does_not_move_what_is_shown(self):
+        self.open()
+        self.page.get_by_role("button", name="View onboarding records").click()
+        drawer = self.page.get_by_role("dialog", name="Onboarding records")
+        rows = drawer.locator("tbody tr")
+        expect(rows).to_have_count(100)
+        self.records.append({**self.records[-1], "id": 256, "order_no": "IWZ-ACC-20261130-000001"})
+        drawer.get_by_role("button", name="Show 100 more (155 left)").click()
+        expect(rows).to_have_count(200)
+        self.assertEqual(len(set(drawer.get_by_test_id("rpa-record-order").all_inner_texts())), 200)
+        expect(drawer).not_to_contain_text("IWZ-ACC-20261130-000001")
+        # The count is of when the drawer was opened; the new one is there on the next opening.
+        expect(self.page.get_by_test_id("rpa-records-total")).to_contain_text("255 in all")
+        self.page.keyboard.press("Escape")
+        self.page.get_by_role("button", name="View onboarding records").click()
+        expect(rows.first).to_contain_text("IWZ-ACC-20261130-000001")
+        expect(self.page.get_by_test_id("rpa-records-total")).to_contain_text("256 in all")
+
+    def test_records_that_cannot_be_read_are_said_and_can_be_read_again(self):
+        self.open()
+        self.records_fail = True
+        self.page.get_by_role("button", name="View onboarding records").click()
+        drawer = self.page.get_by_role("dialog", name="Onboarding records")
+        expect(drawer.get_by_role("alert")).to_contain_text("The records could not be read.")
+        expect(drawer).not_to_contain_text("No records yet.")
+        self.records_fail = False
+        drawer.get_by_role("button", name="Retry").click()
+        expect(drawer.locator("tbody tr")).to_have_count(100)
+        expect(drawer.get_by_role("alert")).to_have_count(0)
+
+        # A later page that cannot be read leaves what is shown, and its button asks again.
+        self.records_fail = True
+        more = drawer.get_by_role("button", name="Show 100 more (155 left)")
+        more.click()
+        expect(self.page.get_by_test_id("rpa-records-foot").get_by_role("alert")).to_have_text("The records could not be read.")
+        expect(drawer.locator("tbody tr")).to_have_count(100)
+        self.records_fail = False
+        more.click()
+        expect(drawer.locator("tbody tr")).to_have_count(200)
+        expect(drawer.get_by_role("alert")).to_have_count(0)
 
     # --- widths and languages ------------------------------------------------------
 
@@ -824,6 +1209,8 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["配置 / 邮箱", "原出口", "各系统的上号情况", "操作"])
         expect(self.row("019").get_by_test_id("rpa-exit")).to_contain_text("接入代理由平台分配")
         expect(self.row("018").get_by_role("button", name="上号")).to_have_attribute("title", "将上：ClaudeGateway")
+        expect(self.fx()).to_have_text("Firefox")
+        expect(self.fx()).to_have_attribute("title", "打开内置的 Firefox 浏览器")
         if SHOTS:
             Path(SHOTS).mkdir(parents=True, exist_ok=True)
             self.page.screenshot(path=f"{SHOTS}/page.png", full_page=True)
@@ -832,6 +1219,11 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.system("oneday").get_by_test_id("rpa-system-lacking")).to_have_text("参数未填 1 项")
         if SHOTS:
             self.page.screenshot(path=f"{SHOTS}/second-system.png", full_page=True)
+        self.press_fx("open")
+        expect(self.fx()).to_have_text("关闭 Firefox")
+        expect(self.fx()).to_have_attribute("title", "内置的 Firefox 浏览器开着，点一下关闭")
+        self.press_fx("close")
+        expect(self.fx()).to_have_text("Firefox")
         self.page.get_by_role("button", name="查看操作记录").click()
         drawer = self.page.get_by_role("dialog", name="操作记录")
         expect(self.page.get_by_test_id("rpa-records-total")).to_have_text("共 255 条，新的在前。所有系统、所有范围的都在这里。")

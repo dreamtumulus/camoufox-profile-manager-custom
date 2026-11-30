@@ -16,14 +16,16 @@ import {
   keyProblem,
   missingParams,
   nothingChosen,
-  recordsShown,
+  FIREFOX_BUTTON,
+  FIREFOX_ERRORS,
+  firefoxBusy,
+  nextRecords,
   rowAction,
   type RpaConnection,
   type RpaSystem,
   type ScopeRow,
 } from '../src/lib/rpa-onboarding'
 import { CONNECTION_ERRORS, connectionErrorSaid } from '../src/lib/rpa-onboarding-api'
-import { SAMPLE_GROUPS, SAMPLE_RECORDS, SAMPLE_ROWS } from '../src/lib/rpa-onboarding-sample'
 
 const connected: RpaConnection = { saved: true, refused: false }
 const refused: RpaConnection = { saved: true, refused: true }
@@ -39,7 +41,7 @@ const withParams = system('np', {
 })
 const unshowable = system('un', { params_supported: false })
 const closed = system('cl', { open: false })
-const row = (onboarded: string[] = []): ScopeRow => ({ profile_id: 'p', group: 'g', name: 'P', email: 'p@example.test', exit_ip: null, onboarded })
+const row = (onboarded: string[] = []): ScopeRow => ({ profile_id: 'p', name: 'P', email: 'p@example.test', exit_ip: null, onboarded })
 
 test('only a platform on this computer may be reached without TLS', () => {
   assert.equal(addressProblem('http://127.0.0.1:18000'), null)
@@ -167,34 +169,24 @@ test('what the platform fixes is written by hand for ClaudeGateway and for no ot
   assert.equal(FIXED_SETTINGS.oneday, undefined)
 })
 
-test('the records are shown a hundred at a time', () => {
-  const records = Array.from({ length: 254 }, (_, index) => index)
-  assert.deepEqual(recordsShown(records, RECORDS_PAGE), { rows: records.slice(0, 100), left: 154, next: 100 })
-  assert.deepEqual({ ...recordsShown(records, 200), rows: null }, { rows: null, left: 54, next: 54 })
-  assert.deepEqual({ ...recordsShown(records, 300), rows: null }, { rows: null, left: 0, next: 0 })
-  assert.equal(recordsShown(records, 300).rows.length, 254)
-  assert.deepEqual(recordsShown([1, 2], RECORDS_PAGE), { rows: [1, 2], left: 0, next: 0 })
+test('the button under the records adds a hundred, or what is left of one', () => {
+  assert.equal(RECORDS_PAGE, 100)
+  assert.equal(nextRecords(154), 100)
+  assert.equal(nextRecords(100), 100)
+  assert.equal(nextRecords(54), 54)
+  assert.equal(nextRecords(0), 0)
+  assert.equal(nextRecords(-1), 0)
 })
 
-test('the sample data is consistent, and none of it could be mistaken for a real account', () => {
-  const groups = new Set(SAMPLE_GROUPS.map(item => item.id))
-  for (const item of SAMPLE_ROWS) {
-    assert.ok(groups.has(item.group))
-    assert.ok(item.email.endsWith('@example.test'), item.email)
-    // Documentation address blocks only.
-    assert.ok(item.exit_ip === null || /^(203\.0\.113|198\.51\.100)\.\d+$/.test(item.exit_ip), String(item.exit_ip))
-    // Only the one system the platform has today.
-    for (const code of item.onboarded) assert.equal(code, 'iwz')
-  }
-  for (const group of SAMPLE_GROUPS) assert.equal(SAMPLE_ROWS.filter(item => item.group === group.id).length, group.size)
-  assert.ok(SAMPLE_RECORDS.length > 2 * RECORDS_PAGE)
-  assert.equal(new Set(SAMPLE_RECORDS.map(item => item.order)).size, SAMPLE_RECORDS.length)
-  const times = SAMPLE_RECORDS.map(item => item.at)
-  assert.deepEqual(times, [...times].sort().reverse())
-  for (const item of SAMPLE_RECORDS) {
-    assert.equal(item.system, 'iwz')
-    assert.ok(item.email.endsWith('@example.test'))
-  }
+test('the Firefox button says what a press would do, and waits while the browser is on its way', () => {
+  assert.deepEqual(Object.keys(FIREFOX_BUTTON), ['closed', 'opening', 'open', 'closing'])
+  assert.equal(FIREFOX_BUTTON.closed.label, 'Firefox')
+  assert.equal(FIREFOX_BUTTON.open.label, 'Close Firefox')
+  assert.deepEqual((['closed', 'opening', 'open', 'closing'] as const).map(firefoxBusy), [false, true, false, true])
+  // No two states read the same, on the button or on hover.
+  assert.equal(new Set(Object.values(FIREFOX_BUTTON).map(item => item.label)).size, 4)
+  assert.equal(new Set(Object.values(FIREFOX_BUTTON).map(item => item.title)).size, 4)
+  for (const code of ['rpa_firefox_not_installed', 'rpa_firefox_failed', 'rpa_firefox_not_closed']) assert.ok(FIREFOX_ERRORS[code], code)
 })
 
 test('every message this page takes from its rules is in every catalog', () => {

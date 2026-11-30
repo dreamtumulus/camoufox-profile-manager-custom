@@ -96,6 +96,10 @@ th:first-child,td:first-child{padding-left:0}
 tr:last-child td{border-bottom:0}
 tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
 .head-btn{margin-left:auto;align-self:center;min-height:30px;padding:5px 11px;white-space:nowrap}
+/* 「Firefox」按钮：开着的时候前面有一个绿点 */
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--green)}
+.toast{position:fixed;right:16px;bottom:16px;z-index:20;max-width:320px;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--red);border-radius:6px;background:var(--panel);font-size:12px;box-shadow:0 8px 24px rgb(0 0 0 / .35)}
+.toast b{display:block;font-weight:600}
 /* 右侧抽屉：操作记录在里面，页面上只留入口 */
 .drawer-mask{position:fixed;inset:0;z-index:10;display:flex;justify-content:flex-end;background:color-mix(in srgb,#000 50%,transparent)}
 .drawer{display:flex;flex-direction:column;width:min(720px,100%);height:100%;background:var(--panel);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.35);outline:0}
@@ -137,8 +141,11 @@ tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
       <option value="no-key">尚未保存密钥</option>
       <option value="no-rows">没有带邮箱的分组配置</option>
       <option value="many-records">操作记录超过 100 条</option>
+      <option value="fx-open">Firefox 已经打开</option>
+      <option value="fx-fails">Firefox 打不开</option>
     </select>
   </label>
+  <button type="button" id="fx-quit" hidden>模拟：在 Firefox 里把窗口关掉</button>
   <button type="button" id="theme">浅色主题</button>
   <button type="button" id="reset">重新演示</button>
 </div>
@@ -152,7 +159,6 @@ tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
     <div class="nav">Claude Team 上号</div>
     <div class="nav">代理库</div>
     <div class="nav">模板</div>
-    <div class="nav">扩展</div>
     <div class="nav">分组</div>
     <div class="nav">定时任务</div>
     <div class="nav">回收站</div>
@@ -161,7 +167,7 @@ tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
   </aside>
   <main>
     <section class="block" id="sec-conn" aria-labelledby="h-conn">
-      <div class="block-head"><span class="no">1</span><h3 id="h-conn">RPA 平台连接</h3></div>
+      <div class="block-head"><span class="no">1</span><h3 id="h-conn">RPA 平台连接</h3><button type="button" class="btn head-btn" id="fx" aria-pressed="false">Firefox</button></div>
       <div class="card">
         <div class="flabel">地址和密钥</div>
         <div class="conn" id="conn-saved">
@@ -180,6 +186,7 @@ tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
         <p class="hint bad" id="conn-status" role="status" hidden></p>
         <p class="error" id="conn-error" role="alert" hidden></p>
       </div>
+      <div class="todo"><b>「Firefox」按钮是新加的。</b> 原型只演示它的几种样子：没开、正在打开、开着、正在关闭、打不开。已定：打开的是应用自带的 Camoufox，不属于任何配置，每次从空白开始，直连不走代理，打开是空白页，一次只开一个。真实页面已实现。</div>
     </section>
 
     <section class="block" id="sec-systems" aria-labelledby="h-systems">
@@ -198,6 +205,7 @@ tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
       </div>
     </section>
   </main>
+  <div class="toast" id="toast" role="status" hidden></div>
 </div>
 
 <div class="drawer-mask" id="drawer-mask" hidden>
@@ -259,6 +267,7 @@ function fresh() {
   return {
     conn: { saved: true, url: 'http://127.0.0.1:18000', key: 'rpa_1a2b3c4d_demoKeyForThePrototypeOnly00Wx9z', name: '上号-一号机', readAt: clock(), refused: null },
     editing: false, verifying: false, refreshing: false,
+    fx: 'closed',    // 内置的 Firefox：closed 没开、opening 正在打开、open 开着、closing 正在关闭
     scenario: '',
     systems: [IWZ],
     open: 'iwz',     // 展开的那个系统；同时只展开一个
@@ -296,6 +305,44 @@ const chosen = () => s.conn.saved ? s.systems.filter(sys => s.picked.has(sys.cod
 function counts(code) {
   const rows = inScope(), done = rows.filter(row => isOnboarded(row, code)).length
   return { pending: rows.length - done, done }
+}
+
+/* ---------- 「Firefox」按钮：打开和关闭内置的 Firefox ---------- */
+const FX = {
+  closed: { label: 'Firefox', title: '打开内置的 Firefox 浏览器' },
+  opening: { label: '正在打开…', title: '正在打开内置的 Firefox 浏览器' },
+  open: { label: '关闭 Firefox', title: '内置的 Firefox 浏览器开着，点一下关闭' },
+  closing: { label: '正在关闭…', title: '正在关闭内置的 Firefox 浏览器' },
+}
+function renderFx() {
+  const now = FX[s.fx], button = $('fx')
+  // 开着的时候前面有绿点；按钮下面和旁边都不写字，说明只在悬停时显示
+  button.innerHTML = (s.fx === 'open' ? '<span class="dot" aria-hidden="true"></span>' : '') + esc(now.label)
+  button.title = now.title
+  button.disabled = s.fx === 'opening' || s.fx === 'closing'
+  button.setAttribute('aria-pressed', String(s.fx === 'open'))
+  $('fx-quit').hidden = s.fx !== 'open'
+}
+function toast(title, detail) {
+  $('toast').innerHTML = `<b>${esc(title)}</b>${esc(detail)}`
+  $('toast').hidden = false
+  later(() => { $('toast').hidden = true }, 5000)
+}
+function toggleFx() {
+  $('toast').hidden = true
+  if (s.fx === 'closed') {
+    s.fx = 'opening'
+    later(() => {
+      // 打不开时按钮回到「Firefox」，原因在右下角提示里说
+      if (s.scenario === 'fx-fails') { s.fx = 'closed'; toast('Firefox 没有打开', '内置的浏览器还没有安装好。') } else s.fx = 'open'
+      renderFx()
+      $('fx').focus()
+    }, 900)
+  } else if (s.fx === 'open') {
+    s.fx = 'closing'
+    later(() => { s.fx = 'closed'; renderFx(); $('fx').focus() }, 600)
+  }
+  renderFx()
 }
 
 /* ---------- 1. 连接 ---------- */
@@ -477,6 +524,8 @@ function applyScenario(next) {
   s.conn.refused = next === 'key-revoked' ? clock() : null
   s.conn.saved = next !== 'no-key'
   s.editing = false
+  s.fx = next === 'fx-open' ? 'open' : 'closed'
+  $('toast').hidden = true
   connError(null)
   if (next === 'no-key') { $('f-url').value = 'http://127.0.0.1:18000'; $('f-key').value = '' }
   // 打开页面时默认展开第一个平台已开启的系统；都没开启就展开第一个
@@ -484,17 +533,21 @@ function applyScenario(next) {
   render()
 }
 
-function render() { renderConn(); renderSystems(); renderScope(); renderLog() }
+function render() { renderFx(); renderConn(); renderSystems(); renderScope(); renderLog() }
 
 function reset() {
   timers.forEach(clearTimeout); timers = []
   s = fresh()
   $('demo').value = ''
   $('todo-clicked').textContent = ''
+  $('toast').hidden = true
   connError(null)
   render()
 }
 
+$('fx').onclick = toggleFx
+// 人在 Firefox 里自己把窗口关了：按钮回到「Firefox」
+$('fx-quit').onclick = () => { s.fx = 'closed'; renderFx() }
 $('conn-edit').onclick = startEdit
 $('conn-refresh').onclick = refresh
 $('f-save').onclick = saveConn

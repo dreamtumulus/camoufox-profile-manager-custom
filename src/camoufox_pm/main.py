@@ -85,6 +85,11 @@ async def lifespan(app: FastAPI):
             await profile_manager.initialize()
             set_storage_manager(storage_manager)
             set_profile_manager(profile_manager)
+            # The casual browser of the RPA onboarding page keeps nothing: what an
+            # unclean exit left of it is removed before one can be opened again.
+            from camoufox_pm.core.rpa_onboarding import firefox as casual_browser
+
+            casual_browser.of(profile_manager.data_dir).sweep()
             sync.set_sync_directory(
                 Path(settings.db_path).expanduser().resolve().parent / "sync-control"
             )
@@ -150,6 +155,9 @@ async def lifespan(app: FastAPI):
             if scheduler is not None:
                 await scheduler.stop()
             if profile_manager is not None:
+                from camoufox_pm.core.rpa_onboarding import firefox as casual_browser
+
+                await casual_browser.shutdown()
                 # Stop renewal before releasing any of this instance's leases.
                 await profile_manager.browser_sessions.stop_heartbeat()
                 try:
@@ -184,7 +192,6 @@ install_error_handlers(app)
 
 
 @app.exception_handler(OnboardingError)
-
 async def _onboarding_error(_request, exc: OnboardingError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,

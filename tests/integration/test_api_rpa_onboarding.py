@@ -1,11 +1,17 @@
 """The connection to the RPA platform over the API: the key never comes back."""
 
+import asyncio
+from datetime import datetime, timezone
+from pathlib import Path
+
 import httpx
 import pytest
 
 from camoufox_pm.api import dependencies
 from camoufox_pm.config import get_settings
 from camoufox_pm.core import auth
+from camoufox_pm.core.models import ProxyCheckRecord
+from camoufox_pm.core.rpa_onboarding.store import RpaStore
 from tests.support import rpa
 from tests.support.rpa import INITIAL, KEY, SECOND, URL
 
@@ -468,6 +474,495 @@ async def test_one_read_the_platform_cannot_answer_gives_no_systems_at_all(clien
     assert (answer["problem"], answer["systems"]) == ("rpa_unavailable", [])
 
 
+# --- the configuration scope -------------------------------------------------------
+
+
+async def group(client, name):
+    return (await client.post("/api/v1/groups", json={"name": name})).json()["id"]
+
+
+async def account(client, group_id, name, email, exit_ip="203.0.113.18", reachable=True):
+    """A profile in a group, with an email address and a proxy that was checked."""
+    created = (await client.post("/api/v1/profiles", json={"name": name, "group": group_id})).json()
+    storage = dependencies.get_storage_manager()
+    if exit_ip:
+        await storage.set_proxy_check(
+            created["id"],
+            ProxyCheckRecord(
+                checked_at=datetime.now(timezone.utc), reachable=reachable, ip=exit_ip
+            ),
+        )
+    if email:
+        current = (await client.get(f"/api/v1/profiles/{created['id']}")).json()
+        await storage.db.set_profile_email(created["id"], email, current["row_version"])
+    return created
+
+
+async def scope_of(client):
+    response = await client.get(f"{BASE}/scope")
+    assert response.status_code == 200
+    return response.json()
+
+
+async def choose(client, group_id):
+    return await client.put(f"{BASE}/scope", json={"group": group_id})
+
+
+def onboard(profile, email, system):
+    RpaStore(dependencies.get_storage_manager()).record_onboarded(profile["id"], email, system)
+
+
+async def test_with_no_profile_to_onboard_there_is_no_scope(client, remote):
+    await account(client, None, "Ungrouped", "loose@example.com")
+    await account(client, await group(client, "Bare"), "No address", None)
+
+    assert await scope_of(client) == {"groups": [], "group": None, "rows": []}
+
+
+async def test_every_group_with_an_address_is_offered_and_one_is_listed(client, remote):
+    uk = await group(client, "UK")
+    await group(client, "Empty")
+    bare = await group(client, "Bare")
+    first = await account(client, uk, "UK 17", "User17@Example.com", exit_ip="203.0.113.17")
+    second = await account(client, uk, "UK 18", "user18@example.com", exit_ip=None)
+    await account(client, uk, "UK no address", None)
+    await account(client, bare, "Bare 1", None)
+    await account(client, None, "Ungrouped", "loose@example.com")
+
+    scope = await scope_of(client)
+
+    # No connection is saved: the scope is this installation's own, not the platform's.
+    assert remote.asked == []
+    assert scope["groups"] == [{"id": uk, "name": "UK", "size": 2}]
+    assert scope["group"] == uk
+    assert scope["rows"] == [
+        {
+            "profile_id": second["id"],
+            "name": "UK 18",
+            "email": "user18@example.com",
+            "exit_ip": None,
+            "onboarded": [],
+        },
+        {
+            "profile_id": first["id"],
+            "name": "UK 17",
+            "email": "User17@Example.com",
+            "exit_ip": "203.0.113.17",
+            "onboarded": [],
+        },
+    ]
+
+
+async def test_a_group_with_nothing_left_to_onboard_is_still_offered(client, remote):
+    uk = await group(client, "UK")
+    only = await account(client, uk, "UK 17", "user17@example.com")
+    onboard(only, "user17@example.com", "iwz")
+
+    scope = await scope_of(client)
+
+    assert scope["groups"] == [{"id": uk, "name": "UK", "size": 1}]
+    assert scope["rows"][0]["onboarded"] == ["iwz"]
+
+
+async def test_an_exit_whose_check_failed_is_not_known(client, remote):
+    uk = await group(client, "UK")
+    await account(client, uk, "UK 17", "user17@example.com", reachable=False)
+
+    assert (await scope_of(client))["rows"][0]["exit_ip"] is None
+
+
+async def test_an_account_is_onboarded_system_by_system(client, remote):
+    uk = await group(client, "UK")
+    both = await account(client, uk, "UK 17", "user17@example.com")
+    one = await account(client, uk, "UK 18", "user18@example.com")
+    onboard(both, "User17@Example.com ", "oneday")
+    onboard(both, "user17@example.com", "iwz")
+    onboard(both, "user17@example.com", "iwz")
+    onboard(one, "user18@example.com", "iwz")
+
+    rows = {row["name"]: row["onboarded"] for row in (await scope_of(client))["rows"]}
+
+    assert rows == {"UK 17": ["iwz", "oneday"], "UK 18": ["iwz"]}
+
+
+async def test_what_was_onboarded_under_another_address_is_another_account(client, remote):
+    uk = await group(client, "UK")
+    profile = await account(client, uk, "UK 17", "user17@example.com")
+    # Told by profile and address together: this one was onboarded as someone else.
+    onboard(profile, "former@example.com", "iwz")
+
+    assert (await scope_of(client))["rows"][0]["onboarded"] == []
+
+
+async def test_the_chosen_group_is_kept_and_its_profiles_are_listed(client, remote):
+    uk, de = await group(client, "UK"), await group(client, "DE")
+    await account(client, uk, "UK 17", "user17@example.com")
+    german = await account(client, de, "DE 1", "de1@example.com")
+    before = await scope_of(client)
+    other = next(item["id"] for item in before["groups"] if item["id"] != before["group"])
+
+    chosen = await choose(client, other)
+
+    assert chosen.status_code == 200
+    assert chosen.json()["group"] == other
+    assert chosen.json() == await scope_of(client)
+    assert {item["id"] for item in chosen.json()["groups"]} == {uk, de}
+    assert (await choose(client, de)).json()["rows"][0]["profile_id"] == german["id"]
+    assert remote.asked == []
+
+
+@pytest.mark.parametrize("which", ["gone", "empty", "bare"])
+async def test_a_group_with_nothing_to_list_cannot_be_chosen(client, remote, which):
+    uk = await group(client, "UK")
+    await account(client, uk, "UK 17", "user17@example.com")
+    bare = await group(client, "Bare")
+    await account(client, bare, "Bare 1", None)
+    groups = {"gone": "no-such-group", "empty": await group(client, "Empty"), "bare": bare}
+    await choose(client, uk)
+
+    refused = await choose(client, groups[which])
+
+    assert refused.status_code == 404
+    assert refused.json()["error"]["code"] == "rpa_scope_unavailable"
+    assert (await scope_of(client))["group"] == uk
+
+
+async def test_a_chosen_group_that_has_nothing_left_gives_way_to_the_first(client, remote):
+    uk, de = await group(client, "UK"), await group(client, "DE")
+    await account(client, uk, "UK 17", "user17@example.com")
+    german = await account(client, de, "DE 1", "de1@example.com")
+    await choose(client, de)
+
+    await client.delete(f"/api/v1/profiles/{german['id']}")
+    scope = await scope_of(client)
+
+    assert [item["id"] for item in scope["groups"]] == [uk]
+    assert scope["group"] == uk
+    assert [row["name"] for row in scope["rows"]] == ["UK 17"]
+
+
+@pytest.mark.parametrize("body", [{}, {"group": ""}, {"group": "g" * 121}, {"group": 7}])
+async def test_what_is_not_a_group_id_is_refused(client, remote, body):
+    assert (await client.put(f"{BASE}/scope", json=body)).status_code == 422
+
+
+# --- the records -------------------------------------------------------------------
+
+
+def record(profile, result="done", system="iwz", order="IWZ-ACC-1", email=None):
+    """Note an onboarding, as onboarding will once it exists; returns the record's id."""
+    return RpaStore(dependencies.get_storage_manager()).add_record(
+        profile["id"],
+        profile["name"],
+        email or f"{profile['id']}@example.com",
+        system,
+        {"iwz": "ClaudeGateway"}.get(system, system),
+        result,
+        order,
+    )
+
+
+async def records_of(client, **params):
+    response = await client.get(f"{BASE}/records", params=params)
+    assert response.status_code == 200
+    return response.json()
+
+
+async def test_there_are_no_records_before_anything_is_onboarded(client, remote):
+    assert await records_of(client) == {"records": [], "total": 0, "left": 0}
+    assert remote.asked == []
+
+
+async def test_a_record_says_who_was_onboarded_where_and_what_came_of_it(client, remote):
+    uk = await group(client, "UK")
+    profile = await account(client, uk, "UK 17", "user17@example.com")
+    first = record(profile, "failed", order=None, email="user17@example.com")
+    second = record(profile, "unknown", order="IWZ-ACC-20261130-000002", email="user17@example.com")
+
+    read = await records_of(client)
+
+    assert (read["total"], read["left"]) == (2, 0)
+    assert [item["id"] for item in read["records"]] == [second, first]
+    newest = read["records"][0]
+    assert datetime.fromisoformat(newest.pop("at").replace("Z", "+00:00")).tzinfo is not None
+    assert newest == {
+        "id": second,
+        "profile_id": profile["id"],
+        "profile_name": "UK 17",
+        "email": "user17@example.com",
+        "system": "iwz",
+        "system_name": "ClaudeGateway",
+        "order_no": "IWZ-ACC-20261130-000002",
+        "result": "unknown",
+    }
+    assert (read["records"][1]["order_no"], read["records"][1]["result"]) == (None, "failed")
+
+
+async def test_records_come_a_page_at_a_time_from_the_newest(client, remote):
+    uk = await group(client, "UK")
+    profile = await account(client, uk, "UK 17", "user17@example.com")
+    ids = [record(profile, order=f"IWZ-ACC-{number}") for number in range(1, 251)]
+
+    first = await records_of(client)
+    second = await records_of(client, before=first["records"][-1]["id"])
+    # One onboarded while the drawer is open does not move the pages already read.
+    record(profile, order="IWZ-ACC-late")
+    third = await records_of(client, before=second["records"][-1]["id"])
+
+    assert [item["id"] for item in first["records"]] == ids[:149:-1]
+    assert (first["total"], first["left"]) == (250, 150)
+    assert [item["id"] for item in second["records"]] == ids[149:49:-1]
+    assert (second["total"], second["left"]) == (250, 50)
+    assert [item["id"] for item in third["records"]] == ids[49::-1]
+    assert (third["total"], third["left"]) == (251, 0)
+    assert await records_of(client, before=ids[0]) == {"records": [], "total": 251, "left": 0}
+    assert [
+        item["id"] for item in (await records_of(client, before=ids[5], limit=2))["records"]
+    ] == [
+        ids[4],
+        ids[3],
+    ]
+
+
+async def test_a_record_outlasts_its_profile_being_renamed_or_deleted(client, remote):
+    uk = await group(client, "UK")
+    renamed = await account(client, uk, "UK 17", "user17@example.com")
+    deleted = await account(client, uk, "UK 18", "user18@example.com")
+    record(renamed)
+    record(deleted)
+    current = (await client.get(f"/api/v1/profiles/{renamed['id']}")).json()
+    changed = await client.put(
+        f"/api/v1/profiles/{renamed['id']}",
+        json={"name": "UK 17 (old)", "row_version": current["row_version"]},
+    )
+    assert changed.status_code == 200, changed.text
+    await client.delete(f"/api/v1/profiles/{deleted['id']}")
+
+    read = await records_of(client)
+
+    assert [item["profile_name"] for item in read["records"]] == ["UK 18", "UK 17"]
+
+
+@pytest.mark.parametrize(
+    "params", [{"before": 0}, {"before": "x"}, {"limit": 0}, {"limit": 101}, {"limit": "all"}]
+)
+async def test_what_is_not_a_page_of_records_is_refused(client, remote, params):
+    assert (await client.get(f"{BASE}/records", params=params)).status_code == 422
+
+
+async def test_a_record_has_no_place_for_a_key_a_link_or_a_code(client):
+    columns = {
+        row["name"]
+        for row in dependencies.get_storage_manager().db._connection.execute(
+            "SELECT name FROM pragma_table_info('rpa_onboarding_record')"
+        )
+    }
+    assert columns == {
+        "id",
+        "at",
+        "profile_id",
+        "profile_name",
+        "email",
+        "system",
+        "system_name",
+        "order_no",
+        "result",
+    }
+
+
+# --- the casual browser ------------------------------------------------------------
+
+
+class StandInBrowser:
+    """Stands in for the bundled browser; counts how often it was started and closed."""
+
+    def __init__(self):
+        self.started: list[dict] = []
+        self.closed = 0
+        self.fail: Exception | None = None
+        self.handlers: dict[str, list] = {}
+        handlers = self.handlers
+        # The browser as a launch hands it back; `quit_by_hand` fires what it listens for.
+        self.context = type(
+            "Context",
+            (),
+            {"on": lambda _self, event, handler: handlers.setdefault(event, []).append(handler)},
+        )()
+
+    def quit_by_hand(self):
+        for handler in self.handlers.get("close", []):
+            handler()
+
+    def launch(self, **options):
+        stand_in = self
+
+        class Camoufox:
+            async def start(self):
+                if stand_in.fail is not None:
+                    raise stand_in.fail
+                stand_in.started.append(options)
+                return stand_in.context
+
+            async def __aexit__(self, *_exc):
+                stand_in.closed += 1
+
+        return Camoufox()
+
+
+@pytest.fixture
+def bundled(monkeypatch):
+    from camoufox_pm.core import browser_session
+    from camoufox_pm.core.rpa_onboarding import firefox
+
+    stand_in = StandInBrowser()
+    monkeypatch.setattr(browser_session, "CAMOUFOX_AVAILABLE", True)
+    monkeypatch.setattr(browser_session, "AsyncCamoufox", stand_in.launch)
+    # One for an installation: every test is an installation of its own.
+    monkeypatch.setattr(firefox, "_firefox", None)
+    return stand_in
+
+
+async def firefox_state(client):
+    response = await client.get(f"{BASE}/firefox")
+    assert response.status_code == 200
+    return response.json()
+
+
+async def test_the_casual_browser_is_closed_at_first(client, remote, bundled):
+    assert await firefox_state(client) == {"state": "closed"}
+    assert bundled.started == []
+
+
+async def test_the_casual_browser_is_opened_and_closed(client, remote, bundled, tmp_path):
+    opened = await client.post(f"{BASE}/firefox/open")
+
+    assert (opened.status_code, opened.json()) == (200, {"state": "open"})
+    assert await firefox_state(client) == {"state": "open"}
+    (options,) = bundled.started
+    # Its own folder under the installation's data, and no proxy but the system's own.
+    assert Path(options["user_data_dir"]).parent == tmp_path / "rpa-firefox"
+    assert "proxy" not in options and options["firefox_user_prefs"]["network.proxy.type"] == 5
+    # It needs no connection to the RPA platform, and asks it nothing.
+    assert remote.asked == []
+
+    closed = await client.post(f"{BASE}/firefox/close")
+
+    assert (closed.status_code, closed.json()) == (200, {"state": "closed"})
+    assert await firefox_state(client) == {"state": "closed"}
+    assert bundled.closed == 1
+    assert list((tmp_path / "rpa-firefox").iterdir()) == []
+
+
+async def test_only_one_casual_browser_is_opened(client, remote, bundled):
+    await client.post(f"{BASE}/firefox/open")
+
+    again = await client.post(f"{BASE}/firefox/open")
+
+    assert (again.status_code, again.json()) == (200, {"state": "open"})
+    assert len(bundled.started) == 1
+    assert (await client.post(f"{BASE}/firefox/close")).json() == {"state": "closed"}
+    assert (await client.post(f"{BASE}/firefox/close")).json() == {"state": "closed"}
+    assert bundled.closed == 1
+
+
+async def test_opening_and_closing_the_casual_browser_are_audited_once_each(
+    client, remote, bundled
+):
+    await client.post(f"{BASE}/firefox/open")
+    await client.post(f"{BASE}/firefox/open")
+    await client.post(f"{BASE}/firefox/close")
+    await client.post(f"{BASE}/firefox/close")
+
+    assert audited("%rpa_firefox") == [("open_rpa_firefox", None), ("close_rpa_firefox", None)]
+
+
+def audit_trail(like="%rpa_firefox"):
+    """Who did what: (actor kind, action, what about)."""
+    connection = dependencies.get_storage_manager().db._connection
+    return [
+        tuple(row)
+        for row in connection.execute(
+            "SELECT actor_kind, action, object_id FROM audit_events WHERE action LIKE ? ORDER BY id",
+            (like,),
+        )
+    ]
+
+
+async def test_a_casual_browser_closed_by_hand_is_audited_as_the_systems_doing(
+    client, remote, bundled
+):
+    await client.post(f"{BASE}/firefox/open")
+
+    bundled.quit_by_hand()
+    for _ in range(100):
+        if (await firefox_state(client))["state"] == "closed":
+            break
+        await asyncio.sleep(0.01)
+
+    assert await firefox_state(client) == {"state": "closed"}
+    opened, closed = audit_trail()
+    assert opened[1:] == ("open_rpa_firefox", None)
+    assert closed == ("system", "close_rpa_firefox", "window_closed")
+    assert opened[0] != "system"
+    # Closing it again from the page finds it closed, and adds nothing.
+    await client.post(f"{BASE}/firefox/close")
+    assert len(audit_trail()) == 2
+
+
+async def test_a_casual_browser_open_when_the_application_stops_is_audited(client, remote, bundled):
+    from camoufox_pm.core.rpa_onboarding import firefox
+
+    await client.post(f"{BASE}/firefox/open")
+
+    await firefox.shutdown()
+
+    assert bundled.closed == 1
+    assert audit_trail()[-1] == ("system", "close_rpa_firefox", "application_stopped")
+    assert len(audit_trail()) == 2
+
+
+async def test_a_casual_browser_closed_from_the_page_is_audited_as_whoever_closed_it(
+    client, remote, bundled
+):
+    await client.post(f"{BASE}/firefox/open")
+    await client.post(f"{BASE}/firefox/close")
+
+    opened, closed = audit_trail()
+
+    assert closed[1:] == ("close_rpa_firefox", None)
+    assert closed[0] == opened[0] != "system"
+
+
+async def test_a_bundled_browser_that_is_not_installed_is_said(
+    client, remote, bundled, monkeypatch
+):
+    from camoufox_pm.core.browser_session import BrowserLaunchError
+
+    def missing():
+        raise BrowserLaunchError("The browser needs setup.")
+
+    monkeypatch.setattr("camoufox_pm.core.browser_install.ensure_browser_ready", missing)
+
+    refused = await client.post(f"{BASE}/firefox/open")
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "rpa_firefox_not_installed"
+    assert await firefox_state(client) == {"state": "closed"}
+    assert audited("%rpa_firefox") == []
+
+
+async def test_a_bundled_browser_that_does_not_start_is_said(client, remote, bundled, tmp_path):
+    bundled.fail = RuntimeError("no display at /private/secret")
+
+    refused = await client.post(f"{BASE}/firefox/open")
+
+    assert refused.status_code == 503
+    assert refused.json()["error"]["code"] == "rpa_firefox_failed"
+    assert "secret" not in refused.text
+    assert await firefox_state(client) == {"state": "closed"}
+    assert list((tmp_path / "rpa-firefox").iterdir()) == []
+
+
 # --- who may ---------------------------------------------------------------------
 
 
@@ -495,6 +990,12 @@ async def test_a_viewer_has_no_business_with_the_key(client, remote, monkeypatch
         ("get", "systems", {}),
         ("put", "systems/iwz/picked", {"json": {"picked": True}}),
         ("put", "systems/iwz/params", {"json": {"values": {"note": "x"}}}),
+        ("get", "scope", {}),
+        ("put", "scope", {"json": {"group": "g1"}}),
+        ("get", "records", {}),
+        ("get", "firefox", {}),
+        ("post", "firefox/open", {}),
+        ("post", "firefox/close", {}),
     ):
         response = await getattr(client, method)(f"{BASE}/{path}", **body)
         assert response.status_code == 403, f"{method} {path}"
@@ -512,6 +1013,57 @@ async def test_an_operator_saves_and_refreshes_the_connection(client, remote, mo
     ).status_code == 200
     assert (await client.put(f"{BASE}/systems/iwz/params", json={"values": {}})).status_code == 200
     assert [item["picked"] for item in (await systems_of(client))["systems"]] == [True]
+
+
+async def test_an_operator_chooses_among_the_profiles_granted(client, remote, monkeypatch):
+    uk, de = await group(client, "UK"), await group(client, "DE")
+    mine = await account(client, uk, "UK 17", "user17@example.com")
+    await account(client, uk, "UK 18", "user18@example.com")
+    await account(client, de, "DE 1", "de1@example.com")
+    # The administrator chose a group the operator has nothing in.
+    await choose(client, de)
+    await sign_in(client, "operator", monkeypatch)
+    await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
+
+    scope = await scope_of(client)
+
+    assert scope["groups"] == [{"id": uk, "name": "UK", "size": 1}]
+    assert scope["group"] == uk
+    assert [row["profile_id"] for row in scope["rows"]] == [mine["id"]]
+    assert (await choose(client, de)).status_code == 404
+    assert (await choose(client, uk)).status_code == 200
+
+
+async def test_an_operator_reads_the_records_of_the_profiles_granted(client, remote, monkeypatch):
+    uk = await group(client, "UK")
+    mine = await account(client, uk, "UK 17", "user17@example.com")
+    other = await account(client, uk, "UK 18", "user18@example.com")
+    ids = [record(mine), record(other), record(other), record(mine), record(other)]
+    await sign_in(client, "operator", monkeypatch)
+    await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
+
+    first = await records_of(client, limit=1)
+    second = await records_of(client, limit=1, before=first["records"][0]["id"])
+
+    assert ([item["id"] for item in first["records"]], first["total"], first["left"]) == (
+        [ids[3]],
+        2,
+        1,
+    )
+    assert ([item["id"] for item in second["records"]], second["total"], second["left"]) == (
+        [ids[0]],
+        2,
+        0,
+    )
+
+
+async def test_an_operator_opens_and_closes_the_casual_browser(
+    client, remote, bundled, monkeypatch
+):
+    await sign_in(client, "operator", monkeypatch)
+
+    assert (await client.post(f"{BASE}/firefox/open")).json() == {"state": "open"}
+    assert (await client.post(f"{BASE}/firefox/close")).json() == {"state": "closed"}
 
 
 async def test_the_unversioned_prefix_serves_the_same_routes(client, remote):

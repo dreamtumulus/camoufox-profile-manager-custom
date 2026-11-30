@@ -66,7 +66,6 @@ export interface ScopeGroup {
 
 export interface ScopeRow {
   profile_id: string
-  group: string
   name: string
   email: string
   /** Where the profile's own proxy came out when last checked; null when it was never checked or the check failed. */
@@ -79,11 +78,17 @@ export type RecordResult = 'done' | 'failed' | 'unknown'
 
 /** One onboarding of one profile's account to one system, and what came of it. */
 export interface OnboardingRecord {
+  /** Runs in the order the onboardings happened. */
+  id: number
   at: string
-  profile: string
+  profile_id: string
+  /** What the profile and the system were called when it happened. */
+  profile_name: string
   email: string
   system: string
-  order: string
+  system_name: string
+  /** The platform's number for the order; null when it failed before one was given. */
+  order_no: string | null
   result: RecordResult
 }
 
@@ -215,12 +220,36 @@ export const RESULTS: Record<RecordResult, { text: string; tone: 'ok' | 'danger'
   unknown: { text: 'Result unknown, to be verified', tone: 'warn' },
 }
 
-/** The records the drawer shows, newest first as given, and how many more its button would add. */
-export function recordsShown<T>(records: T[], shown: number): { rows: T[]; left: number; next: number } {
-  const rows = records.slice(0, shown)
-  const left = records.length - rows.length
-  return { rows, left, next: Math.min(RECORDS_PAGE, left) }
+/** How many records the drawer's button would add: a page, or what is left of one. */
+export function nextRecords(left: number): number {
+  return Math.min(RECORDS_PAGE, Math.max(0, left))
 }
+
+/** The built-in browser for casual use: closed, open, or on its way to either. */
+export type FirefoxState = 'closed' | 'opening' | 'open' | 'closing'
+
+/** What the Firefox button says in each state, and what a press would do, said on hover. */
+export const FIREFOX_BUTTON: Record<FirefoxState, { label: string; title: string }> = {
+  closed: { label: 'Firefox', title: 'Open the built-in Firefox browser' },
+  opening: { label: 'Opening…', title: 'Opening the built-in Firefox browser' },
+  open: { label: 'Close Firefox', title: 'The built-in Firefox browser is open; press to close it' },
+  closing: { label: 'Closing…', title: 'Closing the built-in Firefox browser' },
+}
+
+/** On its way to open or closed: the button waits. */
+export function firefoxBusy(state: FirefoxState): boolean {
+  return state === 'opening' || state === 'closing'
+}
+
+/** Why the built-in browser was not opened or closed, by the server's code. */
+export const FIREFOX_ERRORS: Record<string, string> = {
+  rpa_firefox_not_installed: 'The built-in browser is not installed yet. Install it in Settings first.',
+  rpa_firefox_failed: 'The built-in browser could not be started.',
+  rpa_firefox_not_closed: 'The built-in browser could not be closed. Close its window by hand.',
+}
+
+/** How often the page asks whether the browser is still open, while it is: its window may be closed by hand. */
+export const FIREFOX_WATCH_MS = 3000
 
 /** Why the platform's systems are not listed, by the server's code, in words for the block itself. */
 export const SYSTEMS_PROBLEMS: Record<string, string> = {
@@ -233,6 +262,8 @@ export const SYSTEMS_PROBLEMS: Record<string, string> = {
 export const RPA_TEXTS: string[] = [
   ...Object.values(ADDRESS_PROBLEMS),
   ...Object.values(SYSTEMS_PROBLEMS),
+  ...Object.values(FIREFOX_BUTTON).flatMap(item => [item.label, item.title]),
+  ...Object.values(FIREFOX_ERRORS),
   ...Object.values(FIXED_SETTINGS).flatMap(items => items.flatMap(item => [item.label, ...(item.literal ? [] : [item.value])])),
   ...Object.values(ROW_REASONS),
   ...Object.values(RESULTS).map(result => result.text),

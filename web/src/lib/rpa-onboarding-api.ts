@@ -1,5 +1,5 @@
 import { ApiRequestError, apiRequest } from './api'
-import type { RpaSystem as SystemRules } from './rpa-onboarding'
+import { FIREFOX_ERRORS, RECORDS_PAGE, type FirefoxState, type OnboardingRecord, type ScopeGroup, type ScopeRow, type RpaSystem as SystemRules } from './rpa-onboarding'
 
 const PREFIX = '/api/v1/rpa-onboarding'
 
@@ -38,6 +38,23 @@ export interface RpaSystems {
   problem: string | null
 }
 
+/** The configuration scope: the groups to choose from, and the profiles of the one that is chosen. */
+export interface RpaScope {
+  groups: ScopeGroup[]
+  /** The group whose profiles `rows` are; null when there is no group to choose. */
+  group: string | null
+  rows: ScopeRow[]
+}
+
+/** A page of the onboarding records, newest first. */
+export interface RpaRecords {
+  records: OnboardingRecord[]
+  /** Every record the caller may see, whatever the page. */
+  total: number
+  /** How many are older than the last of `records`. */
+  left: number
+}
+
 export const rpaOnboardingAPI = {
   connection: () => apiRequest<RpaConnection>(`${PREFIX}/connection`),
   /** The platform is asked first; the address and key are saved only if it accepts the key. */
@@ -53,6 +70,19 @@ export const rpaOnboardingAPI = {
   /** Takes the place of what was saved for this system. */
   saveParams: (code: string, values: Record<string, string>) =>
     apiRequest<{ code: string; values: Record<string, string> }>(`${PREFIX}/systems/${encodeURIComponent(code)}/params`, { method: 'PUT', body: JSON.stringify({ values }) }),
+  /** This installation's own profiles; the platform is not asked. */
+  scope: () => apiRequest<RpaScope>(`${PREFIX}/scope`),
+  /** One scope for every system, kept by the server. Answers with the chosen group's profiles. */
+  chooseScope: (group: string) => apiRequest<RpaScope>(`${PREFIX}/scope`, { method: 'PUT', body: JSON.stringify({ group }) }),
+  /** Whether the built-in browser for casual use is open. One for the whole installation. */
+  firefox: () => apiRequest<{ state: FirefoxState }>(`${PREFIX}/firefox`),
+  /** Answers once it is open; an error when it is not installed or does not start. */
+  openFirefox: () => apiRequest<{ state: FirefoxState }>(`${PREFIX}/firefox/open`, { method: 'POST' }),
+  /** Answers once it is closed and its data removed. */
+  closeFirefox: () => apiRequest<{ state: FirefoxState }>(`${PREFIX}/firefox/close`, { method: 'POST' }),
+  /** The newest records, or those older than the record with the id `before`. */
+  records: (before?: number) =>
+    apiRequest<RpaRecords>(`${PREFIX}/records?limit=${RECORDS_PAGE}${before === undefined ? '' : `&before=${before}`}`),
 }
 
 /**
@@ -74,5 +104,12 @@ export const CONNECTION_ERRORS: Record<string, string> = {
 export function connectionErrorSaid(error: unknown): { text: string; known: boolean } {
   const code = error instanceof ApiRequestError ? error.code : undefined
   if (code && CONNECTION_ERRORS[code]) return { text: CONNECTION_ERRORS[code], known: true }
+  return { text: String(error instanceof Error ? error.message : error), known: false }
+}
+
+/** What to say of the built-in browser not opening or closing: as `connectionErrorSaid` does for the connection. */
+export function firefoxErrorSaid(error: unknown): { text: string; known: boolean } {
+  const code = error instanceof ApiRequestError ? error.code : undefined
+  if (code && FIREFOX_ERRORS[code]) return { text: FIREFOX_ERRORS[code], known: true }
   return { text: String(error instanceof Error ? error.message : error), known: false }
 }

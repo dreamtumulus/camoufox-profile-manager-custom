@@ -1,5 +1,6 @@
-"""API models for the connection to the RPA platform and for its systems."""
+"""API models for RPA onboarding: the connection, the systems, the scope and the records."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -98,3 +99,60 @@ class ParamsRequest(BaseModel):
 class ParamsData(BaseModel):
     code: str
     values: dict[str, str]
+
+
+class ScopeGroup(BaseModel):
+    id: str
+    name: str
+    #: Profiles of the group that have an email address, among those the caller may see.
+    size: int
+
+
+class ScopeRow(BaseModel):
+    profile_id: str
+    name: str
+    email: str
+    #: Where the profile's own proxy came out when last checked; None when it
+    #: was never checked or the check failed.
+    exit_ip: str | None = None
+    #: The codes of the systems this profile's account is on already.
+    onboarded: list[str]
+
+
+class ScopeData(BaseModel):
+    groups: list[ScopeGroup]
+    #: The group whose profiles `rows` are; None when there is no group to choose.
+    group: str | None = None
+    rows: list[ScopeRow]
+
+
+class ScopeRequest(BaseModel):
+    group: str = Field(..., min_length=1, max_length=120)
+
+
+class RecordData(BaseModel):
+    #: Runs in the order the onboardings happened; what `before` takes.
+    id: int
+    at: datetime
+    profile_id: str
+    #: What the profile and the system were called when it happened.
+    profile_name: str
+    email: str
+    system: str
+    system_name: str
+    #: The platform's number for the order; None when it failed before one was given.
+    order_no: str | None = None
+    result: Literal["done", "failed", "unknown"]
+
+
+class RecordsData(BaseModel):
+    records: list[RecordData]
+    #: Every record the caller may see, whatever the page.
+    total: int
+    #: How many are older than the last of `records`.
+    left: int
+
+
+class FirefoxData(BaseModel):
+    #: "opening" and "closing" are seen by whoever looks while another request is at it.
+    state: Literal["closed", "opening", "open", "closing"]

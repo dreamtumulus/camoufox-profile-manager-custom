@@ -16,7 +16,8 @@ import {
 /**
  * The configuration scope, shared by every system, and the profiles in it.
  *
- * One group is chosen; its profiles that have an email address are listed
+ * One group is chosen, among those the server offers; its profiles that have
+ * an email address are listed
  * with where each one's own proxy comes out, whether its account is on each
  * chosen system, and one Onboard button. Nothing is written under the button:
  * why it is disabled, or which systems it would onboard to, is its tooltip.
@@ -29,6 +30,7 @@ export function ScopeTable({
   chosen,
   values,
   unread,
+  loading,
   onGroup,
   onOnboard,
 }: {
@@ -41,6 +43,8 @@ export function ScopeTable({
   values: ParamValues
   /** The platform's systems could not be read just now. */
   unread: boolean
+  /** The chosen group's profiles are being read; `rows` is empty meanwhile. */
+  loading: boolean
   onGroup: (group: string) => void
   onOnboard: (row: ScopeRow, systems: RpaSystem[]) => void
 }) {
@@ -84,7 +88,10 @@ export function ScopeTable({
           </tr>
         </thead>
         <tbody>
-          {rows.length === 0 && (
+          {loading && (
+            <tr><td colSpan={4} className="px-2 py-5 text-center text-ink-dim">{t('Loading…')}</td></tr>
+          )}
+          {!loading && rows.length === 0 && (
             <tr><td colSpan={4} className="px-2 py-5 text-center text-ink-dim">{t('No profile can be onboarded. Put profiles in a group and import their email addresses, then come back.')}</td></tr>
           )}
           {rows.map(row => {

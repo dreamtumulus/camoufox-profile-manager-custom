@@ -6,13 +6,13 @@ import { Workflow } from 'lucide-react'
 import { EmptyState } from '@/components/empty-state'
 import { useI18n } from '@/components/i18n-provider'
 import { ConnectionRow } from '@/components/rpa-onboarding/connection-row'
+import { FirefoxButton } from '@/components/rpa-onboarding/firefox-button'
 import { RecordsDrawer } from '@/components/rpa-onboarding/records-drawer'
 import { ScopeTable } from '@/components/rpa-onboarding/scope-table'
 import { SystemPanels } from '@/components/rpa-onboarding/system-panels'
 import { useToast } from '@/components/toast'
-import { chosenSystems, defaultOpen, type ParamValues } from '@/lib/rpa-onboarding'
-import { connectionErrorSaid, rpaOnboardingAPI, type RpaConnection, type RpaSystem } from '@/lib/rpa-onboarding-api'
-import { SAMPLE_GROUPS, SAMPLE_RECORDS, SAMPLE_ROWS } from '@/lib/rpa-onboarding-sample'
+import { chosenSystems, defaultOpen, FIREFOX_WATCH_MS, type FirefoxState, type ParamValues } from '@/lib/rpa-onboarding'
+import { connectionErrorSaid, firefoxErrorSaid, rpaOnboardingAPI, type RpaConnection, type RpaScope, type RpaSystem } from '@/lib/rpa-onboarding-api'
 
 /** The server's codes for a failure in which the platform, not the form, had the last word. */
 const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_response_invalid'])
@@ -25,12 +25,19 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  * them; and the configuration scope with its profiles, whose heading carries
  * the button that opens the records in a drawer on the right.
  *
- * The first two blocks are real. The address and key are kept by the server,
+ * All three blocks are real. The address and key are kept by the server,
  * which asks the platform whether it accepts the key before saving. The
  * systems are the platform's own, read when the page is opened and again on
  * Refresh, never in between; which are ticked and what is filled in for each
- * is kept by the server. The third block is not connected yet: its profiles
- * and the records are sample data, and onboarding a row says so.
+ * is kept by the server. The scope is this installation's own: the groups
+ * that have profiles with an email address, the one chosen, which the server
+ * keeps, and its profiles. The records are the server's too, read by the
+ * drawer when it is opened. What is not connected yet is onboarding itself:
+ * pressing Onboard on a row says so, and so there is no record to show yet.
+ *
+ * The heading of the first block carries the Firefox button, which opens the
+ * built-in browser for casual use and closes it again. It has nothing to do
+ * with the platform: it works whatever the connection is.
  */
 export default function RpaOnboardingPage() {
   const { t } = useI18n()
@@ -44,8 +51,15 @@ export default function RpaOnboardingPage() {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const [open, setOpen] = useState<string | null>(null)
   const [values, setValues] = useState<ParamValues>({})
-  const [group, setGroup] = useState<string | null>(SAMPLE_GROUPS[0]?.id ?? null)
+  const [scope, setScope] = useState<RpaScope | null>(null)
+  // The group whose profiles are being read, while they are.
+  const [choosing, setChoosing] = useState<string | null>(null)
   const [records, setRecords] = useState(false)
+  const [firefox, setFirefox] = useState<FirefoxState>('closed')
+  // True while this page is itself opening or closing the browser: what is read meanwhile is not shown.
+  const firefoxActing = useRef(false)
+  // Each reading of the scope is numbered, so a slower answer to an earlier one is dropped.
+  const scopeAsked = useRef(0)
   // What is filled in, as of now: a field's blur saves what was typed up to that moment.
   const valuesRef = useRef(values)
   useEffect(() => { valuesRef.current = values }, [values])
@@ -72,8 +86,11 @@ export default function RpaOnboardingPage() {
   const load = useCallback(async () => {
     try {
       setError(null)
-      const saved = await rpaOnboardingAPI.connection()
+      const asked = ++scopeAsked.current
+      // The scope is this installation's own, and is there whether or not a platform is connected.
+      const [saved, read] = await Promise.all([rpaOnboardingAPI.connection(), rpaOnboardingAPI.scope()])
       setConnection(saved)
+      if (asked === scopeAsked.current) setScope(read)
       if (saved.saved) await readSystems()
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err))
@@ -87,6 +104,27 @@ export default function RpaOnboardingPage() {
     load()
   }, [load])
 
+  /** Ask whether the built-in browser is open. Best effort: what is shown stays when it cannot be asked. */
+  const readFirefox = useCallback(async () => {
+    try {
+      const read = await rpaOnboardingAPI.firefox()
+      if (!firefoxActing.current) setFirefox(read.state)
+    } catch { /* The button keeps saying what it said. */ }
+  }, [])
+
+  useEffect(() => {
+    // Someone else on this installation may have it open already.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    readFirefox()
+  }, [readFirefox])
+
+  useEffect(() => {
+    // While it is open its window may be closed by hand, and only asking tells. Closed, nothing is asked.
+    if (firefox === 'closed') return
+    const timer = setInterval(readFirefox, FIREFOX_WATCH_MS)
+    return () => clearInterval(timer)
+  }, [firefox, readFirefox])
+
   if (error) {
     return (
       <EmptyState
@@ -97,7 +135,7 @@ export default function RpaOnboardingPage() {
       />
     )
   }
-  if (!connection) return <p className="px-5 py-8 text-ink-faint">{t('Loading…')}</p>
+  if (!connection || !scope) return <p className="px-5 py-8 text-ink-faint">{t('Loading…')}</p>
 
   const said = (err: unknown) => {
     const told = connectionErrorSaid(err)
@@ -105,8 +143,31 @@ export default function RpaOnboardingPage() {
   }
 
   /** Ask the platform again: whether it still accepts the key, and what systems it has now. */
+  /** Open the built-in browser, or close it when it is open. */
+  async function toggleFirefox() {
+    if (firefoxActing.current) return
+    const opening = firefox === 'closed'
+    firefoxActing.current = true
+    setFirefox(opening ? 'opening' : 'closing')
+    try {
+      setFirefox((await (opening ? rpaOnboardingAPI.openFirefox() : rpaOnboardingAPI.closeFirefox())).state)
+    } catch (err) {
+      const told = firefoxErrorSaid(err)
+      toast('error', t(opening ? 'Firefox did not open' : 'Firefox was not closed'), told.known ? t(told.text) : told.text)
+      // What it is now is the server's to say; failing that, what it was.
+      setFirefox(opening ? 'closed' : 'open')
+      rpaOnboardingAPI.firefox().then(read => setFirefox(read.state)).catch(() => {})
+    } finally {
+      firefoxActing.current = false
+    }
+  }
+
   async function refresh() {
     setRefreshing(true)
+    readFirefox()
+    // The profiles are read again too, whatever the platform answers. Best effort: what is shown stays otherwise.
+    const asked = ++scopeAsked.current
+    rpaOnboardingAPI.scope().then(read => { if (asked === scopeAsked.current) setScope(read) }).catch(() => {})
     try {
       // A key the platform no longer accepts comes back as `refused`, not as an error.
       const checked = await rpaOnboardingAPI.refreshConnection()
@@ -143,6 +204,26 @@ export default function RpaOnboardingPage() {
     return null
   }
 
+  /** Choose the group that is the scope. The server keeps it and answers with its profiles. */
+  async function choose(group: string) {
+    const asked = ++scopeAsked.current
+    setChoosing(group)
+    try {
+      const read = await rpaOnboardingAPI.chooseScope(group)
+      if (asked === scopeAsked.current) setScope(read)
+    } catch (err) {
+      if (asked !== scopeAsked.current) return
+      toast('error', t('The group was not chosen'), String(err instanceof Error ? err.message : err))
+      // The list may be out of date, a group emptied meanwhile: show what there is now.
+      try {
+        const read = await rpaOnboardingAPI.scope()
+        if (asked === scopeAsked.current) setScope(read)
+      } catch { /* What was shown before stays. */ }
+    } finally {
+      if (asked === scopeAsked.current) setChoosing(null)
+    }
+  }
+
   async function pick(system: string, on: boolean) {
     const before = picked
     const next = new Set(picked)
@@ -165,7 +246,8 @@ export default function RpaOnboardingPage() {
     }
   }
 
-  const rows = SAMPLE_ROWS.filter(row => row.group === group)
+  // While another group's profiles are being read, the ones on screen are not shown under its name.
+  const rows = choosing === null ? scope.rows : []
   const listed = systems ?? []
   const chosen = chosenSystems(connection, listed, picked)
 
@@ -173,11 +255,13 @@ export default function RpaOnboardingPage() {
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
       <p className="rounded-md border border-dashed border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn" role="note" data-testid="rpa-sample-note">
-        {t('The connection and the systems are the RPA platform’s own. The profiles and records below are still sample data, and nothing here onboards an account yet.')}
+        {t('Nothing here onboards an account yet, so there are no onboarding records either.')}
       </p>
 
       <section aria-labelledby="rpa-block-connection">
-        <BlockHead number={1} id="rpa-block-connection" title={t('RPA platform connection')} />
+        <BlockHead number={1} id="rpa-block-connection" title={t('RPA platform connection')}>
+          <FirefoxButton state={firefox} onPress={toggleFirefox} />
+        </BlockHead>
         <ConnectionRow connection={connection} refreshing={refreshing} onRefresh={refresh} onSave={save} />
       </section>
 
@@ -211,18 +295,19 @@ export default function RpaOnboardingPage() {
         </BlockHead>
         <ScopeTable
           connection={connection}
-          groups={SAMPLE_GROUPS}
-          group={group}
+          groups={scope.groups}
+          group={choosing ?? scope.group}
           rows={rows}
           chosen={chosen}
           values={values}
           unread={problem !== null || systems === null}
-          onGroup={setGroup}
+          loading={choosing !== null}
+          onGroup={choose}
           onOnboard={() => toast('info', t('Not connected yet'), t('Onboarding is not connected yet: this does nothing for now.'))}
         />
       </section>
 
-      <RecordsDrawer open={records} records={SAMPLE_RECORDS} systems={listed} onClose={() => setRecords(false)} />
+      <RecordsDrawer open={records} onClose={() => setRecords(false)} />
     </div>
   )
 }
