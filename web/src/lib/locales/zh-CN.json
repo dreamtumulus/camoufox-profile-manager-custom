@@ -1611,7 +1611,6 @@
   "Profiles opened here keep the independent fingerprint assigned when they were created. This page does not clone or replace their devices.": "这里启动的配置会保留创建时分配的独立指纹，本页面不会克隆或更换其设备。",
   "Every new window generates its own fpgen device fingerprint. Duplicate samples are checked and drawn again instead of being shared with another account window.": "每个新窗口独立生成 fpgen 设备指纹；系统会检查并重新抽取重复样本，不会与其他账号窗口共用指纹。",
   "RPA onboarding": "RPA 上号",
-  "Not connected yet": "尚未接入",
   "RPA platform connection": "RPA 平台连接",
   "Systems to onboard to": "接入系统",
   "Configuration scope": "配置范围",
@@ -1667,7 +1666,6 @@
   "General slow template": "通用慢速模板",
   "Account name": "账号名",
   "Left empty; ClaudeGateway detects it": "留空，由 ClaudeGateway 自动识别",
-  "Onboarding is not connected yet: this does nothing for now.": "上号功能还没有接上：这个操作现在不会做任何事。",
   "A key has no spaces or line breaks in it.": "密钥里不能有空格或换行。",
   "Verifying…": "验证中…",
   "The connection was not refreshed": "没有刷新成功",
@@ -1677,7 +1675,6 @@
   "The RPA platform could not be reached at this address.": "按这个地址连不上 RPA 平台。",
   "This address did not answer like an RPA platform.": "这个地址的回答不像 RPA 平台。",
   "Save an address and a key first.": "请先保存地址和密钥。",
-  "Nothing here onboards an account yet, so there are no onboarding records either.": "页面上的操作还不会真的上号，所以也还没有操作记录。",
   "Key invalid, systems cannot be read.": "密钥无效，读不到系统。",
   "The RPA platform cannot be reached, so its systems cannot be read.": "连不上 RPA 平台，读不到系统。",
   "This address does not answer like an RPA platform, so its systems cannot be read.": "这个地址的回答不像 RPA 平台，读不到系统。",
@@ -1702,5 +1699,7 @@
   "Firefox was not closed": "Firefox 没有关闭",
   "The built-in browser is not installed yet. Install it in Settings first.": "内置的浏览器还没有安装，请先到设置里安装。",
   "The built-in browser could not be started.": "内置的浏览器启动不了。",
-  "The built-in browser could not be closed. Close its window by hand.": "内置的浏览器关不掉，请手动关闭它的窗口。"
+  "The built-in browser could not be closed. Close its window by hand.": "内置的浏览器关不掉，请手动关闭它的窗口。",
+  "Onboard only opens the profile’s browser on claude.ai for now. The steps after that are not built, so there are no onboarding records yet.": "「上号」现在只打开这个配置的浏览器并进入 claude.ai，之后的步骤还没有做，所以还没有操作记录。",
+  "Opening this profile’s browser": "正在打开这个配置的浏览器"
 }

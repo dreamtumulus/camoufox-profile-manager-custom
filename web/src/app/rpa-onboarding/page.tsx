@@ -32,8 +32,12 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  * is kept by the server. The scope is this installation's own: the groups
  * that have profiles with an email address, the one chosen, which the server
  * keeps, and its profiles. The records are the server's too, read by the
- * drawer when it is opened. What is not connected yet is onboarding itself:
- * pressing Onboard on a row says so, and so there is no record to show yet.
+ * drawer when it is opened.
+ *
+ * Onboarding is built a step at a time. Pressing Onboard on a row does its
+ * first step: the row's own browser is opened, as Run on the profiles page
+ * opens it, on claude.ai. The steps after that are not built, so there is no
+ * record to show yet.
  *
  * The heading of the first block carries the Firefox button, which opens the
  * built-in browser for casual use and closes it again. It has nothing to do
@@ -56,6 +60,8 @@ export default function RpaOnboardingPage() {
   const [choosing, setChoosing] = useState<string | null>(null)
   const [records, setRecords] = useState(false)
   const [firefox, setFirefox] = useState<FirefoxState>('closed')
+  // The rows whose browser is being opened: each one's button waits meanwhile.
+  const [opening, setOpening] = useState<ReadonlySet<string>>(new Set())
   // True while this page is itself opening or closing the browser: what is read meanwhile is not shown.
   const firefoxActing = useRef(false)
   // Each reading of the scope is numbered, so a slower answer to an earlier one is dropped.
@@ -162,6 +168,24 @@ export default function RpaOnboardingPage() {
     }
   }
 
+  /** Onboarding, step one: open the row's own browser on claude.ai. */
+  async function onboard(profileId: string) {
+    if (opening.has(profileId)) return
+    setOpening(current => new Set(current).add(profileId))
+    try {
+      await rpaOnboardingAPI.openRow(profileId)
+    } catch (err) {
+      // What stood in the way is the launch's own sentence, as on the profiles page.
+      toast('error', t('Could not launch browser'), err instanceof Error ? t(err.message) : String(err))
+    } finally {
+      setOpening(current => {
+        const next = new Set(current)
+        next.delete(profileId)
+        return next
+      })
+    }
+  }
+
   async function refresh() {
     setRefreshing(true)
     readFirefox()
@@ -255,7 +279,7 @@ export default function RpaOnboardingPage() {
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
       <p className="rounded-md border border-dashed border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn" role="note" data-testid="rpa-sample-note">
-        {t('Nothing here onboards an account yet, so there are no onboarding records either.')}
+        {t('Onboard only opens the profile’s browser on claude.ai for now. The steps after that are not built, so there are no onboarding records yet.')}
       </p>
 
       <section aria-labelledby="rpa-block-connection">
@@ -302,8 +326,9 @@ export default function RpaOnboardingPage() {
           values={values}
           unread={problem !== null || systems === null}
           loading={choosing !== null}
+          opening={opening}
           onGroup={choose}
-          onOnboard={() => toast('info', t('Not connected yet'), t('Onboarding is not connected yet: this does nothing for now.'))}
+          onOnboard={row => onboard(row.profile_id)}
         />
       </section>
 

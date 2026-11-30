@@ -9,8 +9,12 @@ kept here. What is kept is which are ticked and what is filled in for each.
 No route here opens or closes a system: that is done on the platform.
 
 The configuration scope is this installation's own: one group, shared by every
-system, and its profiles that have an email address. No route here onboards
-an account yet, so the records, which are read here, are still to be written.
+system, and its profiles that have an email address.
+
+Onboarding a row is built a step at a time. So far there is its first step:
+the row's own browser is opened, as Run on the profiles page opens it, and
+sent to claude.ai. Nothing is asked of the platform yet, so the records, which
+are read here, are still to be written.
 
 The page also opens and closes a browser for casual use: the bundled one, as
 this computer is, on the system's own proxy settings, with nothing kept. It
@@ -20,8 +24,15 @@ belongs to no profile.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
+from loguru import logger
 
-from camoufox_pm.api.access import record_audit, require_onboarding, visible_profile_ids
+from camoufox_pm.api.access import (
+    is_admin,
+    record_audit,
+    require_onboarding,
+    require_profile_access,
+    visible_profile_ids,
+)
 from camoufox_pm.api.dependencies import get_profile_manager, get_storage_manager
 from camoufox_pm.api.models.rpa_onboarding import (
     ConnectionData,
@@ -34,6 +45,7 @@ from camoufox_pm.api.models.rpa_onboarding import (
     PickedRequest,
     RecordData,
     RecordsData,
+    RowOpenData,
     ScopeData,
     ScopeGroup,
     ScopeRequest,
@@ -42,6 +54,8 @@ from camoufox_pm.api.models.rpa_onboarding import (
     SystemsData,
 )
 from camoufox_pm.api.principal import Principal
+from camoufox_pm.core.app_settings import automation_enabled
+from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
 from camoufox_pm.core.rpa_onboarding import firefox, platform, scope
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
@@ -369,3 +383,67 @@ async def close_firefox():
     if was != "closed":
         await record_audit("close_rpa_firefox", None)
     return FirefoxData(state=state)
+
+
+#: Where the first step of onboarding sends a row's browser.
+CLAUDE = "https://claude.ai"
+
+
+@router.post(
+    "/rpa-onboarding/rows/{profile_id}/open",
+    response_model=RowOpenData,
+    operation_id="open_rpa_onboarding_row",
+    summary="Onboarding, step one: open the row's browser on claude.ai.",
+    description=(
+        "Starts the browser of this profile as launching the profile does, with its own "
+        "data, proxy and pinned fingerprint, and sends it to claude.ai. A browser already "
+        "running for the profile is used as it is: a tab it has on claude.ai is brought to "
+        "the front, and one is opened only when it has none. With automation on in "
+        "Settings, the profile's address is entered on a sign-in page that was just "
+        "opened, as after a launch. Nothing is asked of the RPA platform. Needs the right "
+        "to launch the profile. 409 `rpa_row_unavailable` for a profile that is in no "
+        "group or has no email address, 409 `rpa_browser_locked` when another instance "
+        "has the profile open, 500 `rpa_browser_failed` when the browser does not start."
+    ),
+)
+async def open_row(profile_id: str):
+    await require_profile_access(profile_id, "launch")
+    manager = get_profile_manager()
+    profile = await manager.get_profile(profile_id)
+    if profile is None or profile.deleted_at is not None or not profile.email or not profile.group:
+        raise OnboardingError(
+            "Only a profile in a group with an email address can be onboarded",
+            409,
+            "rpa_row_unavailable",
+        )
+    sessions = manager.browser_sessions
+    was_running = sessions.is_running(profile_id)
+    if not was_running:
+        # What stood in the way is said as a launch says it: to an administrator
+        # in the manager's own words, to anyone else without the details.
+        try:
+            await manager.launch_browser(profile_id, headless=False)
+        except ProfileLocked as exc:
+            raise OnboardingError(
+                str(exc) if is_admin() else "Profile operation failed", 409, "rpa_browser_locked"
+            ) from exc
+        except ValueError as exc:
+            raise OnboardingError(
+                str(exc) if is_admin() else "Profile operation failed", 404, "rpa_row_unavailable"
+            ) from exc
+        except Exception as exc:
+            logger.error(f"Failed to open the browser to onboard profile {profile_id}: {exc}")
+            raise OnboardingError(
+                str(exc) if is_admin() else "Profile operation failed", 500, "rpa_browser_failed"
+            ) from exc
+    # A tab it already has on the site is shown as it is; otherwise the page is
+    # opened, and only then may the address be entered on it.
+    if not (was_running and await sessions.show_site(profile_id, CLAUDE)):
+        email = profile.email if automation_enabled(manager.storage) else None
+        sessions.open_start_page(profile_id, CLAUDE, email=email)
+    await record_audit("open_rpa_row", profile_id)
+    return RowOpenData(
+        profile_id=profile_id,
+        browser="already_running" if was_running else "launched",
+        url=CLAUDE,
+    )

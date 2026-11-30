@@ -834,6 +834,28 @@ class BrowserSessionManager:
         task.add_done_callback(finished)
         session.start_page_task = task
 
+    async def show_site(self, profile_id: str, url: str) -> bool:
+        """Bring to the front a tab this profile's browser already has on `url`'s site.
+
+        True when there was one. Nothing is opened, loaded, filled in or
+        pressed: the tab is shown as it is. False when the browser has no tab
+        on that site, or does not run.
+        """
+        session = self.active_sessions.get(profile_id)
+        if session is None or session.context is None:
+            return False
+        site = _site(url)
+        try:
+            pages = [page for page in session.context.pages if not page.is_closed()]
+            page = next((page for page in pages if site and _site(page.url) == site), None)
+            if page is None:
+                return False
+            await page.bring_to_front()
+        except Exception as exc:  # noqa: BLE001 - a browser closed meanwhile has no tab to show
+            logger.info(f"No tab shown for profile {profile_id}: {type(exc).__name__}")
+            return False
+        return True
+
     async def open_page(self, profile_id: str, url: str) -> Literal["tab", "window"] | None:
         """Open `url` in the browser running for this profile, in a new tab of its window.
 

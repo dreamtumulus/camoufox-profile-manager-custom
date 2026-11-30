@@ -80,6 +80,13 @@ export const rpaOnboardingAPI = {
   openFirefox: () => apiRequest<{ state: FirefoxState }>(`${PREFIX}/firefox/open`, { method: 'POST' }),
   /** Answers once it is closed and its data removed. */
   closeFirefox: () => apiRequest<{ state: FirefoxState }>(`${PREFIX}/firefox/close`, { method: 'POST' }),
+  /**
+   * Onboarding, step one: the row's own browser, started as Run starts it or
+   * used as it is when it runs already, on claude.ai. Answers once it is open.
+   */
+  openRow: (profileId: string) =>
+    apiRequest<{ profile_id: string; browser: 'launched' | 'already_running'; url: string }>(
+      `${PREFIX}/rows/${encodeURIComponent(profileId)}/open`, { method: 'POST' }),
   /** The newest records, or those older than the record with the id `before`. */
   records: (before?: number) =>
     apiRequest<RpaRecords>(`${PREFIX}/records?limit=${RECORDS_PAGE}${before === undefined ? '' : `&before=${before}`}`),

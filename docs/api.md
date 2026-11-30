@@ -994,6 +994,40 @@ so an operator reads those of the profiles granted to them; a record of a
 profile deleted since is the administrator's to read. A record holds no key,
 authorization link or authorization code.
 
+## RPA onboarding: a row
+
+Onboarding an account is built a step at a time. So far there is its first
+step, behind the Onboard button of a row.
+
+```http
+POST /api/v1/rpa-onboarding/rows/{profile_id}/open   open the row's browser on claude.ai
+```
+
+```json
+{"profile_id": "p18", "browser": "launched", "url": "https://claude.ai"}
+```
+
+It starts the profile's own browser exactly as launching the profile does:
+its data, its proxy, its pinned machine, and a maximized window. Then it sends
+it to `https://claude.ai`, whatever `CPM_START_URL` is. `browser` is
+`launched` when this call started it and `already_running` when it was open
+already. A browser that was open is used as it is: a tab it has on claude.ai
+is brought to the front without being loaded again, and a tab is opened only
+when it has none. With automation on in Settings, the profile's address is
+entered on a sign-in page this call opened, as after a launch.
+
+Nothing is asked of the RPA platform, no connection needs to be saved, and no
+record is written. The caller needs the right to launch the profile.
+
+| Answer | Code | Meaning |
+| --- | --- | --- |
+| `409` | `rpa_row_unavailable` | The profile is in no group, has no email address, or is gone. |
+| `409` | `rpa_browser_locked` | Another instance has the profile open. |
+| `500` | `rpa_browser_failed` | The browser did not start. An administrator is told why in the manager's words; anyone else only that it failed. |
+
+Each call that opened or showed the browser is recorded in the audit log as
+`open_rpa_row`.
+
 ## RPA onboarding: the casual browser
 
 The Firefox button of the RPA onboarding page opens the bundled browser for

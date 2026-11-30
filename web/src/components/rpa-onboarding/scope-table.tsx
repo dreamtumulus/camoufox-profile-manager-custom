@@ -21,6 +21,7 @@ import {
  * with where each one's own proxy comes out, whether its account is on each
  * chosen system, and one Onboard button. Nothing is written under the button:
  * why it is disabled, or which systems it would onboard to, is its tooltip.
+ * While a row's browser is being opened its button says so and waits.
  */
 export function ScopeTable({
   connection,
@@ -31,6 +32,7 @@ export function ScopeTable({
   values,
   unread,
   loading,
+  opening,
   onGroup,
   onOnboard,
 }: {
@@ -45,6 +47,8 @@ export function ScopeTable({
   unread: boolean
   /** The chosen group's profiles are being read; `rows` is empty meanwhile. */
   loading: boolean
+  /** The rows whose browser is being opened just now. */
+  opening: ReadonlySet<string>
   onGroup: (group: string) => void
   onOnboard: (row: ScopeRow, systems: RpaSystem[]) => void
 }) {
@@ -96,7 +100,10 @@ export function ScopeTable({
           )}
           {rows.map(row => {
             const action = rowAction(row, connection, chosen, values, unread)
-            const why = action.enabled
+            const busy = opening.has(row.profile_id)
+            const why = busy
+              ? t('Opening this profile’s browser')
+              : action.enabled
               ? t('Will onboard to: {systems}', { systems: action.systems.map(system => system.name).join(', ') })
               : action.reason === 'params_missing'
                 ? t('Fill in the parameters of {system} first', { system: action.system.name })
@@ -127,10 +134,11 @@ export function ScopeTable({
                     type="button"
                     className="btn btn-default w-16 px-0"
                     title={why}
-                    disabled={!action.enabled}
-                    onClick={() => action.enabled && onOnboard(row, action.systems)}
+                    disabled={!action.enabled || busy}
+                    data-opening={busy || undefined}
+                    onClick={() => action.enabled && !busy && onOnboard(row, action.systems)}
                   >
-                    {t('Onboard')}
+                    {busy ? t('Opening…') : t('Onboard')}
                   </button>
                 </td>
               </tr>

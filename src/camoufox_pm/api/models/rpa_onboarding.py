@@ -156,3 +156,11 @@ class RecordsData(BaseModel):
 class FirefoxData(BaseModel):
     #: "opening" and "closing" are seen by whoever looks while another request is at it.
     state: Literal["closed", "opening", "open", "closing"]
+
+
+class RowOpenData(BaseModel):
+    profile_id: str
+    #: "launched" when this call started the browser; "already_running" when it was open.
+    browser: Literal["launched", "already_running"]
+    #: The page the browser was sent to.
+    url: str

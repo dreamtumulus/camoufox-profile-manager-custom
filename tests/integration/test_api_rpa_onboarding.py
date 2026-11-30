@@ -963,6 +963,236 @@ async def test_a_bundled_browser_that_does_not_start_is_said(client, remote, bun
     assert list((tmp_path / "rpa-firefox").iterdir()) == []
 
 
+# --- onboarding, step one: the row's browser on claude.ai -----------------------------
+
+
+class Tab:
+    def __init__(self, url="about:blank"):
+        self.url = url
+        self.fronted = 0
+        self.went: list[str] = []
+
+    def is_closed(self):
+        return False
+
+    async def bring_to_front(self):
+        self.fronted += 1
+
+    async def goto(self, url, **_options):
+        self.went.append(url)
+        self.url = url
+
+
+class RowBrowser:
+    """Stands in for the browser a profile's launch starts: its tabs, and how often it started."""
+
+    def __init__(self):
+        self.started: list[dict] = []
+        self.fail: Exception | None = None
+        self.tabs = [Tab()]
+        browser = self
+        self.context = type(
+            "Context",
+            (),
+            {
+                "pages": property(lambda _self: browser.tabs),
+                "on": lambda *_: None,
+                "new_page": lambda _self: browser.new_tab(),
+            },
+        )()
+
+    async def new_tab(self):
+        self.tabs.append(Tab())
+        return self.tabs[-1]
+
+    def launch(self, **options):
+        browser = self
+
+        class Camoufox:
+            async def start(self):
+                if browser.fail is not None:
+                    raise browser.fail
+                browser.started.append(options)
+                return browser.context
+
+            async def __aexit__(self, *_exc):
+                return None
+
+        return Camoufox()
+
+
+@pytest.fixture
+def row_browser(monkeypatch):
+    from camoufox_pm.core import browser_session, fingerprint_store, host_device
+
+    stand_in = RowBrowser()
+    monkeypatch.setattr(browser_session, "CAMOUFOX_AVAILABLE", True)
+    monkeypatch.setattr(browser_session, "AsyncCamoufox", stand_in.launch)
+    # Resolving reads the installed browser, which a test machine may not have:
+    # the machine a first launch would pin is given outright.
+    pin = {
+        "navigator.userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:158.0) Gecko/20100101 Firefox/158.0",
+        "navigator.platform": "MacIntel",
+        "screen.width": 1920,
+        "screen.height": 1080,
+        "window.outerWidth": 1280,
+        "webGl:renderer": "Apple M1, or similar",
+    }
+    monkeypatch.setattr(fingerprint_store, "resolve", lambda *_a, **_k: dict(pin))
+    monkeypatch.setattr(host_device, "host_os", lambda: "macos")
+    monkeypatch.setattr(host_device, "screen", lambda: (1440, 900))
+    return stand_in
+
+
+async def open_row(client, profile):
+    return await client.post(f"{BASE}/rows/{profile['id']}/open")
+
+
+async def shown(row_browser):
+    """Let the page that is opened in the background get on its way."""
+    for _ in range(100):
+        if any(tab.went for tab in row_browser.tabs):
+            return
+        await asyncio.sleep(0.01)
+
+
+async def a_row(client, name="UK 17", email="user17@example.com"):
+    return await account(client, await group(client, "UK"), name, email, exit_ip=None)
+
+
+async def test_onboarding_a_row_opens_its_browser_on_claude(client, remote, row_browser):
+    profile = await a_row(client)
+
+    opened = await open_row(client, profile)
+    await shown(row_browser)
+
+    assert opened.status_code == 200, opened.text
+    assert opened.json() == {
+        "profile_id": profile["id"],
+        "browser": "launched",
+        "url": "https://claude.ai",
+    }
+    (options,) = row_browser.started
+    # The profile's own browser: its data folder, with a window.
+    assert profile["id"] in options["user_data_dir"] and options["headless"] is False
+    # Maximized, as every profile's window opens now: no size is asked for, and the
+    # screen and the card are this computer's rather than the pinned machine's.
+    assert "window" not in options
+    assert not [key for key in options["config"] if key.startswith(("screen.", "window.", "webGl"))]
+    assert options["config"]["navigator.platform"] == "MacIntel"
+    assert [tab.went for tab in row_browser.tabs] == [["https://claude.ai"]]
+    # The first step asks the platform nothing, and writes no record.
+    assert remote.asked == []
+    assert (await records_of(client))["total"] == 0
+    assert audited("open_rpa_row") == [("open_rpa_row", profile["id"])]
+
+
+async def test_a_row_whose_browser_is_running_is_not_started_again(client, remote, row_browser):
+    profile = await a_row(client)
+    await open_row(client, profile)
+    await shown(row_browser)
+    tab = row_browser.tabs[0]
+
+    again = await open_row(client, profile)
+
+    assert again.json()["browser"] == "already_running"
+    assert len(row_browser.started) == 1
+    # Its tab on claude.ai is brought to the front as it is: not loaded again, and no other opened.
+    assert tab.fronted == 1 and tab.went == ["https://claude.ai"]
+    assert len(row_browser.tabs) == 1
+
+
+async def test_a_running_browser_without_a_tab_on_claude_gets_one(client, remote, row_browser):
+    profile = await a_row(client)
+    await open_row(client, profile)
+    await shown(row_browser)
+    row_browser.tabs[0].url = "https://example.com/inbox"
+    row_browser.tabs[0].went.clear()
+
+    again = await open_row(client, profile)
+    await shown(row_browser)
+
+    assert again.json()["browser"] == "already_running"
+    # The tab that shows something else is left alone.
+    assert row_browser.tabs[0].url == "https://example.com/inbox"
+    assert [tab.went for tab in row_browser.tabs] == [[], ["https://claude.ai"]]
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_the_address_is_entered_only_with_automation_on(
+    client, remote, row_browser, monkeypatch, on
+):
+    from camoufox_pm.core import browser_session
+
+    entered = []
+
+    async def sign_in(page, url, email):
+        entered.append(email)
+        return "entered"
+
+    monkeypatch.setattr(browser_session, "_sign_in_with_sso", sign_in)
+    monkeypatch.setattr("camoufox_pm.api.routes.rpa_onboarding.automation_enabled", lambda _s: on)
+    profile = await a_row(client)
+
+    await open_row(client, profile)
+    await shown(row_browser)
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+
+    assert entered == (["user17@example.com"] if on else [])
+
+
+@pytest.mark.parametrize("which", ["no_email", "no_group", "deleted", "unknown"])
+async def test_a_profile_that_is_no_row_is_not_opened(client, remote, row_browser, which):
+    uk = await group(client, "UK")
+    profile = {
+        "no_email": lambda: account(client, uk, "Bare", None, exit_ip=None),
+        "no_group": lambda: account(client, None, "Loose", "loose@example.com", exit_ip=None),
+        "deleted": lambda: account(client, uk, "Gone", "gone@example.com", exit_ip=None),
+        "unknown": lambda: asyncio.sleep(0, {"id": "no-such-profile"}),
+    }[which]
+    profile = await profile()
+    if which == "deleted":
+        await client.delete(f"/api/v1/profiles/{profile['id']}")
+
+    refused = await open_row(client, profile)
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "rpa_row_unavailable"
+    assert row_browser.started == []
+    assert audited("open_rpa_row") == []
+
+
+async def test_a_browser_that_does_not_start_is_said_as_a_launch_says_it(
+    client, remote, row_browser
+):
+    profile = await a_row(client)
+    row_browser.fail = RuntimeError("no display")
+
+    refused = await open_row(client, profile)
+
+    assert refused.status_code == 500
+    assert refused.json()["error"]["code"] == "rpa_browser_failed"
+    # An administrator is told what the manager said.
+    assert "no display" in refused.json()["error"]["message"]
+    assert audited("open_rpa_row") == []
+    # Nothing is left held: the next press starts it.
+    row_browser.fail = None
+    assert (await open_row(client, profile)).json()["browser"] == "launched"
+
+
+async def test_a_profile_open_on_another_instance_is_said(client, remote, row_browser):
+    profile = await a_row(client)
+    storage = dependencies.get_storage_manager()
+    assert await storage.acquire_lease(profile["id"], "another-instance", 600)
+
+    refused = await open_row(client, profile)
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "rpa_browser_locked"
+    assert row_browser.started == []
+
+
 # --- who may ---------------------------------------------------------------------
 
 
@@ -996,6 +1226,7 @@ async def test_a_viewer_has_no_business_with_the_key(client, remote, monkeypatch
         ("get", "firefox", {}),
         ("post", "firefox/open", {}),
         ("post", "firefox/close", {}),
+        ("post", "rows/some-profile/open", {}),
     ):
         response = await getattr(client, method)(f"{BASE}/{path}", **body)
         assert response.status_code == 403, f"{method} {path}"
@@ -1064,6 +1295,22 @@ async def test_an_operator_opens_and_closes_the_casual_browser(
 
     assert (await client.post(f"{BASE}/firefox/open")).json() == {"state": "open"}
     assert (await client.post(f"{BASE}/firefox/close")).json() == {"state": "closed"}
+
+
+async def test_an_operator_opens_only_the_rows_granted_for_launching(
+    client, remote, row_browser, monkeypatch
+):
+    uk = await group(client, "UK")
+    mine = await account(client, uk, "UK 17", "user17@example.com", exit_ip=None)
+    other = await account(client, uk, "UK 18", "user18@example.com", exit_ip=None)
+    await sign_in(client, "operator", monkeypatch)
+    await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
+
+    assert (await open_row(client, mine)).status_code == 200
+    refused = await open_row(client, other)
+
+    assert refused.status_code in (403, 404)
+    assert len(row_browser.started) == 1
 
 
 async def test_the_unversioned_prefix_serves_the_same_routes(client, remote):

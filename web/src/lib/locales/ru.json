@@ -1746,7 +1746,6 @@
   "Profiles opened here keep the independent fingerprint assigned when they were created. This page does not clone or replace their devices.": "Запускаемые здесь профили сохраняют независимый отпечаток, назначенный при создании. Эта страница не клонирует и не заменяет их устройства.",
   "Every new window generates its own fpgen device fingerprint. Duplicate samples are checked and drawn again instead of being shared with another account window.": "Каждое новое окно получает собственный отпечаток fpgen. Повторный образец проверяется и создаётся заново, а не используется совместно с другим аккаунтом.",
   "RPA onboarding": "RPA-подключение",
-  "Not connected yet": "Ещё не подключено",
   "RPA platform connection": "Подключение к RPA-платформе",
   "Systems to onboard to": "Системы для подключения",
   "Configuration scope": "Набор профилей",
@@ -1817,7 +1816,6 @@
   "General slow template": "Общий медленный шаблон",
   "Account name": "Имя аккаунта",
   "Left empty; ClaudeGateway detects it": "Не заполняется; ClaudeGateway определяет его сам",
-  "Onboarding is not connected yet: this does nothing for now.": "Подключение аккаунтов ещё не работает: пока это действие ничего не делает.",
   "A key has no spaces or line breaks in it.": "В ключе не бывает пробелов и переносов строк.",
   "Verifying…": "Проверка…",
   "The connection was not refreshed": "Подключение не обновлено",
@@ -1827,7 +1825,6 @@
   "The RPA platform could not be reached at this address.": "RPA-платформа по этому адресу недоступна.",
   "This address did not answer like an RPA platform.": "Ответ по этому адресу не похож на RPA-платформу.",
   "Save an address and a key first.": "Сначала сохраните адрес и ключ.",
-  "Nothing here onboards an account yet, so there are no onboarding records either.": "Отсюда пока нельзя подключить аккаунт, поэтому и записей о подключениях ещё нет.",
   "Key invalid, systems cannot be read.": "Ключ недействителен, системы прочитать нельзя.",
   "The RPA platform cannot be reached, so its systems cannot be read.": "RPA-платформа недоступна, её системы прочитать нельзя.",
   "This address does not answer like an RPA platform, so its systems cannot be read.": "Ответ по этому адресу не похож на RPA-платформу, системы прочитать нельзя.",
@@ -1852,5 +1849,7 @@
   "Firefox was not closed": "Firefox не закрылся",
   "The built-in browser is not installed yet. Install it in Settings first.": "Встроенный браузер ещё не установлен. Сначала установите его в настройках.",
   "The built-in browser could not be started.": "Встроенный браузер не удалось запустить.",
-  "The built-in browser could not be closed. Close its window by hand.": "Встроенный браузер не удалось закрыть. Закройте его окно вручную."
+  "The built-in browser could not be closed. Close its window by hand.": "Встроенный браузер не удалось закрыть. Закройте его окно вручную.",
+  "Onboard only opens the profile’s browser on claude.ai for now. The steps after that are not built, so there are no onboarding records yet.": "Пока кнопка «Подключить» только открывает браузер профиля на claude.ai. Следующие шаги ещё не сделаны, поэтому записей о подключениях нет.",
+  "Opening this profile’s browser": "Открывается браузер этого профиля"
 }

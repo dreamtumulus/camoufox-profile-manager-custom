@@ -30,7 +30,6 @@ from playwright.sync_api import expect
 from stage_one_ui import DesktopUI
 
 SHOTS = os.environ.get("RPA_ONBOARDING_SHOTS")
-NOT_CONNECTED = "Not connected yet"
 URL = "http://127.0.0.1:18000"
 KEY = "rpa_1a2b3c4d_abcdefghijklmnopqrstuvwxyz0123456789ABWx9z"
 SECOND = "rpa_9z8y7x6w_ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210zyAb12"
@@ -39,6 +38,7 @@ SYSTEMS = "/rpa-onboarding/systems"
 SCOPE = "/rpa-onboarding/scope"
 RECORDS = "/rpa-onboarding/records"
 FIREFOX = "/rpa-onboarding/firefox"
+OPEN_ROW = "/rpa-onboarding/rows"
 # When the first of the stand-in's records was made; one every seven minutes since.
 STARTED = datetime(2026, 11, 28, 6, 0)
 OPENING = [("GET", "/rpa-onboarding/connection"), ("GET", SCOPE), ("GET", SYSTEMS), ("GET", FIREFOX)]
@@ -138,6 +138,9 @@ class RpaOnboardingUI(DesktopUI):
         # The built-in browser for casual use: whether it is open, and why it would not open or close.
         self.firefox = "closed"
         self.firefox_problem = None
+        # The profiles whose browser runs, and why one would not start: as the server says it.
+        self.running = set()
+        self.launch_problem = None
         # Every onboarding recorded so far, oldest first; set the flag to have reading them fail.
         self.records = records()
         self.records_fail = False
@@ -212,6 +215,14 @@ class RpaOnboardingUI(DesktopUI):
                 return route.fulfill(status=status, json={"error": {"code": self.firefox_problem, "message": message}})
             self.firefox = "open" if path.endswith("/open") else "closed"
             return route.fulfill(json={"state": self.firefox})
+        if path.startswith(f"{OPEN_ROW}/") and path.endswith("/open") and request.method == "POST":
+            profile = path.split("/")[3]
+            if self.launch_problem:
+                status, code, message = self.launch_problem
+                return route.fulfill(status=status, json={"error": {"code": code, "message": message}})
+            was = profile in self.running
+            self.running.add(profile)
+            return route.fulfill(json={"profile_id": profile, "browser": "already_running" if was else "launched", "url": "https://claude.ai"})
         if path == SCOPE and request.method == "GET":
             return route.fulfill(json=self.scope_data())
         if path == SCOPE and request.method == "PUT":
@@ -330,7 +341,10 @@ class RpaOnboardingUI(DesktopUI):
         self.assertLessEqual(self.box(heading)["width"], 1)
         expect(self.page.locator("main header")).to_have_count(0)
         note = self.page.get_by_test_id("rpa-sample-note")
-        expect(note).to_have_text("Nothing here onboards an account yet, so there are no onboarding records either.")
+        expect(note).to_have_text(
+            "Onboard only opens the profile’s browser on claude.ai for now. "
+            "The steps after that are not built, so there are no onboarding records yet."
+        )
 
     def test_nothing_of_the_old_way_of_working_is_on_the_page(self):
         self.open()
@@ -340,12 +354,14 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("main textarea")).to_have_count(0)
         expect(self.page.get_by_role("dialog")).to_have_count(0)
 
-    def test_onboarding_reaches_no_route_yet(self):
+    def test_onboarding_asks_for_the_rows_browser_and_for_nothing_else(self):
         self.open()
-        self.onboard("018").click()
-        expect(self.page.get_by_role("status").filter(has_text=NOT_CONNECTED)).to_be_visible()
-        # Opening the page read the connection, the scope and the systems, once each, and nothing since.
-        self.assertEqual(sorted(self.asked()), sorted(OPENING))
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("018").click()
+        expect(self.onboard("018")).to_be_enabled()
+        # One request, for this row; the platform's routes are not asked, and no record is read.
+        self.assertEqual(self.asked()[len(OPENING):], [("POST", f"{OPEN_ROW}/sample-018/open")])
+        self.assertEqual(self.running, {"sample-018"})
 
     def test_a_server_that_cannot_be_reached_is_said_and_can_be_retried(self):
         self.page.route("**/api/v1/rpa-onboarding/connection", lambda route: route.abort())
@@ -887,12 +903,56 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.onboard("017")).to_have_attribute("title", "Will onboard to: ClaudeGateway, 1DayAPI")
         expect(self.onboard("019")).to_have_attribute("title", "Will onboard to: 1DayAPI")
 
-    def test_onboarding_is_not_connected_yet_and_changes_nothing(self):
+    def test_onboard_opens_the_rows_browser_and_its_button_waits_meanwhile(self):
         self.open()
+        held = []
+        self.page.route(f"**/api/v1{OPEN_ROW}/sample-018/open", lambda route: held.append(route))
         self.onboard("018").click()
-        expect(self.page.get_by_role("status").filter(has_text=NOT_CONNECTED)).to_be_visible()
+        waiting = self.row("018").get_by_role("button")
+        expect(waiting).to_have_text("Opening…")
+        expect(waiting).to_be_disabled()
+        expect(waiting).to_have_attribute("title", "Opening this profile’s browser")
+        # The button is as wide as before, and its words fit in it.
+        self.assertAlmostEqual(self.box(waiting)["width"], self.box(self.onboard("017"))["width"], delta=1)
+        self.assertTrue(waiting.evaluate("item => item.scrollWidth <= item.clientWidth"))
+        # Only this row waits.
+        expect(self.onboard("017")).to_be_enabled()
+        self.page.unroute(f"**/api/v1{OPEN_ROW}/sample-018/open")
+        held[0].fulfill(json={"profile_id": "sample-018", "browser": "launched", "url": "https://claude.ai"})
+
+        expect(self.onboard("018")).to_be_enabled()
+        expect(self.onboard("018")).to_have_attribute("title", "Will onboard to: ClaudeGateway")
+        # Step one records nothing and onboards nothing: the row stands as it did.
         expect(self.row("018").locator("[data-system=iwz]")).to_contain_text("Not onboarded yet")
         expect(self.page.get_by_role("dialog")).to_have_count(0)
+        expect(self.page.get_by_role("status").filter(has_text="Could not launch browser")).to_have_count(0)
+
+    def test_two_rows_can_be_opened_at_once(self):
+        self.open()
+        held = []
+        self.page.route(f"**/api/v1{OPEN_ROW}/*/open", lambda route: held.append(route))
+        self.onboard("018").click()
+        self.onboard("017").click()
+        expect(self.page.locator("[data-testid=rpa-rows] button[data-opening]")).to_have_count(2)
+        self.page.unroute(f"**/api/v1{OPEN_ROW}/*/open")
+        for route in held:
+            route.fallback()
+        expect(self.page.locator("[data-testid=rpa-rows] button[data-opening]")).to_have_count(0)
+        self.assertEqual(self.running, {"sample-018", "sample-017"})
+
+    def test_a_browser_that_does_not_start_is_said_as_on_the_profiles_page(self):
+        self.open()
+        self.launch_problem = (500, "rpa_browser_failed", "The browser needs setup. Open Settings and click Install browser before launching a profile.")
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("018").click()
+        toast = self.page.get_by_role("status").filter(has_text="Could not launch browser")
+        expect(toast).to_contain_text("The browser needs setup.")
+        expect(self.onboard("018")).to_be_enabled()
+        # It can be pressed again once what stood in the way is gone.
+        self.launch_problem = None
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("018").click()
+        self.assertEqual(self.running, {"sample-018"})
 
     # --- the Firefox button --------------------------------------------------------
 
@@ -1211,6 +1271,16 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.row("018").get_by_role("button", name="上号")).to_have_attribute("title", "将上：ClaudeGateway")
         expect(self.fx()).to_have_text("Firefox")
         expect(self.fx()).to_have_attribute("title", "打开内置的 Firefox 浏览器")
+        held = []
+        self.page.route(f"**/api/v1{OPEN_ROW}/sample-018/open", lambda route: held.append(route))
+        self.row("018").get_by_role("button", name="上号").click()
+        waiting = self.row("018").get_by_role("button")
+        expect(waiting).to_have_text("正在打开…")
+        expect(waiting).to_have_attribute("title", "正在打开这个配置的浏览器")
+        self.assertTrue(waiting.evaluate("item => item.scrollWidth <= item.clientWidth"))
+        self.page.unroute(f"**/api/v1{OPEN_ROW}/sample-018/open")
+        held[0].fallback()
+        expect(self.row("018").get_by_role("button", name="上号")).to_be_enabled()
         if SHOTS:
             Path(SHOTS).mkdir(parents=True, exist_ok=True)
             self.page.screenshot(path=f"{SHOTS}/page.png", full_page=True)
