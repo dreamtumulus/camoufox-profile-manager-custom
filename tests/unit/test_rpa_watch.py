@@ -683,7 +683,9 @@ async def handed_over(onboarding):
     [
         ("https://claude.ai/oauth/authorize?code=true&state=9da1", True, False),
         ("https://claude.ai/oauth/authorize", True, False),
+        ("https://claude.com/cai/oauth/authorize?code=true&state=9da1", True, False),
         ("https://platform.claude.com/oauth/code/callback", False, True),
+        ("https://console.anthropic.com/oauth/code/callback", False, True),
         ("https://platform.claude.com/oauth/code/callback?code=x&state=y", False, True),
         # Not these.
         ("https://claude.ai/oauth/authorized", False, False),
@@ -695,8 +697,8 @@ async def handed_over(onboarding):
     ],
 )
 def test_where_a_link_is_authorized_and_where_its_code_is_shown(url, authorize, callback):
-    assert watch.at(url, *watch.AUTHORIZE) is authorize
-    assert watch.at(url, *watch.CALLBACK) is callback
+    assert watch.at_any(url, watch.AUTHORIZE) is authorize
+    assert watch.at_any(url, watch.CALLBACK) is callback
 
 
 @pytest.mark.parametrize(
@@ -1274,3 +1276,25 @@ async def test_there_is_one_for_an_installation_and_it_stops_with_the_applicatio
     await asyncio.sleep(0.02)
 
     assert onboarding.watches == {} and watching.round.done()
+
+
+def test_a_link_tab_passing_sign_in_does_not_start_a_round():
+    """The auth link's own tab may go through /login; that is not a new passage."""
+
+    class Context:
+        pages: list = []
+
+        def on(self, *args) -> None: ...
+
+    passages: list = []
+    watching = watch.Watch("p", "e", Context(), [], None, lambda item: passages.append(item))
+    tab = watch.LinkTab(page=object(), target=GATEWAY, order_id=1, order_no="n", state=None)
+    watching.links["iwz"] = tab
+    watching._note(tab.page, LOGIN)
+    watching._note(tab.page, ONBOARDING)
+    assert passages == []
+
+    other = object()
+    watching._note(other, LOGIN)
+    watching._note(other, ONBOARDING)
+    assert passages == [watching]

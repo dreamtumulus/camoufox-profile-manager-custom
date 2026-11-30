@@ -40,7 +40,7 @@ const system = (code: string, values: Partial<RpaSystem> = {}): RpaSystem => ({ 
 const gateway = system('gw')
 const withParams = system('np', {
   params: [
-    { key: 'node', label: 'Exit node', type: 'select', required: true, options: ['a'], hint: null },
+    { key: 'node', label: 'Exit node', type: 'select', required: true, options: [{ value: 'a', label: 'a' }], hint: null },
     { key: 'note', label: 'Notes', type: 'text', required: false, options: null, hint: null },
   ],
 })

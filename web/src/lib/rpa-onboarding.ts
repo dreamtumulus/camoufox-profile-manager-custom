@@ -6,14 +6,24 @@
  */
 
 /** A parameter a system needs filled in before an account can be onboarded to it. */
+export interface SystemOption {
+  value: string
+  label: string
+  /** For a group: the node it belongs to. */
+  node?: string | null
+  /** For an organization: the node/group preselected for it. */
+  default_node?: string | null
+  default_group?: string | null
+}
+
 export interface SystemParam {
   key: string
   /** The platform's own title for it, or the key: shown as given, not translated. */
   label: string
   type: 'text' | 'number' | 'select'
   required: boolean
-  /** For a select. */
-  options: string[] | null
+  /** For a select: live choices from the platform. */
+  options: SystemOption[] | null
   /** The platform's own description of it. */
   hint: string | null
 }

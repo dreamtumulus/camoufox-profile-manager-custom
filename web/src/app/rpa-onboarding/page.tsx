@@ -86,7 +86,9 @@ export default function RpaOnboardingPage() {
       setSystems(answer.systems)
       setProblem(answer.problem)
       setPicked(new Set(answer.systems.filter(system => system.picked).map(system => system.code)))
-      setValues(Object.fromEntries(answer.systems.map(system => [system.code, system.values])))
+      const loaded = Object.fromEntries(answer.systems.map(system => [system.code, system.values]))
+      valuesRef.current = loaded
+      setValues(loaded)
       // Keep the open panel when its system is still there; else open the first the platform has open.
       setOpen(current => (current && answer.systems.some(system => system.code === current) ? current : defaultOpen(answer.systems)))
     } catch {
@@ -356,7 +358,10 @@ export default function RpaOnboardingPage() {
           // Opening one closes the other; pressing the open one closes it.
           onToggle={system => setOpen(open === system ? null : system)}
           onParam={(system, key, value) => {
-            const next = { ...values, [system]: { ...values[system], [key]: value } }
+            // Use the ref: one change may set organization, node and group in
+            // the same event; the state captured by this closure is stale.
+            const current = valuesRef.current
+            const next = { ...current, [system]: { ...current[system], [key]: value } }
             valuesRef.current = next
             setValues(next)
           }}

@@ -879,7 +879,7 @@ listed when all of these hold on the platform:
 | --- | --- |
 | `version` | The version that has the two flows. |
 | `open` | The platform has the system open now: its session, for that version, is `ready`, `busy` or `recovering`. |
-| `params` | What `get_auth_link` asks for, as fields a form can show: `key`, `label` and `hint` in the platform's own words, `type` (`text`, `number` or `select`), `required`, and `options` for a `select`. |
+| `params` | What `get_auth_link` asks for, as fields a form can show: `key`, `label` and `hint` in the platform's own words, `type` (`text`, `number` or `select`), `required`, and `options` for a `select`. Each option is `{value, label, node?, default_node?, default_group?}`: a live value/label from the platform, with the node a group belongs to and the node/group an organization preselects. The page renders organization → node → IP group as dependent selects. |
 | `params_supported` | `false` when the flow asks for something a form cannot show yet (an object, a list, a yes-or-no, a secret); such a system is not to be onboarded to from here. |
 | `picked`, `values` | What this installation keeps for the system. |
 

@@ -300,7 +300,8 @@ def test_text_numbers_and_fixed_choices_become_fields():
     assert supported is True
     assert fields == [
         {"key": "node", "label": "Exit node", "type": "select", "required": True,
-         "options": ["worker-01", "worker-02"], "hint": None},
+         "options": [{"value": "worker-01", "label": "worker-01"},
+                     {"value": "worker-02", "label": "worker-02"}], "hint": None},
         {"key": "limit", "label": "limit", "type": "number", "required": False,
          "options": None, "hint": "Leave empty for the default"},
         {"key": "ratio", "label": "ratio", "type": "number", "required": False,
@@ -857,3 +858,47 @@ async def test_an_orders_states_are_the_codes_to_keep(store):
 
     assert store.orders("p18")[0]["email"] == "user18@example.com"
     assert store.orders("p18")[0]["reason"] == "why"
+
+
+def test_live_options_are_value_label_objects_with_dependent_hints():
+    schema = {
+        "type": "object",
+        "required": ["org", "node"],
+        "properties": {
+            "org": {"type": "string", "title": "Organization"},
+            "node": {"type": "string", "title": "Node"},
+            "group": {"type": "string", "title": "IP group"},
+        },
+    }
+    live = {
+        "org": [
+            {
+                "value": "org-1",
+                "label": "普通04 team",
+                "default_node": "worker-01",
+                "default_group": "any",
+            }
+        ],
+        "node": [{"value": "worker-01", "label": "worker-01 · 在线"}],
+        "group": [{"value": "any", "label": "任意分组 · 空闲代理 36", "node": "worker-01"}],
+    }
+
+    fields, supported = platform.params_of(schema, live)
+
+    assert supported is True
+    assert fields[0] == {
+        "key": "org",
+        "label": "Organization",
+        "type": "select",
+        "required": True,
+        "options": [
+            {
+                "value": "org-1",
+                "label": "普通04 team",
+                "default_node": "worker-01",
+                "default_group": "any",
+            }
+        ],
+        "hint": None,
+    }
+    assert fields[2]["options"][0]["node"] == "worker-01"

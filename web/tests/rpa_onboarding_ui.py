@@ -114,7 +114,7 @@ def param(key, label, kind="text", **values):
 
 GATEWAY = system("iwz", "ClaudeGateway")
 ONEDAY = system("oneday", "1DayAPI", params=[
-    param("node", "Exit node", "select", required=True, options=["worker-01", "worker-02"]),
+    param("node", "Exit node", "select", required=True, options=[{"value": "worker-01", "label": "worker-01"}, {"value": "worker-02", "label": "worker-02"}]),
     param("concurrency", "Concurrency limit", "number", hint="Leave empty for the platform default."),
     param("note", "Notes"),
 ])

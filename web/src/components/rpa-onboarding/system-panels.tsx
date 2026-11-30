@@ -131,17 +131,57 @@ export function SystemPanels({
                 {system.params.length > 0 && (
                   <>
                     <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                      {system.params.map(param => (
-                        <ParamField
-                          key={param.key}
-                          param={param}
-                          value={values[system.code]?.[param.key] ?? ''}
-                          onChange={value => onParam(system.code, param.key, value)}
-                          onSave={() => onParamSave(system.code)}
-                        />
-                      ))}
+                      {system.params.map(param => {
+                        const current = values[system.code] ?? {}
+                        const node = current.node ?? ''
+                        const shown =
+                          param.key === 'group' && param.options
+                            ? {
+                                ...param,
+                                options: param.options.filter(option => !node || !option.node || option.node === node),
+                                hint: null,
+                              }
+                            : system.code === 'onedayapi'
+                              ? { ...param, hint: null }
+                              : param
+                        return (
+                          <ParamField
+                            key={param.key}
+                            param={shown}
+                            value={current[param.key] ?? ''}
+                            onChange={value => {
+                              onParam(system.code, param.key, value)
+                              if (param.type === 'select') {
+                                const has = (key: string) => system.params.some(item => item.key === key)
+                                if (param.key === 'org') {
+                                  const org = param.options?.find(option => option.value === value)
+                                  if (org?.default_node && has('node')) {
+                                    onParam(system.code, 'node', org.default_node)
+                                  }
+                                  if (org?.default_group != null && has('group')) {
+                                    onParam(system.code, 'group', org.default_group)
+                                  }
+                                }
+                                if (param.key === 'node' && has('group')) {
+                                  const group = system.params
+                                    .find(item => item.key === 'group')
+                                    ?.options?.find(option => option.node === value)
+                                  onParam(system.code, 'group', group?.value ?? '')
+                                }
+                                // Save after all the dependent values are set.
+                                onParamSave(system.code)
+                              }
+                            }}
+                            onSave={() => {
+                              if (param.type !== 'select') onParamSave(system.code)
+                            }}
+                          />
+                        )
+                      })}
                     </div>
-                    <p className="mt-2 text-[11px] text-ink-dim">{t('Kept on this computer as you fill it in, and used for every onboarding to this system. Fields marked * are required.')}</p>
+                    {system.code !== 'onedayapi' && (
+                      <p className="mt-2 text-[11px] text-ink-dim">{t('Kept on this computer as you fill it in, and used for every onboarding to this system. Fields marked * are required.')}</p>
+                    )}
                   </>
                 )}
                 {system.params.length === 0 && system.params_supported && (
@@ -191,7 +231,9 @@ function ParamField({ param, value, onChange, onSave }: { param: SystemParam; va
           }}
         >
           <option value="">{t('Choose…')}</option>
-          {(param.options ?? []).map(option => <option key={option} value={option}>{option}</option>)}
+          {(param.options ?? []).map(option => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
         </select>
       ) : (
         <input

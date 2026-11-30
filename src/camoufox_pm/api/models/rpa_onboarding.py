@@ -41,6 +41,16 @@ class ConnectionSavedData(BaseModel):
     replaced: bool = Field(..., description="Another address or key was saved before")
 
 
+class SystemOption(BaseModel):
+    """One live choice for a parameter; extra fields guide dependent selects."""
+
+    value: str
+    label: str
+    node: str | None = Field(default=None, description="The node a group belongs to")
+    default_node: str | None = Field(default=None, description="Node preselected by this org")
+    default_group: str | None = Field(default=None, description="Group preselected by this org")
+
+
 class SystemParam(BaseModel):
     """A parameter a system asks for, as a field a form can show."""
 
@@ -48,7 +58,7 @@ class SystemParam(BaseModel):
     label: str = Field(..., description="The platform's own title for it, or the key")
     type: Literal["text", "number", "select"]
     required: bool
-    options: list[str] | None = Field(default=None, description="For a select")
+    options: list[SystemOption] | None = Field(default=None, description="For a select")
     hint: str | None = Field(default=None, description="The platform's own description of it")
 
 

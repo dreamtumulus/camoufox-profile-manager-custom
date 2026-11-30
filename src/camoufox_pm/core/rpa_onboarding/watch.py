@@ -47,8 +47,13 @@ from .store import RpaStore
 SITE = "claude.ai"
 LOGIN, ONBOARDING = "/login", "/onboarding"
 #: Step three: where a link is authorized, and where its code is then shown.
-AUTHORIZE = (SITE, "/oauth/authorize")
-CALLBACK = ("platform.claude.com", "/oauth/code/callback")
+#: Links may be authorized on claude.ai or claude.com; callbacks land on either
+#: of these hosts. A set, not one address: 1DayAPI uses claude.com.
+AUTHORIZE = ((SITE, "/oauth/authorize"), ("claude.com", "/cai/oauth/authorize"))
+CALLBACK = (
+    ("platform.claude.com", "/oauth/code/callback"),
+    ("console.anthropic.com", "/oauth/code/callback"),
+)
 #: While the platform says another order is ahead: how often to ask again, and for how long.
 RETRY_EVERY = 5.0
 QUEUE_FOR = 600.0
@@ -123,6 +128,11 @@ def at(url: str, host: str, path: str) -> bool:
     if parts.scheme != "https" or (named[4:] if named.startswith("www.") else named) != host:
         return False
     return parts.path == path or parts.path.startswith(path + "/")
+
+
+def at_any(url: str, places: tuple[tuple[str, str], ...]) -> bool:
+    """Whether an address is any of these places."""
+    return any(at(url, host, path) for host, path in places)
 
 
 def place(url: str) -> Literal["login", "onboarding"] | None:
@@ -215,6 +225,10 @@ class Watch:
             self._note(page, getattr(frame, "url", ""))
 
     def _note(self, page: Any, url: str, started: bool = False) -> None:
+        # A link tab may pass through claude.ai/login on its way to the
+        # authorize page; that is not a new sign-in → onboarding passage.
+        if any(page is tab.page for tab in self.links.values()):
+            return
         where = place(url)
         if where == "login":
             self._from_login.add(page)
@@ -465,9 +479,9 @@ class Onboarding:
     def _link_at(self, watching: Watch, tab: LinkTab, url: str) -> None:
         if not self._current(watching, tab) or tab.settled:
             return
-        if at(url, *AUTHORIZE):
+        if at_any(url, AUTHORIZE):
             tab.authorized = True
-        elif at(url, *CALLBACK) and tab.authorized:
+        elif at_any(url, CALLBACK) and tab.authorized:
             progress = watching.progress.get(tab.target.code)
             if progress is None:
                 return

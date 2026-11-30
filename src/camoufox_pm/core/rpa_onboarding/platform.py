@@ -175,12 +175,29 @@ def _one_type(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
-def params_of(schema: Any) -> tuple[list[dict[str, Any]], bool]:
+def _options(raw: Any) -> list[dict[str, Any]] | None:
+    """Live choices from the platform, as value/label objects; None when unusable."""
+    if not isinstance(raw, list):
+        return None
+    found: list[dict[str, Any]] = []
+    for item in raw:
+        if isinstance(item, str):
+            item = {"value": item, "label": item}
+        if not isinstance(item, dict):
+            continue
+        value, label = item.get("value"), item.get("label")
+        if not isinstance(value, str) or not isinstance(label, str):
+            continue
+        found.append({key: entry for key, entry in item.items() if isinstance(entry, str)})
+    return found or None
+
+
+def params_of(schema: Any, live: Any = None) -> tuple[list[dict[str, Any]], bool]:
     """The parameters a flow asks for, as fields a form can show, and whether all could be.
 
-    Text, numbers, and a choice among fixed strings can be shown. Anything
-    else (an object, a list, a yes-or-no, a secret) cannot yet: the second
-    value is then False, and the system is not to be onboarded to with
+    Text, numbers, fixed enums, and live choices from the platform can be shown.
+    Anything else (an object, a list, a yes-or-no, a secret) cannot yet: the
+    second value is then False, and the system is not to be onboarded to with
     parameters missing.
     """
     if schema is None:
@@ -189,12 +206,17 @@ def params_of(schema: Any) -> tuple[list[dict[str, Any]], bool]:
         return [], False
     named = schema.get("required")
     required: list[Any] = named if isinstance(named, list) else []
+    choices = live if isinstance(live, dict) else {}
     fields, supported = [], True
     for key, raw in schema.get("properties", {}).items():
         field = _one_type(raw) if isinstance(raw, dict) else {}
-        options = field.get("enum")
-        if isinstance(options, list) and options and all(isinstance(item, str) for item in options):
+        enum = field.get("enum")
+        options = _options(choices.get(key))
+        if options is not None:
             kind = "select"
+        elif isinstance(enum, list) and enum and all(isinstance(item, str) for item in enum):
+            kind = "select"
+            options = [{"value": item, "label": item} for item in enum]
         elif field.get("type") == "string":
             kind, options = "text", None
         elif field.get("type") in {"integer", "number"}:
@@ -275,7 +297,9 @@ async def read_systems(url: str, key: str) -> list[dict[str, Any]]:
             )
         )
     for item, detail in zip(found, details, strict=True):
-        item["params"], item["params_supported"] = params_of(detail.get("input_schema"))
+        item["params"], item["params_supported"] = params_of(
+            detail.get("input_schema"), detail.get("options")
+        )
         item["order_apply"] = _order_apply(detail.get("order"))
     return found
 
