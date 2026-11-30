@@ -1701,7 +1701,6 @@
   "The built-in browser could not be started.": "内置的浏览器启动不了。",
   "The built-in browser could not be closed. Close its window by hand.": "内置的浏览器关不掉，请手动关闭它的窗口。",
   "Opening this profile’s browser": "正在打开这个配置的浏览器",
-  "Onboard opens the profile’s browser on claude.ai and, once it goes from sign-in to onboarding, opens each system’s authorize link in a new tab. The steps after that are not built, so there are no onboarding records yet.": "「上号」会打开这个配置的浏览器并进入 claude.ai；浏览器从登录页进入 onboarding 后，在新标签页里打开各系统的授权链接。之后的步骤还没有做，所以还没有操作记录。",
   "Waiting for sign-in…": "等待登录…",
   "Getting the authorize link…": "正在取授权链接…",
   "Queued…": "排队中…",
@@ -1714,5 +1713,10 @@
   "The order already has its result.": "这笔单已经有结果了。",
   "The platform’s link is not one that can be opened.": "平台给的链接打不开。",
   "The browser was closed.": "浏览器已经关闭。",
-  "The authorize link was not opened.": "授权链接没有打开。"
+  "The authorize link was not opened.": "授权链接没有打开。",
+  "Onboard opens the profile’s browser on claude.ai. Once it goes from sign-in to onboarding, each system’s authorize link is opened in a new tab; authorize there and press Copy code, and the account is created.": "「上号」会打开这个配置的浏览器并进入 claude.ai。浏览器从登录页进入 onboarding 后，在新标签页里打开各系统的授权链接；在那里授权并点「Copy code」，账号就会创建。",
+  "Waiting for Copy code…": "等待复制授权码…",
+  "Submitting the code…": "正在提交授权码…",
+  "The page shows no code for this link.": "页面上没有这条链接的授权码。",
+  "The account was not created.": "账号没有创建成功。"
 }

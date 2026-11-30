@@ -36,17 +36,55 @@ class Frame:
 
 
 class Tab(Listened):
-    """A tab: going somewhere changes its address and tells whoever listens."""
+    """A tab: going somewhere changes its address and tells whoever listens.
+
+    It also stands in for the page with the code on it: `shows` is the text
+    the page shows, and `press()` is someone pressing its Copy code button.
+    """
 
     def __init__(self, url="about:blank"):
         super().__init__()
         self.url = url
+        self.shows = ""
+        self.closed = False
+        self.listening = False
+        self.presses = 0
+        self._pressed = asyncio.Event()
 
     def go(self, url):
         self.url = url
+        # Another page: whatever was listening on the one before is gone with it.
+        self.listening, self.presses = False, 0
         self.fire("framenavigated", Frame(url))
 
-    def close(self):
+    def press(self):
+        """Someone presses Copy code. It is noticed only if something listens by then."""
+        if self.listening:
+            self.presses += 1
+            self._pressed.set()
+
+    async def evaluate(self, script):
+        if self.closed:
+            raise RuntimeError("Target page, context or browser has been closed")
+        if script == watch.LISTEN:
+            self.listening = True
+        elif script == watch.TAKEN:
+            self.presses = 0
+            self._pressed.clear()
+        elif script == watch.READ:
+            return self.shows
+        return None
+
+    async def wait_for_function(self, script, **_options):
+        assert script == watch.COPIED
+        while self.presses == 0:
+            if self.closed:
+                raise RuntimeError("Target page, context or browser has been closed")
+            await self._pressed.wait()
+
+    async def close(self):
+        self.closed = True
+        self._pressed.set()
         self.fire("close")
 
 
@@ -68,16 +106,20 @@ class Sessions:
     def __init__(self):
         self.active_sessions: dict = {}
         self.opened: list[tuple[str, str]] = []
+        self.tabs: list = []
         self.gone = False
 
     def run(self, profile_id, context):
         self.active_sessions[profile_id] = type("Session", (), {"context": context})()
 
-    async def open_page(self, profile_id, url):
+    async def open_tab(self, profile_id, url):
         if self.gone:
             return None
         self.opened.append((profile_id, url))
-        return "tab"
+        # A new tab of the profile's browser, on the link.
+        tab = self.active_sessions[profile_id].context.open(url)
+        self.tabs.append(tab)
+        return "tab", tab
 
 
 @pytest.fixture
@@ -557,6 +599,557 @@ async def test_pressing_again_keeps_what_is_known_and_takes_the_new_choice(onboa
     assert len(remote.orders) == 3
 
 
+async def test_pressing_again_while_a_system_is_being_asked_for_leaves_it_out(
+    onboarding, manager, remote, monkeypatch
+):
+    remote.add_system("oneday", "1DayAPI")
+    real = watch.platform.apply_order
+    asking, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow(*args, **kwargs):
+        asking.set()
+        await go_on.wait()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(watch.platform, "apply_order", slow)
+    tab = Tab(LOGIN)
+    watching, _context = start(onboarding, tab, targets=(GATEWAY, ONEDAY))
+    tab.go(ONBOARDING)
+    await asking.wait()
+
+    # Pressed again with iwz left out while its order is being asked for.
+    onboarding.watch("p18", "user18@example.com", [ONEDAY], OPERATOR)
+    go_on.set()
+    await done(watching)
+
+    oneday_order = list(remote.orders)[1]
+    # No tab is given iwz; oneday, which stayed, is gone through.
+    assert [url for _profile, url in manager.browser_sessions.opened] == [
+        remote.links[oneday_order]
+    ]
+    assert states(watching) == {"oneday": "opened"}
+
+
+# --- step three: the link's tab, from authorizing to the code handed over ----------
+
+CALLBACK = "https://platform.claude.com/oauth/code/callback"
+
+
+async def link_opened(onboarding, targets=(GATEWAY,)):
+    """Step two is done: the link is open in a tab of the row's browser. Returns that tab too."""
+    tab = Tab(LOGIN)
+    watching, _context = start(onboarding, tab, targets=targets)
+    tab.go(ONBOARDING)
+    await done(watching)
+    return watching, onboarding.manager.browser_sessions.tabs[-1]
+
+
+async def authorized(remote, link_tab, number=None):
+    """The person authorizes: the tab comes to the page that shows the code."""
+    number = number or list(remote.orders)[-1]
+    link_tab.shows = (
+        f"Authentication code\nPaste this into Claude Code:\n{remote.code_for(number)}\nCopy code"
+    )
+    link_tab.go(CALLBACK + "?code=x&state=y")
+    await asyncio.sleep(0.01)
+
+
+async def handed_over(onboarding):
+    """Let a code that is being handed over get to its end."""
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if not onboarding._submits:
+            return
+    raise AssertionError("the code was never handed over")
+
+
+@pytest.mark.parametrize(
+    ("url", "authorize", "callback"),
+    [
+        ("https://claude.ai/oauth/authorize?code=true&state=9da1", True, False),
+        ("https://claude.ai/oauth/authorize", True, False),
+        ("https://platform.claude.com/oauth/code/callback", False, True),
+        ("https://platform.claude.com/oauth/code/callback?code=x&state=y", False, True),
+        # Not these.
+        ("https://claude.ai/oauth/authorized", False, False),
+        ("https://platform.claude.com/oauth/code", False, False),
+        ("https://platform.claude.com.example.net/oauth/code/callback", False, False),
+        ("https://claude.ai/oauth/code/callback", False, False),
+        ("http://platform.claude.com/oauth/code/callback", False, False),
+        ("https://example.com/?next=https://platform.claude.com/oauth/code/callback", False, False),
+    ],
+)
+def test_where_a_link_is_authorized_and_where_its_code_is_shown(url, authorize, callback):
+    assert watch.at(url, *watch.AUTHORIZE) is authorize
+    assert watch.at(url, *watch.CALLBACK) is callback
+
+
+@pytest.mark.parametrize(
+    ("link", "state"),
+    [
+        (
+            "https://claude.ai/oauth/authorize?code=true&client_id=x&state=9da1e2&scope=a+b",
+            "9da1e2",
+        ),
+        ("https://claude.ai/oauth/authorize?state=9da1e2", "9da1e2"),
+        ("https://claude.ai/oauth/authorize?code=true", None),
+        ("https://claude.ai/oauth/authorize?state=", None),
+        ("not a link", None),
+    ],
+)
+def test_the_state_of_a_link_is_what_its_code_will_end_with(link, state):
+    assert watch.state_of(link) == state
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        (
+            "Authentication code\nPaste this into Claude Code:\n3sAb_Cd-E#9da1e2\nCopy code",
+            "3sAb_Cd-E#9da1e2",
+        ),
+        # The page may show the same code twice; it is one code.
+        ("3sAbCdE#9da1e2 and again 3sAbCdE#9da1e2", "3sAbCdE#9da1e2"),
+        ("  3sAbCdE#9da1e2  ", "3sAbCdE#9da1e2"),
+        # No code; another link's code; two different codes; a code with more after it.
+        ("Authentication code\nCopy code", None),
+        ("3sAbCdE#ffff00", None),
+        ("3sAbCdE#9da1e2 9zZz#9da1e2", None),
+        ("3sAbCdE#9da1e2extra", None),
+        ("#9da1e2", None),
+        ("", None),
+    ],
+)
+def test_the_code_is_read_from_what_the_page_shows_by_the_links_state(text, code):
+    assert watch.code_in(text, "9da1e2") == code
+
+
+def test_without_a_state_no_code_is_taken():
+    assert watch.code_in("3sAbCdE#9da1e2", None) is None
+    assert watch.code_in("3sAbCdE#9da1e2", "") is None
+
+
+async def test_copy_code_hands_the_code_over_and_the_tab_is_closed(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    (number,) = remote.orders
+    assert link_tab.url == remote.links[number]
+
+    await authorized(remote, link_tab)
+    assert states(watching) == {"iwz": "awaiting_copy"}
+    # Nothing is handed over until the button is pressed.
+    assert remote.code_requests == []
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    # The same order as the link's, the code beside it, and no task made of it.
+    assert remote.code_requests == [
+        {"params": {"code_state": remote.code_for(number)}, "mode": "sync", "order_no": number}
+    ]
+    assert states(watching) == {"iwz": "onboarded"}
+    assert link_tab.closed is True
+    # The tab on the onboarding page is left as it is.
+    assert [tab.closed for tab in watching.context.pages[:1]] == [False]
+
+
+async def test_a_created_account_is_onboarded_and_recorded(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    watching.name = "UK 18"
+    (number,) = remote.orders
+    await authorized(remote, link_tab)
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    store = RpaStore(manager.storage)
+    assert store.onboarded() == {("p18", "user18@example.com"): {"iwz"}}
+    (records, total, _left) = store.records(None)
+    assert total == 1
+    assert {
+        key: records[0][key]
+        for key in ("profile_name", "email", "system", "system_name", "order_no", "result")
+    } == {
+        "profile_name": "UK 18",
+        "email": "user18@example.com",
+        "system": "iwz",
+        "system_name": "ClaudeGateway",
+        "order_no": number,
+        "result": "done",
+    }
+    (order,) = store.orders("p18")
+    assert order["state"] == "succeeded"
+    audit = [
+        (e["actor_username"], e["action"], e["object_id"], e["result"])
+        for e in await manager.storage.list_audit()
+    ]
+    assert audit[0] == ("member", "submit_rpa_auth_code", "p18", "success")
+
+
+async def test_neither_the_code_nor_the_link_is_kept(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    (number,) = remote.orders
+    await authorized(remote, link_tab)
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    dump = "\n".join(manager.storage.db._connection.iterdump())
+    code = remote.code_for(number)
+    assert number in dump
+    assert code not in dump and code.split("#")[0] not in dump
+    assert remote.links[number] not in dump and rpa.state_of(number) not in dump
+    assert all(code not in str(progress) for progress in watching.progress.values())
+
+
+@pytest.mark.parametrize(
+    ("creates", "state", "reason", "message", "order", "record"),
+    [
+        ("failed", "failed", "rpa_create_failed", "该账号已存在", "create_failed", "failed"),
+        ("unknown", "unknown", None, "创建超时，结果未知", "unknown", "unknown"),
+    ],
+)
+async def test_an_account_that_was_not_created_is_recorded_and_its_tab_closed_too(
+    onboarding, manager, remote, creates, state, reason, message, order, record
+):
+    remote.creates = creates
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    said = watching.progress["iwz"]
+    assert (said.state, said.reason, said.message) == (state, reason, message)
+    assert link_tab.closed is True
+    store = RpaStore(manager.storage)
+    # Not onboarded: it can be gone through again.
+    assert store.onboarded() == {}
+    assert [row["result"] for row in store.records(None)[0]] == [record]
+    assert store.orders("p18")[0]["state"] == order
+    assert (await manager.storage.list_audit())[0]["result"] == "failure"
+
+
+async def test_a_result_that_is_unknown_does_not_keep_it_from_being_gone_through_again(
+    onboarding, manager, remote
+):
+    remote.creates = "unknown"
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    link_tab.press()
+    await handed_over(onboarding)
+    first = watching.context.pages[0]
+
+    first.go(LOGIN)
+    first.go(ONBOARDING)
+    await done(watching)
+
+    assert len(remote.orders) == 2
+    assert states(watching) == {"iwz": "opened"}
+
+
+async def test_a_refusal_short_of_a_result_leaves_the_tab_to_be_pressed_again(
+    onboarding, manager, remote
+):
+    watching, link_tab = await link_opened(onboarding)
+    (number,) = remote.orders
+    await authorized(remote, link_tab)
+    # The page shows a code that is this link's by its ending, and that the platform refuses.
+    link_tab.shows = f"wrongcode#{rpa.state_of(number)}"
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    said = watching.progress["iwz"]
+    assert (said.state, said.reason) == ("failed", "rpa_platform_refused")
+    assert said.message == "BUSINESS_REJECTED: 授权码与当前授权链接不匹配"
+    assert link_tab.closed is False
+    store = RpaStore(manager.storage)
+    assert store.records(None)[1] == 0 and store.onboarded() == {}
+    assert store.orders("p18")[0]["state"] == "opened"
+
+    # Pressed again with the right code on the page, it goes through.
+    link_tab.shows = remote.code_for(number)
+    link_tab.press()
+    await handed_over(onboarding)
+    assert states(watching) == {"iwz": "onboarded"}
+    assert link_tab.closed is True and len(remote.code_requests) == 2
+
+
+@pytest.mark.parametrize(
+    "shows",
+    ["Authentication code\nCopy code", "3sAbCdE#another-links-state", ""],
+)
+async def test_a_page_without_this_links_code_hands_nothing_over(
+    onboarding, manager, remote, shows
+):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    link_tab.shows = shows
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert remote.code_requests == []
+    assert watching.progress["iwz"].reason == "rpa_code_not_found"
+    assert link_tab.closed is False
+
+
+async def test_pressing_more_than_once_hands_the_code_over_once(
+    onboarding, manager, remote, monkeypatch
+):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    slow = watch.platform.submit_auth_code
+
+    async def held(*arguments):
+        await asyncio.sleep(0.05)
+        return await slow(*arguments)
+
+    monkeypatch.setattr(watch.platform, "submit_auth_code", held)
+
+    link_tab.press()
+    await asyncio.sleep(0.02)
+    assert states(watching) == {"iwz": "submitting"}
+    link_tab.press()
+    link_tab.press()
+    await handed_over(onboarding)
+    # After the result, the tab is closed and no press can count.
+    link_tab.press()
+    await asyncio.sleep(0.03)
+
+    assert len(remote.code_requests) == 1
+    assert RpaStore(manager.storage).records(None)[1] == 1
+
+
+async def test_the_tab_has_to_have_been_on_the_authorize_page(
+    onboarding, manager, remote, monkeypatch
+):
+    # A link that opens somewhere else, so that the tab was never on the authorize page.
+    async def elsewhere(*_arguments):
+        return "link", "https://example.com/start?state=9da1"
+
+    monkeypatch.setattr(watch.platform, "get_auth_link", elsewhere)
+    watching, link_tab = await link_opened(onboarding)
+
+    link_tab.shows = "3sAbCdE#9da1"
+    link_tab.go(CALLBACK)
+    await asyncio.sleep(0.02)
+    link_tab.press()
+    await asyncio.sleep(0.03)
+
+    assert states(watching) == {"iwz": "opened"}
+    assert link_tab.listening is False and remote.code_requests == []
+
+    # Once it has been there, the same arrival counts.
+    link_tab.go("https://claude.ai/oauth/authorize?state=9da1")
+    link_tab.go(CALLBACK)
+    await asyncio.sleep(0.02)
+    assert states(watching) == {"iwz": "awaiting_copy"}
+
+
+async def test_only_the_tab_the_link_was_opened_in_is_watched_for_the_code(
+    onboarding, manager, remote
+):
+    watching, link_tab = await link_opened(onboarding)
+    (number,) = remote.orders
+
+    # The person opens the link by hand in another tab, and gets a code there.
+    other = watching.context.open(remote.links[number])
+    other.shows = remote.code_for(number)
+    other.go(CALLBACK)
+    await asyncio.sleep(0.02)
+    other.press()
+    await asyncio.sleep(0.03)
+
+    assert other.listening is False and remote.code_requests == []
+    assert states(watching) == {"iwz": "opened"}
+
+
+async def test_other_addresses_between_authorizing_and_the_code_do_not_break_it(
+    onboarding, manager, remote
+):
+    watching, link_tab = await link_opened(onboarding)
+
+    link_tab.go("https://claude.ai/login?returnTo=%2Foauth%2Fauthorize")
+    link_tab.go("https://claude.ai/oauth/authorize?state=x")
+    await authorized(remote, link_tab)
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert states(watching) == {"iwz": "onboarded"}
+
+
+async def test_the_code_page_loaded_again_is_listened_to_again(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    assert link_tab.listening is True
+
+    # Loaded again: what listened on the page before is gone with it.
+    await authorized(remote, link_tab)
+    assert link_tab.listening is True
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert states(watching) == {"iwz": "onboarded"} and len(remote.code_requests) == 1
+
+
+async def test_a_later_link_takes_the_earlier_ones_place(onboarding, manager, remote):
+    watching, first_link = await link_opened(onboarding)
+    first_number = list(remote.orders)[0]
+    row_tab = watching.context.pages[0]
+
+    row_tab.go(LOGIN)
+    row_tab.go(ONBOARDING)
+    await done(watching)
+    second_link = manager.browser_sessions.tabs[-1]
+    second_number = list(remote.orders)[1]
+
+    # The first link's code would be refused by the platform: its tab is no longer watched.
+    await authorized(remote, first_link, first_number)
+    first_link.press()
+    await asyncio.sleep(0.03)
+    assert remote.code_requests == [] and first_link.closed is False
+
+    await authorized(remote, second_link, second_number)
+    second_link.press()
+    await handed_over(onboarding)
+    assert [body["order_no"] for body in remote.code_requests] == [second_number]
+    assert states(watching) == {"iwz": "onboarded"}
+
+
+async def test_a_system_left_out_by_a_later_press_still_hands_over_its_open_links_code(
+    onboarding, manager, remote
+):
+    remote.add_system("oneday", "1DayAPI")
+    watching, _last = await link_opened(onboarding, targets=(GATEWAY, ONEDAY))
+    gateway_tab, _oneday_tab = manager.browser_sessions.tabs
+    gateway_order = list(remote.orders)[0]
+
+    # Pressed again with iwz left out. Its link is already open: that link's
+    # code is still this order's, so it is watched on and its result recorded.
+    onboarding.watch("p18", "user18@example.com", [ONEDAY], OPERATOR)
+
+    await authorized(remote, gateway_tab, gateway_order)
+    gateway_tab.press()
+    await handed_over(onboarding)
+
+    assert [body["order_no"] for body in remote.code_requests] == [gateway_order]
+    assert RpaStore(manager.storage).onboarded() == {("p18", "user18@example.com"): {"iwz"}}
+    assert states(watching)["iwz"] == "onboarded"
+
+
+async def test_each_systems_code_goes_with_its_own_order(onboarding, manager, remote):
+    remote.add_system("oneday", "1DayAPI")
+    watching, _last = await link_opened(onboarding, targets=(GATEWAY, ONEDAY))
+    gateway_tab, oneday_tab = manager.browser_sessions.tabs
+    gateway_order, oneday_order = remote.orders
+
+    # Authorized in the other order than they were opened in.
+    await authorized(remote, oneday_tab, oneday_order)
+    oneday_tab.press()
+    await handed_over(onboarding)
+    assert states(watching) == {"iwz": "opened", "oneday": "onboarded"}
+
+    await authorized(remote, gateway_tab, gateway_order)
+    gateway_tab.press()
+    await handed_over(onboarding)
+
+    assert [(body["order_no"], body["params"]["code_state"]) for body in remote.code_requests] == [
+        (oneday_order, remote.code_for(oneday_order)),
+        (gateway_order, remote.code_for(gateway_order)),
+    ]
+    assert RpaStore(manager.storage).onboarded() == {
+        ("p18", "user18@example.com"): {"iwz", "oneday"}
+    }
+
+
+@pytest.mark.parametrize(
+    ("order_status", "state", "closed"),
+    [
+        # Handed to the system and no result: the account may exist.
+        ("maybe_committed", "unknown", True),
+        # Still being handled: nothing was created, press again.
+        ("processing", "failed", False),
+    ],
+)
+async def test_a_page_error_on_the_platform_is_judged_by_where_the_order_stands(
+    onboarding, manager, remote, order_status, state, closed
+):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    remote.refuse_code = (502, "FLOW_STEP_FAILED", "页面操作出错")
+    remote.committed = order_status == "maybe_committed"
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert states(watching) == {"iwz": state}
+    assert link_tab.closed is closed
+    assert RpaStore(manager.storage).records(None)[1] == (1 if closed else 0)
+    if not closed:
+        assert watching.progress["iwz"].message == "FLOW_STEP_FAILED: 页面操作出错"
+
+
+async def test_a_code_refused_outright_is_not_looked_up(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    remote.refuse_code = (409, "BUSINESS_REJECTED", "该单号的提交正在处理中")
+    asked = len(remote.asked)
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert [method for method, _url, _key in remote.asked[asked:]] == ["POST"]
+    assert link_tab.closed is False
+
+
+@pytest.mark.parametrize(
+    ("break_it", "reason"),
+    [
+        (lambda remote: setattr(remote, "down", True), "rpa_unavailable"),
+        (lambda remote: remote.disabled.add(KEY), "rpa_key_refused"),
+    ],
+)
+async def test_a_platform_that_cannot_take_the_code_leaves_the_tab_open(
+    onboarding, manager, remote, break_it, reason
+):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    break_it(remote)
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert (watching.progress["iwz"].state, watching.progress["iwz"].reason) == ("failed", reason)
+    assert link_tab.closed is False
+    assert RpaStore(manager.storage).records(None)[1] == 0
+
+
+async def test_a_code_tab_closed_by_hand_is_no_longer_waited_on(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+
+    await link_tab.close()
+    await asyncio.sleep(0.03)
+
+    assert watching.links["iwz"].waiter.done()
+    assert remote.code_requests == []
+
+
+async def test_an_account_onboarded_is_passed_over_from_then_on(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    link_tab.press()
+    await handed_over(onboarding)
+    row_tab = watching.context.pages[0]
+
+    row_tab.go(LOGIN)
+    row_tab.go(ONBOARDING)
+    await done(watching)
+
+    assert len(remote.orders) == 1 and states(watching) == {"iwz": "onboarded"}
+
+
 # --- when the browser goes -------------------------------------------------------
 
 
@@ -609,11 +1202,25 @@ async def test_a_browser_started_anew_is_watched_afresh(onboarding, manager, rem
     assert onboarding.progress() == {}
 
 
+async def test_a_closed_browser_ends_the_waiting_for_a_code(onboarding, manager, remote):
+    watching, link_tab = await link_opened(onboarding)
+    await authorized(remote, link_tab)
+    waiter = watching.links["iwz"].waiter
+
+    watching.context.fire("close")
+    await asyncio.sleep(0.02)
+
+    assert waiter.done() and watching.links == {}
+    link_tab.press()
+    await asyncio.sleep(0.03)
+    assert remote.code_requests == []
+
+
 async def test_a_closed_tab_is_forgotten(onboarding, remote):
     tab = Tab(LOGIN)
     watching, _context = start(onboarding, tab)
 
-    tab.close()
+    await tab.close()
 
     assert watching._tabs == set() and watching._from_login == set()
 

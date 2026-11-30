@@ -616,6 +616,72 @@ async def test_what_does_not_answer_like_the_platform_gives_no_order(remote, ans
     assert error.value.code == "rpa_response_invalid"
 
 
+async def code_ready(remote):
+    """An order with its link taken, and the code the sign-in site would show for it."""
+    number = await platform.apply_order(URL, KEY, {"system": "iwz", "kind": "account"})
+    await platform.get_auth_link(URL, KEY, "iwz", "v1", number, {})
+    return number, remote.code_for(number)
+
+
+async def test_the_code_is_handed_over_with_the_orders_number(remote):
+    number, code = await code_ready(remote)
+
+    assert await platform.submit_auth_code(URL, KEY, "iwz", "v1", number, code) == (
+        "succeeded",
+        None,
+    )
+    assert remote.code_requests == [
+        {"params": {"code_state": code}, "mode": "sync", "order_no": number}
+    ]
+    assert httpx.URL(remote.asked[-1][1]).path == (
+        "/api/systems/iwz/versions/v1/flows/submit_auth_code/execute"
+    )
+    # In the body, never in the address.
+    assert all(code not in url for _method, url, _key in remote.asked)
+
+
+@pytest.mark.parametrize(
+    ("creates", "came"),
+    [("failed", ("failed", "该账号已存在")), ("unknown", ("unknown", "创建超时，结果未知"))],
+)
+async def test_an_account_not_created_comes_back_with_why(remote, creates, came):
+    number, code = await code_ready(remote)
+    remote.creates = creates
+
+    assert await platform.submit_auth_code(URL, KEY, "iwz", "v1", number, code) == came
+
+
+async def test_a_code_that_is_not_the_links_is_refused_in_the_platforms_words(remote):
+    number, _code = await code_ready(remote)
+
+    with pytest.raises(platform.PlatformRefused) as error:
+        await platform.submit_auth_code(URL, KEY, "iwz", "v1", number, "wrong#state")
+
+    assert (error.value.platform_code, error.value.platform_status) == ("BUSINESS_REJECTED", 409)
+    assert str(error.value) == "授权码与当前授权链接不匹配"
+
+
+async def test_an_answer_without_a_result_is_not_taken_for_one(remote):
+    remote.answer = httpx.Response(200, json={"result": {"order_no": "X", "status": "queued"}})
+
+    with pytest.raises(OnboardingError) as error:
+        await platform.submit_auth_code(URL, KEY, "iwz", "v1", "X", "c#s")
+
+    assert error.value.code == "rpa_response_invalid"
+
+
+async def test_an_order_says_where_it_stands(remote):
+    number, code = await code_ready(remote)
+
+    assert await platform.read_order(URL, KEY, number) == "processing"
+    await platform.submit_auth_code(URL, KEY, "iwz", "v1", number, code)
+    assert await platform.read_order(URL, KEY, number) == "succeeded"
+    assert (remote.asked[-1][0], httpx.URL(remote.asked[-1][1]).path) == (
+        "GET",
+        f"/api/orders/{number}",
+    )
+
+
 @pytest.mark.parametrize(
     ("order", "apply"),
     [
@@ -659,3 +725,74 @@ def test_what_is_filled_in_is_sent_as_the_flow_takes_it(values, sent):
 def test_a_system_no_form_can_show_is_not_onboarded_to():
     assert platform.params_for({"params": [], "params_supported": False}, {}) is None
     assert platform.params_for({"params": [], "params_supported": True}, {"stray": "x"}) == {}
+
+
+# --- the table of orders -------------------------------------------------------
+
+
+async def test_orders_made_while_the_table_checked_its_states_are_carried_over(tmp_path):
+    """The table first held `state` to three values; the later steps have more."""
+    import sqlite3
+
+    from camoufox_pm.core.rpa_onboarding.store import initialize_tables
+
+    connection = sqlite3.connect(tmp_path / "old.db")
+    connection.row_factory = sqlite3.Row
+    connection.execute("""
+        CREATE TABLE rpa_onboarding_order (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TIMESTAMP NOT NULL,
+            updated_at TIMESTAMP NOT NULL,
+            profile_id TEXT NOT NULL,
+            email TEXT NOT NULL,
+            system TEXT NOT NULL,
+            order_no TEXT,
+            state TEXT NOT NULL CHECK (state IN ('fetching', 'opened', 'failed')),
+            reason TEXT
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX rpa_onboarding_order_profile ON rpa_onboarding_order (profile_id, id)"
+    )
+    connection.execute(
+        "INSERT INTO rpa_onboarding_order VALUES "
+        "(7, 't1', 't2', 'p18', 'user18@example.com', 'iwz', 'IWZ-ACC-1', 'opened', NULL)"
+    )
+    connection.commit()
+
+    initialize_tables(connection)
+    initialize_tables(connection)
+
+    (row,) = connection.execute("SELECT * FROM rpa_onboarding_order").fetchall()
+    assert dict(row) == {
+        "id": 7,
+        "created_at": "t1",
+        "updated_at": "t2",
+        "profile_id": "p18",
+        "email": "user18@example.com",
+        "system": "iwz",
+        "order_no": "IWZ-ACC-1",
+        "state": "opened",
+        "reason": None,
+    }
+    # The later states are taken, and the next id goes on from where it was.
+    connection.execute("UPDATE rpa_onboarding_order SET state = 'succeeded' WHERE id = 7")
+    cursor = connection.execute(
+        "INSERT INTO rpa_onboarding_order (created_at, updated_at, profile_id, email, system, "
+        "state) VALUES ('t', 't', 'p', 'e', 's', 'submitting')"
+    )
+    assert cursor.lastrowid == 8
+    names = {r[0] for r in connection.execute("SELECT name FROM sqlite_master")}
+    assert "rpa_onboarding_order_profile" in names and "rpa_onboarding_order_old" not in names
+    connection.close()
+
+
+async def test_an_orders_states_are_the_codes_to_keep(store):
+    order = store.add_order("p18", "User18@Example.com", "iwz", "IWZ-ACC-1")
+
+    for state in ("opened", "submitting", "succeeded", "create_failed", "unknown", "failed"):
+        store.set_order_state(order, state, "why" if state == "failed" else None)
+        assert store.orders("p18")[0]["state"] == state
+
+    assert store.orders("p18")[0]["email"] == "user18@example.com"
+    assert store.orders("p18")[0]["reason"] == "why"

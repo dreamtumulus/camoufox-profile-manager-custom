@@ -360,9 +360,9 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("main header")).to_have_count(0)
         note = self.page.get_by_test_id("rpa-sample-note")
         expect(note).to_have_text(
-            "Onboard opens the profile’s browser on claude.ai and, once it goes from sign-in to onboarding, "
-            "opens each system’s authorize link in a new tab. "
-            "The steps after that are not built, so there are no onboarding records yet."
+            "Onboard opens the profile’s browser on claude.ai. Once it goes from sign-in to onboarding, "
+            "each system’s authorize link is opened in a new tab; authorize there and press Copy code, "
+            "and the account is created."
         )
 
     def test_nothing_of_the_old_way_of_working_is_on_the_page(self):
@@ -1009,11 +1009,62 @@ class RpaOnboardingUI(DesktopUI):
         with self.page.expect_response(lambda response: response.url.endswith("/open")):
             self.onboard("018").click()
         expect(self.state_of("018")).to_have_text("Waiting for sign-in…")
+        # A link that is open is still on its way: its code is to be handed over.
         self.progress["sample-018"]["iwz"] = at("opened")
         expect(self.state_of("018")).to_have_text("Authorize link opened", timeout=6000)
         asked = len([call for call in self.asked() if call == ("GET", PROGRESS)])
         self.page.wait_for_timeout(2600)
+        self.assertGreater(len([call for call in self.asked() if call == ("GET", PROGRESS)]), asked)
+        # With a result, whichever it is, nothing follows by itself.
+        self.progress["sample-018"]["iwz"] = at("unknown", message="创建超时，结果未知")
+        expect(self.state_of("018")).to_have_text("Result unknown, to be verified", timeout=6000)
+        asked = len([call for call in self.asked() if call == ("GET", PROGRESS)])
+        self.page.wait_for_timeout(2600)
         self.assertEqual(len([call for call in self.asked() if call == ("GET", PROGRESS)]), asked)
+
+    def test_a_row_goes_on_from_its_link_to_its_account_being_created(self):
+        self.open()
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("018").click()
+        said = self.state_of("018")
+        for state, text in [("opened", "Authorize link opened"), ("awaiting_copy", "Waiting for Copy code…"), ("submitting", "Submitting the code…")]:
+            self.progress["sample-018"]["iwz"] = at(state, order_no="IWZ-ACC-20261130-000001")
+            expect(said).to_have_text(text, timeout=6000)
+        # The account is created: the server has the row onboarded, and a record of it.
+        self.progress["sample-018"]["iwz"] = at("onboarded", order_no="IWZ-ACC-20261130-000001")
+        self.rows["de9"][1]["onboarded"] = ["iwz"]
+        self.records.append({
+            "id": 256, "at": "2026-11-30T09:00:00Z", "profile_id": "sample-018", "profile_name": "德国住宅9-018",
+            "email": "jonas.weber@example.test", "system": "iwz", "system_name": "ClaudeGateway",
+            "order_no": "IWZ-ACC-20261130-000001", "result": "done",
+        })
+        expect(said).to_have_text("Already onboarded", timeout=6000)
+        self.assertEqual(said.evaluate("item => getComputedStyle(item).color"), "rgb(63, 185, 80)")
+        # The scope is read again by itself: the counts move, and the row has nothing left to onboard.
+        expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 2 to onboard · 2 onboarded", timeout=6000)
+        expect(self.onboard("018")).to_be_disabled()
+        expect(self.onboard("018")).to_have_attribute("title", "Already onboarded")
+        # The record is in the drawer when it is opened.
+        self.page.get_by_role("button", name="View onboarding records").click()
+        first = self.page.get_by_role("dialog", name="Onboarding records").locator("tbody tr").first
+        expect(first).to_contain_text("德国住宅9-018")
+        expect(first.get_by_test_id("rpa-record-order")).to_have_text("IWZ-ACC-20261130-000001")
+        expect(first).to_contain_text("Onboarded")
+
+    def test_an_account_that_was_not_created_says_what_the_system_said(self):
+        self.progress = {"sample-018": {"iwz": at("failed", "rpa_create_failed", "该账号已存在")},
+                         "sample-017": {"iwz": at("unknown", message="创建超时，结果未知")},
+                         "sample-016": {"iwz": at("failed", "rpa_code_not_found")}}
+        self.open()
+        # The system's own reason, as it gave it, in red.
+        expect(self.state_of("018")).to_have_text("该账号已存在")
+        self.assertEqual(self.state_of("018").evaluate("item => getComputedStyle(item).color"), "rgb(242, 85, 90)")
+        # To be verified in the system itself: a warning, and the row can be onboarded again.
+        expect(self.state_of("017")).to_have_text("Result unknown, to be verified")
+        self.assertEqual(self.state_of("017").evaluate("item => getComputedStyle(item).color"), self.page.locator("[data-testid=rpa-sample-note]").evaluate("item => getComputedStyle(item).color"))
+        expect(self.onboard("017")).to_be_enabled()
+        expect(self.onboard("018")).to_be_enabled()
+        expect(self.state_of("016")).to_have_text("The page shows no code for this link.")
 
     def test_a_system_that_failed_says_why_in_red(self):
         self.progress = {"sample-018": {"iwz": at("failed", "rpa_platform_refused", "SESSION_NOT_READY: 会话未启动")},
@@ -1385,6 +1436,9 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.state_of("018")).to_have_text("等待登录…")
         self.progress["sample-018"]["iwz"] = at("opened")
         expect(self.state_of("018")).to_have_text("授权链接已打开", timeout=6000)
+        for state, text in [("awaiting_copy", "等待复制授权码…"), ("submitting", "正在提交授权码…"), ("unknown", "结果未知，待核对")]:
+            self.progress["sample-018"]["iwz"] = at(state)
+            expect(self.state_of("018")).to_have_text(text, timeout=6000)
         self.progress = {"sample-017": {"iwz": at("failed", "rpa_queue_timeout")}}
         self.block().get_by_role("button", name="刷新").click()
         expect(self.state_of("017")).to_have_text("排队超过 10 分钟。")

@@ -1,29 +1,40 @@
-"""Onboarding, step two: when a row's browser goes from sign-in to onboarding, open the authorize link.
+"""Onboarding a row, from its browser reaching onboarding to its account being created.
 
 Pressing Onboard on a row opens the row's own browser (step one) and has it
-watched from here. The watching reads the address of every tab of that
-browser and nothing else of a page. When one tab that was on claude.ai/login
-comes to claude.ai/onboarding, the systems that press was for are gone
-through in order, one after the other:
+watched from here. The watching reads addresses, and at one point the text of
+one page; it presses and fills in nothing.
+
+Step two. When one tab that was on claude.ai/login comes to
+claude.ai/onboarding, the systems that press was for are gone through in
+order, one after the other:
 
 1. an order number is asked of the RPA platform;
 2. the system's authorize link is asked for with that number, again every few
    seconds while the platform says another order is ahead;
 3. the link is opened in a new tab of the same browser.
 
-A system that fails says why and the next one is gone on with. The watching
-does not end with a round: every later passage from sign-in to onboarding
-starts another, with new order numbers. It ends when the browser does.
+A system that fails says why and the next one is gone on with. Every later
+passage from sign-in to onboarding starts another round, with new order
+numbers.
 
-The link is a one-time credential. It goes from the platform's answer to the
-browser and is kept nowhere: not in the table of orders, not in a log.
+Step three. The tab a link was opened in is watched on. When it has been on
+claude.ai/oauth/authorize and comes to platform.claude.com/oauth/code/callback,
+a press of that page's Copy code button is waited for. Then the code the page
+shows is handed to the platform with the order's number. Once the platform has
+a result, whichever it is, a record is written and the tab is closed; created,
+the account is onboarded to that system. A refusal short of a result leaves
+the tab open, to be pressed again.
+
+The link and the code are credentials. Each goes from where it came to where
+it is used and is kept nowhere: not in the table of orders, not in a log.
 """
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from loguru import logger
 
@@ -32,14 +43,47 @@ from . import platform
 from .scope import account_of
 from .store import RpaStore
 
-#: The site whose address is watched, and the two places on it that matter.
+#: Step two: the site whose sign-in is watched, and the two places on it that matter.
 SITE = "claude.ai"
 LOGIN, ONBOARDING = "/login", "/onboarding"
+#: Step three: where a link is authorized, and where its code is then shown.
+AUTHORIZE = (SITE, "/oauth/authorize")
+CALLBACK = ("platform.claude.com", "/oauth/code/callback")
 #: While the platform says another order is ahead: how often to ask again, and for how long.
 RETRY_EVERY = 5.0
 QUEUE_FOR = 600.0
 
-State = Literal["waiting", "applying", "fetching", "queued", "opened", "failed"]
+# Run in the watched tab, apart from the page's own scripts, which see none of
+# it. LISTEN counts presses of the button that reads "Copy code"; it listens on
+# the document, so it does not matter when the button is drawn. It changes
+# nothing of the page. COPIED says whether one was counted; TAKEN starts the
+# count again; READ is the text the page shows.
+LISTEN = """() => { if (window.__cpmCopies !== undefined) return; window.__cpmCopies = 0;
+  document.addEventListener('click', event => {
+    const button = event.target instanceof Element ? event.target.closest('button, [role=button]') : null;
+    if (button && /^\\s*copy code\\s*$/i.test(button.textContent || '')) window.__cpmCopies += 1;
+  }, true); }"""
+COPIED = "() => window.__cpmCopies > 0"
+TAKEN = "() => { window.__cpmCopies = 0 }"
+READ = "() => document.body ? document.body.innerText : ''"
+#: How often the tab is asked whether the button was pressed, in milliseconds.
+COPY_POLL_MS = 200
+
+State = Literal[
+    "waiting",
+    "applying",
+    "fetching",
+    "queued",
+    "opened",
+    "awaiting_copy",
+    "submitting",
+    "onboarded",
+    "unknown",
+    "failed",
+]
+#: What a record says came of an onboarding, by the platform's word for it.
+_RESULTS = {"succeeded": "done", "failed": "failed", "unknown": "unknown"}
+_ORDER_STATES = {"succeeded": "succeeded", "failed": "create_failed", "unknown": "unknown"}
 
 
 @dataclass(frozen=True)
@@ -61,24 +105,65 @@ class Progress:
     state: State = "waiting"
     #: Why it failed, by this app's code.
     reason: str | None = None
-    #: The platform's own words, when it was the platform that refused.
+    #: The platform's own words, when it was the platform that refused or said why.
     message: str | None = None
     order_no: str | None = None
 
 
-def place(url: str) -> Literal["login", "onboarding"] | None:
-    """Whether an address is the site's sign-in page, its onboarding page, or neither."""
+def at(url: str, host: str, path: str) -> bool:
+    """Whether an address is that place on that site, or below it, over HTTPS."""
     try:
         parts = urlsplit(url)
-        host = parts.hostname or ""
+        named = parts.hostname or ""
+    except ValueError:
+        return False
+    if parts.scheme != "https" or (named[4:] if named.startswith("www.") else named) != host:
+        return False
+    return parts.path == path or parts.path.startswith(path + "/")
+
+
+def place(url: str) -> Literal["login", "onboarding"] | None:
+    """Whether an address is the site's sign-in page, its onboarding page, or neither."""
+    if at(url, SITE, LOGIN):
+        return "login"
+    return "onboarding" if at(url, SITE, ONBOARDING) else None
+
+
+def state_of(link: str) -> str | None:
+    """The `state` an authorize link carries: what its code will end with."""
+    try:
+        values = parse_qs(urlsplit(link).query).get("state") or []
     except ValueError:
         return None
-    if parts.scheme != "https" or (host[4:] if host.startswith("www.") else host) != SITE:
+    return values[0] if values and values[0] else None
+
+
+def code_in(text: str, state: str | None) -> str | None:
+    """The authorization code a page shows for the link of this state: `code#state`, whole.
+
+    None when the page shows no such code, or more than one: a code of another
+    link is not this order's, and is not to be handed over.
+    """
+    if not state:
         return None
-    for name, path in (("login", LOGIN), ("onboarding", ONBOARDING)):
-        if parts.path == path or parts.path.startswith(path + "/"):
-            return name  # type: ignore[return-value]
-    return None
+    found = set(re.findall(rf"(?<!\S)[^\s#]+#{re.escape(state)}(?!\S)", text))
+    return found.pop() if len(found) == 1 else None
+
+
+@dataclass(eq=False)
+class LinkTab:
+    """The tab a system's authorize link was opened in, and the order it belongs to."""
+
+    page: Any
+    target: Target
+    order_id: int
+    order_no: str | None
+    #: The `state` of the link, kept in memory to tell its code by.
+    state: str | None
+    authorized: bool = False
+    submitting: bool = False
+    settled: bool = False
+    waiter: asyncio.Task[None] | None = None
 
 
 @dataclass
@@ -92,8 +177,12 @@ class Watch:
     #: Who pressed Onboard: the orders are taken in their name.
     actor: Any
     on_passage: Callable[["Watch"], None]
+    #: What the profile is called, for the record.
+    name: str = ""
     progress: dict[str, Progress] = field(default_factory=dict)
     round: asyncio.Task[None] | None = None
+    #: The tab of each system's current link. A later link takes an earlier one's place.
+    links: dict[str, LinkTab] = field(default_factory=dict)
     # The tabs that have been on the sign-in page and not yet come to onboarding.
     _from_login: set[Any] = field(default_factory=set)
     _tabs: set[Any] = field(default_factory=set)
@@ -138,15 +227,27 @@ class Watch:
     def running(self) -> bool:
         return self.round is not None and not self.round.done()
 
-    def retarget(self, targets: list[Target], actor: Any) -> None:
+    def retarget(self, targets: list[Target], actor: Any, name: str = "") -> None:
         """Another press of Onboard: the systems it is for from here on.
 
-        What is known of a system that stays is kept; one that is new waits.
+        What is known of a system that stays is kept; one that is new waits. A
+        system that is left out is forgotten, unless a link of it is already
+        open: that link's code is still to be handed over, and its result
+        recorded, though the system is no longer one of the press's.
         """
-        self.targets, self.actor = targets, actor
-        self.progress = {
-            target.code: self.progress.get(target.code, Progress()) for target in targets
-        }
+        self.targets, self.actor, self.name = targets, actor, name or self.name
+        progress = {target.code: self.progress.get(target.code, Progress()) for target in targets}
+        for code in self.links:
+            if code not in progress and code in self.progress:
+                progress[code] = self.progress[code]
+        self.progress = progress
+
+    def unlink(self, code: str | None = None) -> None:
+        """Stop watching a system's link tab, or all of them. The tabs are left as they are."""
+        for name in [code] if code is not None else list(self.links):
+            tab = self.links.pop(name, None)
+            if tab is not None and tab.waiter is not None:
+                tab.waiter.cancel()
 
 
 class Onboarding:
@@ -155,6 +256,8 @@ class Onboarding:
     def __init__(self, manager: Any):
         self.manager = manager
         self.watches: dict[str, Watch] = {}
+        # Held so that a code being handed over is not collected with its task.
+        self._submits: set[asyncio.Task[None]] = set()
 
     def _store(self) -> RpaStore:
         return RpaStore(self.manager.storage)
@@ -163,19 +266,21 @@ class Onboarding:
         session = self.manager.browser_sessions.active_sessions.get(profile_id)
         return None if session is None else session.context
 
-    def watch(self, profile_id: str, email: str, targets: list[Target], actor: Any) -> Watch | None:
+    def watch(
+        self, profile_id: str, email: str, targets: list[Target], actor: Any, name: str = ""
+    ) -> Watch | None:
         """Watch the browser running for a row, for these systems. None when none runs."""
         context = self._context(profile_id)
         if context is None:
             return None
         current = self.watches.get(profile_id)
         if current is not None and current.context is context:
-            current.retarget(targets, actor)
+            current.retarget(targets, actor, name)
             return current
         if current is not None:
             self._drop(profile_id)
-        watching = Watch(profile_id, email, context, targets, actor, self._passage)
-        watching.retarget(targets, actor)
+        watching = Watch(profile_id, email, context, targets, actor, self._passage, name)
+        watching.retarget(targets, actor, name)
         self.watches[profile_id] = watching
         watching.attach()
         context.on("close", lambda *_: self._drop(profile_id, context))
@@ -188,6 +293,7 @@ class Onboarding:
         del self.watches[profile_id]
         if watching.round is not None:
             watching.round.cancel()
+        watching.unlink()
 
     def progress(self) -> dict[str, dict[str, Progress]]:
         """How far every watched row has come, by profile and system.
@@ -201,7 +307,7 @@ class Onboarding:
             profile_id: dict(watching.progress) for profile_id, watching in self.watches.items()
         }
 
-    # --- a round: every system the press was for, in order --------------------------
+    # --- step two: a round, every system the press was for, in order ----------------
 
     def _passage(self, watching: Watch) -> None:
         # A round still under way is not joined by another: one order a system at a time.
@@ -228,6 +334,9 @@ class Onboarding:
         for target in targets:
             if self.watches.get(watching.profile_id) is not watching:
                 return
+            # Pressed again since, leaving this system out: it is not gone through.
+            if target.code not in {one.code for one in watching.targets}:
+                continue
             await self._one(watching, target)
 
     async def _one(self, watching: Watch, target: Target) -> None:
@@ -235,6 +344,11 @@ class Onboarding:
         account = account_of(watching.profile_id, watching.email)
         if target.code in store.onboarded().get(account, set()):
             return
+        # A system whose press has been replaced since is not gone on with.
+        if target.code not in {one.code for one in watching.targets}:
+            return
+        # A link asked for now takes the place of the one before: its code would be refused.
+        watching.unlink(target.code)
         progress = watching.progress[target.code] = Progress("applying")
         order_id: int | None = None
         try:
@@ -267,9 +381,22 @@ class Onboarding:
                     waited += RETRY_EVERY
             if not link.startswith("https://"):
                 raise OnboardingError("The link is not an https address", 502, "rpa_link_invalid")
-            opened = await self.manager.browser_sessions.open_page(watching.profile_id, link)
+            # Pressed again while the link was being asked for, leaving this
+            # system out: no tab is given it. Its order lapses on the platform.
+            if target.code not in {one.code for one in watching.targets}:
+                store.set_order_state(order_id, "failed", "rpa_left_out")
+                return
+            opened = await self.manager.browser_sessions.open_tab(watching.profile_id, link)
             if opened is None:
                 raise OnboardingError("The browser is gone", 409, "rpa_browser_gone")
+            # A press in the meantime may have left this system out; a link is
+            # open all the same, so it is watched on and its code still taken.
+            progress = watching.progress.setdefault(target.code, progress)
+            # Watched from before it has gone anywhere, so that no address it passes is missed.
+            self._link_opened(
+                watching,
+                LinkTab(opened[1], target, order_id, progress.order_no, state_of(link)),
+            )
             progress.state = "opened"
             store.set_order_state(order_id, "opened")
             await self.manager.storage.append_audit(
@@ -284,16 +411,7 @@ class Onboarding:
         except OnboardingError as exc:
             if isinstance(exc, platform.KeyRefused):
                 store.refused()
-            refused = isinstance(exc, platform.PlatformRefused)
-            self._failed(
-                store,
-                order_id,
-                watching,
-                target,
-                progress,
-                exc.code,
-                f"{exc.platform_code}: {exc}" if refused else None,  # type: ignore[attr-defined]
-            )
+            self._failed(store, order_id, watching, target, progress, exc.code, _said(exc))
         except Exception as exc:  # noqa: BLE001 - one system's failure must not end the round
             # The type only: what went wrong may quote the link.
             self._failed(store, order_id, watching, target, progress, "rpa_failed", None)
@@ -316,9 +434,185 @@ class Onboarding:
             f"No authorize link for profile {watching.profile_id} on {target.code}: {reason}"
         )
 
+    # --- step three: the link's tab, from authorizing to the code handed over -------
+
+    def _link_opened(self, watching: Watch, tab: LinkTab) -> None:
+        watching.links[tab.target.code] = tab
+        page = tab.page
+        self._link_at(watching, tab, getattr(page, "url", ""))
+        page.on(
+            "framenavigated",
+            lambda frame: (
+                self._link_at(watching, tab, getattr(frame, "url", ""))
+                if getattr(frame, "parent_frame", None) is None
+                else None
+            ),
+        )
+
+    def _current(self, watching: Watch, tab: LinkTab) -> bool:
+        """Whether this is still the tab of its system's link, in a browser still watched."""
+        return (
+            self.watches.get(watching.profile_id) is watching
+            and watching.links.get(tab.target.code) is tab
+        )
+
+    def _link_at(self, watching: Watch, tab: LinkTab, url: str) -> None:
+        if not self._current(watching, tab) or tab.settled:
+            return
+        if at(url, *AUTHORIZE):
+            tab.authorized = True
+        elif at(url, *CALLBACK) and tab.authorized:
+            progress = watching.progress.get(tab.target.code)
+            if progress is None:
+                return
+            if not tab.submitting:
+                progress.state = "awaiting_copy"
+            # Each page counts its own presses, so the count is begun on every arrival.
+            if tab.waiter is not None:
+                tab.waiter.cancel()
+            tab.waiter = asyncio.get_running_loop().create_task(self._await_copy(watching, tab))
+
+    async def _await_copy(self, watching: Watch, tab: LinkTab) -> None:
+        """Wait for presses of the page's Copy code button, for as long as the page is there."""
+        page = tab.page
+        try:
+            await page.evaluate(LISTEN)
+            while self._current(watching, tab) and not tab.settled:
+                await page.wait_for_function(COPIED, timeout=0, polling=COPY_POLL_MS)
+                await page.evaluate(TAKEN)
+                # Handed over apart from this waiting, which a new page would end.
+                task = asyncio.get_running_loop().create_task(self._copied(watching, tab))
+                self._submits.add(task)
+                task.add_done_callback(self._submits.discard)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a tab closed or gone elsewhere is not waited on
+            logger.info(f"No longer waiting for Copy code: {type(exc).__name__}")
+
+    async def _copied(self, watching: Watch, tab: LinkTab) -> None:
+        """Copy code was pressed: hand the code the page shows to the platform, once."""
+        if tab.submitting or tab.settled or not self._current(watching, tab):
+            return
+        progress = watching.progress.get(tab.target.code)
+        if progress is None:
+            return
+        tab.submitting = True
+        target, store = tab.target, self._store()
+        try:
+            code = code_in(await tab.page.evaluate(READ), tab.state)
+            if code is None:
+                raise OnboardingError("No code of this link on the page", 409, "rpa_code_not_found")
+            credentials = store.credentials()
+            if credentials is None:
+                raise OnboardingError("No connection is saved", 409, "rpa_connection_missing")
+            url, key = credentials
+            progress.state, progress.reason, progress.message = "submitting", None, None
+            store.set_order_state(tab.order_id, "submitting")
+            try:
+                status, why = await platform.submit_auth_code(
+                    url, key, target.code, target.version, tab.order_no, code
+                )
+            except platform.KeyRefused:
+                raise
+            except OnboardingError as exc:
+                # Short of a result. Unless the platform refused before doing
+                # anything, the system may have been asked all the same: the
+                # order says so.
+                refused_outright = (
+                    isinstance(exc, platform.PlatformRefused) and exc.platform_status < 500
+                )
+                found = None if refused_outright else await self._order_says(url, key, tab)
+                if found is None:
+                    raise
+                status, why = found, None
+            await self._settle(watching, tab, store, status, why)
+        except asyncio.CancelledError:
+            raise
+        except OnboardingError as exc:
+            if isinstance(exc, platform.KeyRefused):
+                store.refused()
+            # No result: the tab stays, and Copy code can be pressed again.
+            progress.state, progress.reason, progress.message = "failed", exc.code, _said(exc)
+            store.set_order_state(tab.order_id, "opened", exc.code)
+            logger.info(
+                f"Code not handed over for profile {watching.profile_id} on {target.code}: "
+                f"{exc.code}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            # The type only: what went wrong may quote the code.
+            progress.state, progress.reason, progress.message = "failed", "rpa_failed", None
+            logger.warning(f"Onboarding step three failed unexpectedly: {type(exc).__name__}")
+        finally:
+            tab.submitting = False
+
+    async def _order_says(self, url: str, key: str, tab: LinkTab) -> str | None:
+        """What the platform's own order says came of a call that gave no result; None for nothing yet."""
+        if tab.order_no is None:
+            return None
+        try:
+            status = await platform.read_order(url, key, tab.order_no)
+        except OnboardingError:
+            return None
+        if status in platform.SETTLED:
+            return status
+        # Handed to the system and no result: the account may exist.
+        return "unknown" if status == platform.COMMITTED else None
+
+    async def _settle(
+        self, watching: Watch, tab: LinkTab, store: RpaStore, status: str, why: str | None
+    ) -> None:
+        """The platform has a result: record it, close the tab, and say where the row stands."""
+        tab.settled = True
+        target, progress = tab.target, watching.progress.get(tab.target.code)
+        store.set_order_state(tab.order_id, _ORDER_STATES[status], why)
+        store.add_record(
+            watching.profile_id,
+            watching.name,
+            watching.email,
+            target.code,
+            target.name,
+            _RESULTS[status],
+            tab.order_no,
+        )
+        if status == "succeeded":
+            store.record_onboarded(watching.profile_id, watching.email, target.code, tab.order_no)
+        if progress is not None:
+            if status == "succeeded":
+                progress.state, progress.reason, progress.message = "onboarded", None, None
+            elif status == "failed":
+                progress.state, progress.reason, progress.message = (
+                    "failed",
+                    "rpa_create_failed",
+                    why,
+                )
+            else:
+                progress.state, progress.reason, progress.message = "unknown", None, why
+        await self.manager.storage.append_audit(
+            watching.actor,
+            "submit_rpa_auth_code",
+            watching.profile_id,
+            "success" if status == "succeeded" else "failure",
+        )
+        logger.info(
+            f"Onboarding of profile {watching.profile_id} to {target.code} came to {status} "
+            f"(order {tab.order_no})"
+        )
+        watching.links.pop(target.code, None)
+        try:
+            await tab.page.close()
+        except Exception as exc:  # noqa: BLE001 - a tab closed by hand meanwhile is closed
+            logger.info(f"The code's tab was not closed: {type(exc).__name__}")
+
     async def shutdown(self) -> None:
         for profile_id in list(self.watches):
             self._drop(profile_id)
+
+
+def _said(exc: OnboardingError) -> str | None:
+    """The platform's own code and words, when it was the platform that refused."""
+    if isinstance(exc, platform.PlatformRefused):
+        return f"{exc.platform_code}: {exc}"
+    return None
 
 
 _onboarding: Onboarding | None = None

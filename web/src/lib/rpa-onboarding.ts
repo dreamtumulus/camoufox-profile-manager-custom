@@ -227,10 +227,10 @@ export function nextRecords(left: number): number {
 
 /** How far one row has come with one system since Onboard was pressed on it. */
 export interface SystemProgress {
-  state: 'waiting' | 'applying' | 'fetching' | 'queued' | 'opened' | 'failed'
+  state: 'waiting' | 'applying' | 'fetching' | 'queued' | 'opened' | 'awaiting_copy' | 'submitting' | 'onboarded' | 'unknown' | 'failed'
   /** Why it failed, by the server's code. */
   reason: string | null
-  /** The platform's own code and words, when it was the platform that refused. */
+  /** The platform's own words: its code and message when it refused, or why the system did not create the account. */
   message: string | null
   order_no: string | null
 }
@@ -239,12 +239,17 @@ export interface SystemProgress {
 export type RowsProgress = Record<string, Record<string, SystemProgress>>
 
 /** What the row says of a system while it is on its way: the words, and their tone. */
-export const PROGRESS: Record<Exclude<SystemProgress['state'], 'failed'>, { text: string; tone: 'dim' | 'ok' }> = {
+export const PROGRESS: Record<Exclude<SystemProgress['state'], 'failed'>, { text: string; tone: 'dim' | 'ok' | 'warn' }> = {
   waiting: { text: 'Waiting for sign-in…', tone: 'dim' },
   applying: { text: 'Getting the authorize link…', tone: 'dim' },
   fetching: { text: 'Getting the authorize link…', tone: 'dim' },
   queued: { text: 'Queued…', tone: 'dim' },
   opened: { text: 'Authorize link opened', tone: 'ok' },
+  awaiting_copy: { text: 'Waiting for Copy code…', tone: 'dim' },
+  submitting: { text: 'Submitting the code…', tone: 'dim' },
+  onboarded: { text: 'Already onboarded', tone: 'ok' },
+  // The account may exist: it is to be looked for in the system itself.
+  unknown: { text: 'Result unknown, to be verified', tone: 'warn' },
 }
 
 /** Why no authorize link was opened, by the server's code. */
@@ -257,6 +262,8 @@ export const PROGRESS_FAILURES: Record<string, string> = {
   rpa_order_settled: 'The order already has its result.',
   rpa_link_invalid: 'The platform’s link is not one that can be opened.',
   rpa_browser_gone: 'The browser was closed.',
+  rpa_code_not_found: 'The page shows no code for this link.',
+  rpa_create_failed: 'The account was not created.',
 }
 
 /**
@@ -265,13 +272,18 @@ export const PROGRESS_FAILURES: Record<string, string> = {
  * for the code, to be translated.
  */
 export function failureSaid(progress: Pick<SystemProgress, 'reason' | 'message'>): { text: string; own: boolean } {
-  if (progress.reason === 'rpa_platform_refused' && progress.message) return { text: progress.message, own: false }
+  // Refused by the platform, or not created by the system: either way it said why itself.
+  if ((progress.reason === 'rpa_platform_refused' || progress.reason === 'rpa_create_failed') && progress.message) return { text: progress.message, own: false }
   return { text: PROGRESS_FAILURES[progress.reason ?? ''] ?? 'The authorize link was not opened.', own: true }
 }
 
+/** The states nothing follows by itself: asked for again only when Onboard is pressed. */
+const SETTLED: ReadonlySet<SystemProgress['state']> = new Set(['onboarded', 'unknown', 'failed'])
+
 /** Whether anything is still on its way, so that it is worth asking again. */
 export function progressMoving(rows: RowsProgress): boolean {
-  return Object.values(rows).some(systems => Object.values(systems).some(item => item.state !== 'opened' && item.state !== 'failed'))
+  // A link that is open is on its way too: its code is still to be handed over.
+  return Object.values(rows).some(systems => Object.values(systems).some(item => !SETTLED.has(item.state)))
 }
 
 /** How often the page asks how far the watched rows have come, while any is on its way. */

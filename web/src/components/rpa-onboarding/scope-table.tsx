@@ -166,5 +166,6 @@ function SystemState({ onboarded, progress }: { onboarded: boolean; progress: Ro
     return <span className="min-w-0 text-danger [overflow-wrap:anywhere]" data-progress="failed">{said.own ? t(said.text) : said.text}</span>
   }
   const now = PROGRESS[progress.state]
-  return <span className={now.tone === 'ok' ? 'text-ok' : 'text-ink-dim'} data-progress={progress.state}>{t(now.text)}</span>
+  const tone = now.tone === 'ok' ? 'text-ok' : now.tone === 'warn' ? 'text-warn' : 'text-ink-dim'
+  return <span className={tone} data-progress={progress.state}>{t(now.text)}</span>
 }

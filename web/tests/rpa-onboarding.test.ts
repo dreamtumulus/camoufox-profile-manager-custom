@@ -21,6 +21,7 @@ import {
   firefoxBusy,
   nextRecords,
   PROGRESS,
+  RESULTS,
   failureSaid,
   progressMoving,
   type SystemProgress,
@@ -194,7 +195,13 @@ test('the Firefox button says what a press would do, and waits while the browser
 })
 
 test('a row says how far it has come with a system, and why it stopped', () => {
-  assert.deepEqual(Object.keys(PROGRESS), ['waiting', 'applying', 'fetching', 'queued', 'opened'])
+  assert.deepEqual(Object.keys(PROGRESS), ['waiting', 'applying', 'fetching', 'queued', 'opened', 'awaiting_copy', 'submitting', 'onboarded', 'unknown'])
+  // An account created reads as one that was onboarded all along; one to be verified is a warning, not an error.
+  assert.equal(PROGRESS.onboarded.text, 'Already onboarded')
+  assert.deepEqual(PROGRESS.unknown, { text: RESULTS.unknown.text, tone: 'warn' })
+  // The system's own reason for not creating the account is shown as it gave it.
+  assert.deepEqual(failureSaid({ reason: 'rpa_create_failed', message: '该账号已存在' }), { text: '该账号已存在', own: false })
+  assert.deepEqual(failureSaid({ reason: 'rpa_create_failed', message: null }), { text: 'The account was not created.', own: true })
   // Taking the order and asking for the link read the same: both are getting the link.
   assert.equal(PROGRESS.applying.text, PROGRESS.fetching.text)
   assert.equal(PROGRESS.opened.tone, 'ok')
@@ -208,8 +215,9 @@ test('a row says how far it has come with a system, and why it stopped', () => {
 test('progress is asked for only while something is on its way', () => {
   const at = (state: SystemProgress['state']): SystemProgress => ({ state, reason: null, message: null, order_no: null })
   assert.equal(progressMoving({}), false)
-  assert.equal(progressMoving({ p1: { iwz: at('opened') }, p2: { iwz: at('failed') } }), false)
-  for (const state of ['waiting', 'applying', 'fetching', 'queued'] as const) assert.equal(progressMoving({ p1: { iwz: at('opened'), crm: at(state) } }), true, state)
+  for (const state of ['onboarded', 'unknown', 'failed'] as const) assert.equal(progressMoving({ p1: { iwz: at(state) }, p2: { iwz: at('failed') } }), false, state)
+  // A link that is open is on its way too: its code is still to be handed over.
+  for (const state of ['waiting', 'applying', 'fetching', 'queued', 'opened', 'awaiting_copy', 'submitting'] as const) assert.equal(progressMoving({ p1: { iwz: at('onboarded'), crm: at(state) } }), true, state)
 })
 
 test('every message this page takes from its rules is in every catalog', () => {

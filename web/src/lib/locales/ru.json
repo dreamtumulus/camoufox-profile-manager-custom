@@ -1851,7 +1851,6 @@
   "The built-in browser could not be started.": "Встроенный браузер не удалось запустить.",
   "The built-in browser could not be closed. Close its window by hand.": "Встроенный браузер не удалось закрыть. Закройте его окно вручную.",
   "Opening this profile’s browser": "Открывается браузер этого профиля",
-  "Onboard opens the profile’s browser on claude.ai and, once it goes from sign-in to onboarding, opens each system’s authorize link in a new tab. The steps after that are not built, so there are no onboarding records yet.": "Кнопка «Подключить» открывает браузер профиля на claude.ai, а когда он переходит со страницы входа на onboarding, открывает ссылку авторизации каждой системы в новой вкладке. Следующие шаги ещё не сделаны, поэтому записей о подключениях нет.",
   "Waiting for sign-in…": "Ожидание входа…",
   "Getting the authorize link…": "Получение ссылки авторизации…",
   "Queued…": "В очереди…",
@@ -1864,5 +1863,10 @@
   "The order already has its result.": "У этой заявки уже есть результат.",
   "The platform’s link is not one that can be opened.": "Ссылку платформы нельзя открыть.",
   "The browser was closed.": "Браузер был закрыт.",
-  "The authorize link was not opened.": "Ссылка авторизации не открыта."
+  "The authorize link was not opened.": "Ссылка авторизации не открыта.",
+  "Onboard opens the profile’s browser on claude.ai. Once it goes from sign-in to onboarding, each system’s authorize link is opened in a new tab; authorize there and press Copy code, and the account is created.": "Кнопка «Подключить» открывает браузер профиля на claude.ai. Когда он переходит со страницы входа на onboarding, ссылка авторизации каждой системы открывается в новой вкладке; подтвердите там доступ и нажмите Copy code — аккаунт будет создан.",
+  "Waiting for Copy code…": "Ожидание нажатия Copy code…",
+  "Submitting the code…": "Отправка кода…",
+  "The page shows no code for this link.": "На странице нет кода для этой ссылки.",
+  "The account was not created.": "Аккаунт не был создан."
 }

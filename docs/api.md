@@ -784,10 +784,10 @@ records `create_onboard_authorization`, `submit_onboard_code` and
 
 The address and key of the RPA platform that the RPA onboarding page works
 with. These routes keep the two and ask the platform whether it accepts the
-key; the systems it offers, the profiles to work on and the records are read
-by the routes of the next three sections, and the section after those is the
-page's casual browser. Nothing here onboards an account yet. Administrators and operators may call them; a
-viewer gets `403`.
+key; the systems it offers are read by the next section, the profiles to work
+on and the records by the two after that, onboarding itself by the one after
+them, and the last is the page's casual browser. Administrators and operators
+may call these routes; a viewer gets `403`.
 
 ```http
 GET  /api/v1/rpa-onboarding/connection           the saved address, and the key masked
@@ -905,7 +905,7 @@ system's flow marks as secret is ever asked for here, so nothing kept by
 Which profiles the RPA onboarding page works on: one group, shared by every
 system, and its profiles that have an email address. This is the
 installation's own; the platform is not asked, and no connection needs to be
-saved. Nothing here onboards an account yet. Administrators and operators may
+saved. Administrators and operators may
 call these; a viewer gets `403`.
 
 ```http
@@ -949,9 +949,10 @@ address the caller may see; what was chosen before then stays.
 ## RPA onboarding records
 
 One record for each onboarding of one account to one system, and what came of
-it, whatever the system and the scope. Nothing onboards an account yet, so
-there is nothing to read so far: this is the route the records page of the
-RPA onboarding page reads. Administrators and operators may call it; a viewer
+it, whatever the system and the scope. A record is written when the platform
+has a result for a code that was handed over: the account created, not
+created, or to be verified. This is the route the records drawer of the RPA
+onboarding page reads. Administrators and operators may call it; a viewer
 gets `403`.
 
 ```http
@@ -996,12 +997,13 @@ authorization link or authorization code.
 
 ## RPA onboarding: a row
 
-Onboarding an account is built a step at a time. So far there are its first
-two steps, both begun by the Onboard button of a row.
+Onboarding an account takes three steps, all begun by the Onboard button of a
+row. The first is a call; the other two the server does by itself while the
+row's browser is open, as the person signs in and authorizes in it.
 
 ```http
 POST /api/v1/rpa-onboarding/rows/{profile_id}/open   step one: open the row's browser on claude.ai, and have it watched
-GET  /api/v1/rpa-onboarding/progress                 step two: how far the watched rows have come
+GET  /api/v1/rpa-onboarding/progress                 steps two and three: how far the watched rows have come
 ```
 
 ### Step one: the row's browser on claude.ai
@@ -1073,11 +1075,54 @@ One thing starts a round without a passage: calling step one again for a row
 that has a system which failed, while a tab of its browser is on the
 onboarding page. Only the systems that failed are gone through then.
 
+### Step three: Copy code, and the code handed to the platform
+
+The tab a link was opened in is watched on, and only that tab: a link opened
+by hand in another is not. When it **has been on
+`https://claude.ai/oauth/authorize` and comes to
+`https://platform.claude.com/oauth/code/callback`**, the page there shows the
+authorization code and a button that reads "Copy code". A press of that
+button is waited for. Authorizing and pressing are the person's: nothing is
+pressed or filled in for them.
+
+When the button is pressed:
+
+1. the code is read from what the page shows: the one `code#state` whose
+   state is that of this tab's link. A page that shows no such code, or more
+   than one, hands nothing over (`rpa_code_not_found`);
+2. it is handed to the platform with the order's number (`submit_auth_code`,
+   synchronous and without an idempotency key, so that the platform keeps no
+   task with the code in it);
+3. what follows depends on whether the platform has a result.
+
+| The platform says | What is done |
+| --- | --- |
+| `succeeded` | The account is recorded as onboarded to that system, a record is written (`done`), and the tab is closed. |
+| `failed`, with the system's reason | A record is written (`failed`), the tab is closed, and the row says the reason. It is not onboarded. |
+| `unknown` | A record is written (`unknown`), the tab is closed, and the row says the result is to be verified. It is not onboarded, and nothing keeps it from being gone through again: whoever does so should look in the system first, since the account may exist. |
+| a refusal, or no answer | Nothing is recorded and the tab stays open: the row says why, and the button can be pressed again. |
+
+After an error of the platform's own in the middle of the flow (a `5xx`), or
+when it could not be reached, the order is read once (`GET /api/orders/{no}`):
+one the platform had already handed to the system is treated as `unknown`,
+since the account may exist.
+
+The code is handed over once: presses while it is being handed over, or after
+there is a result, do nothing. Only the tab with the code is closed; the tab
+on the onboarding page and the browser are left. A later link for the same
+system takes the earlier one's place, whose tab is then no longer watched:
+its code would be refused.
+
+The platform gives a link three minutes to be answered with its code, counted
+from when the link was handed out.
+
+### Progress
+
 ```json
 {
   "rows": {
     "p18": {
-      "iwz": {"state": "opened", "reason": null, "message": null, "order_no": "IWZ-ACC-20261130-000123"}
+      "iwz": {"state": "onboarded", "reason": null, "message": null, "order_no": "IWZ-ACC-20261130-000123"}
     }
   }
 }
@@ -1089,12 +1134,18 @@ onboarding page. Only the systems that failed are gone through then.
 | `applying` | An order number is being asked for. |
 | `fetching` | The authorize link is being asked for. |
 | `queued` | Another order is ahead on the platform; it is asked again every 5 seconds. |
-| `opened` | The link is open in a tab of the browser. |
-| `failed` | No link was opened; `reason` says why. |
+| `opened` | The link is open in a tab of the browser, to be authorized. |
+| `awaiting_copy` | That tab shows the code; a press of its Copy code button is waited for. |
+| `submitting` | The code is being handed to the platform. |
+| `onboarded` | The account was created. |
+| `unknown` | The system gave no clear result; `message` is what the platform said. To be verified in the system. |
+| `failed` | It did not get further; `reason` says why. |
 
 | `reason` | Meaning |
 | --- | --- |
-| `rpa_platform_refused` | The platform answered and would not. `message` is its own code and words, such as `SESSION_NOT_READY: …` for a system it has closed since. |
+| `rpa_platform_refused` | The platform answered and would not. `message` is its own code and words, such as `SESSION_NOT_READY: …` for a system it has closed since, or `BUSINESS_REJECTED: …` for a code that is not the current link's. |
+| `rpa_create_failed` | The system did not create the account. `message` is the reason it gave. |
+| `rpa_code_not_found` | Copy code was pressed, and the page shows no code of this link. |
 | `rpa_queue_timeout` | Still queued after 10 minutes. |
 | `rpa_key_refused` | The platform no longer accepts the key; also noted on the connection. |
 | `rpa_unavailable`, `rpa_response_invalid` | The platform could not be reached, or did not answer like itself. |
@@ -1105,18 +1156,17 @@ onboarding page. Only the systems that failed are gone through then.
 
 `GET /progress` reports the rows whose browser is watched and is still open,
 for profiles the caller may see. A row whose browser was closed is not
-reported.
+reported; whether it is onboarded is in the scope, and what came of it in the
+records.
 
-The order number is kept, in `rpa_onboarding_order`, with how far it came: the
-later steps go on with it. **The authorize link is kept nowhere.** It is a
-one-time credential: it goes from the platform's answer to the browser, and is
-in no table, no log and no answer of this API. A link that was opened is
-recorded in the audit log as `open_rpa_auth_link`, for whoever pressed Onboard
-on the row, without the link.
-
-The platform gives a link three minutes to be answered with its code. The
-step that answers it is not built, so for now an opened link lapses there and
-its order stays `processing` on the platform until it expires.
+The order number is kept, in `rpa_onboarding_order`, with how far it came.
+**Neither the authorize link nor the code is kept.** Both are credentials:
+each goes from where it came to where it is used, and is in no table, no log
+and no answer of this API. The link's `state`, by which its code is told, is
+held in memory while the tab is watched. The audit log has `open_rpa_auth_link`
+for a link that was opened and `submit_rpa_auth_code` for a code that came to
+a result, with `failure` when the account was not created, both for whoever
+pressed Onboard on the row.
 
 ## RPA onboarding: the casual browser
 

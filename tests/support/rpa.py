@@ -68,6 +68,14 @@ class Platform:
         # The links it handed out, by order number, and the bodies it was sent for them.
         self.links: dict[str, str] = {}
         self.link_requests: list[dict[str, Any]] = []
+        # Handing a code over: what comes of it ("succeeded", "failed", "unknown"), or
+        # (status, code, message) to refuse; `committed` leaves the order handed to the
+        # system when it is refused, as when a page fails after Create was pressed.
+        self.creates = "succeeded"
+        self.refuse_code: tuple[int, str, str] | None = None
+        self.committed = False
+        # The bodies it was sent with a code, in order.
+        self.code_requests: list[dict[str, Any]] = []
 
     def add_system(
         self, code: str, name: str, schema: Any = None, session: str | None = "ready", **entry: Any
@@ -145,6 +153,11 @@ class Platform:
                     "systems": [{"code": code, **entry} for code, entry in self.configured.items()]
                 },
             )
+        if path.startswith("/api/orders/"):
+            number = path.rsplit("/", 1)[1]
+            if number not in self.orders:
+                return refusal(404, "ORDER_NOT_FOUND", "没有这个单号")
+            return httpx.Response(200, json={"order_no": number, **self.orders[number]})
         if path == "/api/sessions":
             return httpx.Response(
                 200,
@@ -198,6 +211,10 @@ class Platform:
             )
         return httpx.Response(404, json={"detail": "Not Found"})
 
+    def code_for(self, number: str) -> str:
+        """The code the sign-in site would show for an order's link: it ends with the link's state."""
+        return f"3sAbCdEf0VWFVxg_{number[-6:]}#{state_of(number)}"
+
     def act(self, request: httpx.Request, path: str) -> httpx.Response:
         """The requests that change something: taking an order number, and asking for a link."""
         import json
@@ -235,7 +252,7 @@ class Platform:
                 result: dict[str, Any] = {"order_no": number, "status": "queued"}
             else:
                 self.links[number] = (
-                    f"https://claude.ai/oauth/authorize?state={len(self.links):04x}&for={number}"
+                    f"https://claude.ai/oauth/authorize?code=true&state={state_of(number)}"
                 )
                 result = {"order_no": number, "auth_link": self.links[number]}
             return httpx.Response(
@@ -249,11 +266,51 @@ class Platform:
                     "task_id": None,
                 },
             )
+        # /api/systems/{code}/versions/{version}/flows/submit_auth_code/execute
+        if len(parts) == 9 and parts[7:] == ["submit_auth_code", "execute"]:
+            code = parts[3]
+            self.code_requests.append(body)
+            order = self.orders.get(body.get("order_no"))
+            if order is None:
+                return refusal(404, "ORDER_NOT_FOUND", "没有这个单号")
+            number = body["order_no"]
+            if order["status"] in ("succeeded", "failed", "unknown"):
+                # An order that has its result: answered with it, and nothing is done.
+                result = {"order_no": number, "status": order["status"]}
+            else:
+                if self.refuse_code is not None:
+                    if self.committed:
+                        order["status"] = "maybe_committed"
+                    return refusal(*self.refuse_code)
+                if (body.get("params") or {}).get("code_state") != self.code_for(number):
+                    return refusal(409, "BUSINESS_REJECTED", "授权码与当前授权链接不匹配")
+                order["status"] = self.creates
+                result = {"order_no": number, "status": self.creates}
+                if self.creates == "failed":
+                    result["reason"] = "该账号已存在"
+                elif self.creates == "unknown":
+                    result["reason"] = "创建超时，结果未知"
+            return httpx.Response(
+                200,
+                json={
+                    "system": code,
+                    "version": parts[5],
+                    "business": "submit_auth_code",
+                    "dry_run": False,
+                    "result": result,
+                    "task_id": None,
+                },
+            )
         return httpx.Response(404, json={"detail": "Not Found"})
 
 
 # What pydantic makes of a flow that takes no parameters, as ClaudeGateway's does.
 EMPTY_SCHEMA = {"additionalProperties": False, "properties": {}, "title": "Input", "type": "object"}
+
+
+def state_of(number: str) -> str:
+    """The `state` of the link handed out for an order, which its code ends with."""
+    return f"9da1e{number[-6:]}c004"
 
 
 def refusal(status: int, code: str, message: str) -> httpx.Response:

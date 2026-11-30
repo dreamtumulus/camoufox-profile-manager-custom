@@ -857,12 +857,21 @@ class BrowserSessionManager:
         return True
 
     async def open_page(self, profile_id: str, url: str) -> Literal["tab", "window"] | None:
+        """Open `url` in a new tab of this profile's browser; says where, as `open_tab` does."""
+        opened = await self.open_tab(profile_id, url)
+        return None if opened is None else opened[0]
+
+    async def open_tab(
+        self, profile_id: str, url: str
+    ) -> tuple[Literal["tab", "window"], Any] | None:
         """Open `url` in the browser running for this profile, in a new tab of its window.
 
-        Returns "tab" when it was opened in a tab of a window that was already
-        there, and "window" when only a new window of the same browser could be
-        had: no page to ask for a tab, or none that answered. None when nothing
-        was opened: no browser runs for the profile, or it went away meanwhile.
+        Returns where and the page: "tab" when it was opened in a tab of a
+        window that was already there, and "window" when only a new window of
+        the same browser could be had: no page to ask for a tab, or none that
+        answered. None when nothing was opened: no browser runs for the
+        profile, or it went away meanwhile. The page is handed back before it
+        has gone anywhere, so that whoever asked can watch where it goes.
 
         Opening is all that is done: nothing is filled in or pressed on the
         page that is opened. The tab is brought up here and its page loads in
@@ -898,7 +907,7 @@ class BrowserSessionManager:
         task = asyncio.create_task(show())
         self._page_tasks.add(task)
         task.add_done_callback(self._page_tasks.discard)
-        return where
+        return where, page
 
     def _register_close_handler(self, browser: Any, profile_id: str) -> None:
         """Wire Playwright close/disconnect events to session cleanup."""

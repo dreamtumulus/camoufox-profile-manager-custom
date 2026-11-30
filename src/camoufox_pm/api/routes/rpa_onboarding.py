@@ -453,7 +453,7 @@ async def open_row(profile_id: str):
     # Watched before the page is opened, so that no address it passes is missed.
     onboarding = watch.of(manager)
     watching = (
-        onboarding.watch(profile_id, profile.email, targets, current_principal())
+        onboarding.watch(profile_id, profile.email, targets, current_principal(), profile.name)
         if targets
         else None
     )

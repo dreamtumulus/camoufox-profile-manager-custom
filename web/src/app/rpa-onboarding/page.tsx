@@ -36,11 +36,13 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  *
  * Onboarding is built a step at a time. Pressing Onboard on a row does its
  * first step: the row's own browser is opened, as Run on the profiles page
- * opens it, on claude.ai. The second happens on the server by itself: when
- * that browser goes from the sign-in page to onboarding, an authorize link is
- * had from the platform for each system and opened in a new tab; each
- * system's line in the row says how far that has come. The steps after that
- * are not built, so there is no record to show yet.
+ * opens it, on claude.ai. The rest happens on the server by itself: when that
+ * browser goes from the sign-in page to onboarding, an authorize link is had
+ * from the platform for each system and opened in a new tab; when the person
+ * has authorized there and presses the page's Copy code button, the code is
+ * handed to the platform, the account is created and the tab is closed. Each
+ * system's line in the row says how far that has come, and each result is a
+ * record in the drawer.
  *
  * The heading of the first block carries the Firefox button, which opens the
  * built-in browser for casual use and closes it again. It has nothing to do
@@ -135,6 +137,16 @@ export default function RpaOnboardingPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     readProgress()
   }, [readProgress])
+
+  // What changes with a result is read again when one comes: the row's systems and the counts.
+  const settledNow = Object.values(progress).flatMap(systems => Object.values(systems)).filter(item => item.state === 'onboarded').length
+  const settledBefore = useRef(0)
+  useEffect(() => {
+    if (settledNow === settledBefore.current) return
+    settledBefore.current = settledNow
+    const asked = ++scopeAsked.current
+    rpaOnboardingAPI.scope().then(read => { if (asked === scopeAsked.current) setScope(read) }).catch(() => {})
+  }, [settledNow])
 
   const moving = progressMoving(progress)
   useEffect(() => {
@@ -308,7 +320,7 @@ export default function RpaOnboardingPage() {
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
       <p className="rounded-md border border-dashed border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn" role="note" data-testid="rpa-sample-note">
-        {t('Onboard opens the profile’s browser on claude.ai and, once it goes from sign-in to onboarding, opens each system’s authorize link in a new tab. The steps after that are not built, so there are no onboarding records yet.')}
+        {t('Onboard opens the profile’s browser on claude.ai. Once it goes from sign-in to onboarding, each system’s authorize link is opened in a new tab; authorize there and press Copy code, and the account is created.')}
       </p>
 
       <section aria-labelledby="rpa-block-connection">

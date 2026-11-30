@@ -412,3 +412,50 @@ async def get_auth_link(
     if isinstance(status, str) and status:
         return "settled", status
     raise _not_a_platform()
+
+
+#: What an order comes to once the system was asked to create the account.
+SETTLED = ("succeeded", "failed", "unknown")
+#: An order the platform has handed to the system and has no result for yet.
+COMMITTED = "maybe_committed"
+
+
+async def submit_auth_code(
+    url: str, key: str, system: str, version: str, order_no: str | None, code_state: str
+) -> tuple[str, str | None]:
+    """Hand a system the authorization code of an order's link, and return what came of it.
+
+    ("succeeded", None) when the account was created; ("failed", why) when the
+    system said it was not; ("unknown", why) when it gave no clear result,
+    which is to be verified in the system itself. Anything short of that, such
+    as a code that is not this link's, is `PlatformRefused`. The code is a
+    credential: it is sent and never logged, and the call makes no task on the
+    platform, which would keep it.
+    """
+    body: dict[str, Any] = {"params": {"code_state": code_state}, "mode": "sync"}
+    if order_no is not None:
+        body["order_no"] = order_no
+    path = (
+        f"/api/systems/{quote(system, safe='')}/versions/{quote(version, safe='')}"
+        f"/flows/{CODE_FLOW}/execute"
+    )
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(LINK_TIMEOUT, connect=5), transport=transport, follow_redirects=False
+    )
+    async with client:
+        answer = await _send(client, url, key, path, body)
+    result = answer.get("result")
+    if not isinstance(result, dict) or result.get("status") not in SETTLED:
+        raise _not_a_platform()
+    status, reason = result["status"], result.get("reason")
+    return status, reason if isinstance(reason, str) and reason else None
+
+
+async def read_order(url: str, key: str, order_no: str) -> str:
+    """Where an order stands on the platform, by its status."""
+    async with _client() as client:
+        answer = await _read(client, url, key, f"/api/orders/{quote(order_no, safe='')}")
+    status = answer.get("status")
+    if not isinstance(status, str) or not status:
+        raise _not_a_platform()
+    return status

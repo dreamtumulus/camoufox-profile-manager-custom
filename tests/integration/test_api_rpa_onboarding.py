@@ -972,9 +972,15 @@ class Tab:
         self.fronted = 0
         self.went: list[str] = []
         self.handlers: dict[str, list] = {}
+        # The page with the code on it: what it shows, and its Copy code button.
+        self.shows = ""
+        self.closed = False
+        self.listening = False
+        self.presses = 0
+        self.pressed = asyncio.Event()
 
     def is_closed(self):
-        return False
+        return self.closed
 
     def on(self, event, handler):
         self.handlers.setdefault(event, []).append(handler)
@@ -989,9 +995,38 @@ class Tab:
     def moves(self, url):
         """Its address changes, by the page's own doing or the person's."""
         self.url = url
+        self.listening, self.presses = False, 0
         frame = type("Frame", (), {"url": url, "parent_frame": None})()
         for handler in self.handlers.get("framenavigated", []):
             handler(frame)
+
+    def press(self):
+        """Someone presses the page's Copy code button."""
+        if self.listening:
+            self.presses += 1
+            self.pressed.set()
+
+    async def evaluate(self, script):
+        from camoufox_pm.core.rpa_onboarding import watch
+
+        if script == watch.LISTEN:
+            self.listening = True
+        elif script == watch.TAKEN:
+            self.presses = 0
+            self.pressed.clear()
+        elif script == watch.READ:
+            return self.shows
+        return None
+
+    async def wait_for_function(self, _script, **_options):
+        while self.presses == 0:
+            if self.closed:
+                raise RuntimeError("Target page, context or browser has been closed")
+            await self.pressed.wait()
+
+    async def close(self):
+        self.closed = True
+        self.pressed.set()
 
 
 class RowBrowser:
@@ -1419,6 +1454,146 @@ async def test_a_platform_that_cannot_be_read_does_not_keep_the_browser_from_ope
     assert opened.json()["systems"] == []
     assert len(row_browser.started) == 1
     assert (await connection_of(client))["refused"] is (failing == "refused")
+
+
+# --- onboarding, step three: Copy code, and the code handed to the platform ------------
+
+
+async def link_tab_of(client, remote, row_browser, profile):
+    """Steps one and two: the row's browser is signed in, and the link is open in a second tab."""
+    await open_row(client, profile)
+    await shown(row_browser)
+    await sign_in_to_onboarding(row_browser)
+    await settled(client, profile, "opened")
+    tab = row_browser.tabs[1]
+    for _ in range(50):
+        if tab.went:
+            break
+        await asyncio.sleep(0.01)
+    return tab
+
+
+async def authorize(remote, tab):
+    """The person agrees on the authorize page: the tab comes to the page that shows the code."""
+    (number,) = remote.orders
+    tab.shows = (
+        f"Authentication code\nPaste this into Claude Code:\n{remote.code_for(number)}\nCopy code"
+    )
+    tab.moves("https://platform.claude.com/oauth/code/callback?code=x&state=y")
+    return number
+
+
+async def test_copy_code_onboards_the_account_and_closes_the_tab(client, remote, row_browser, fast):
+    await ready(client)
+    profile = await a_row(client)
+    tab = await link_tab_of(client, remote, row_browser, profile)
+
+    number = await authorize(remote, tab)
+    await settled(client, profile, "awaiting_copy")
+    assert remote.code_requests == []
+
+    tab.press()
+    said = await settled(client, profile, "onboarded")
+
+    assert said == {"state": "onboarded", "reason": None, "message": None, "order_no": number}
+    assert remote.code_requests == [
+        {"params": {"code_state": remote.code_for(number)}, "mode": "sync", "order_no": number}
+    ]
+    # Only the code's tab is closed.
+    assert [each.closed for each in row_browser.tabs] == [False, True]
+    # The row is onboarded to the system, and there is a record of it.
+    scope = await scope_of(client)
+    assert scope["rows"][0]["onboarded"] == ["iwz"]
+    records = await records_of(client)
+    assert records["total"] == 1
+    record = records["records"][0]
+    assert (
+        record["profile_id"],
+        record["profile_name"],
+        record["email"],
+        record["system"],
+        record["system_name"],
+        record["order_no"],
+        record["result"],
+    ) == (profile["id"], "UK 17", "user17@example.com", "iwz", "ClaudeGateway", number, "done")
+    assert audited("submit_rpa_auth_code") == [("submit_rpa_auth_code", profile["id"])]
+    # The code is in no table and in no answer.
+    code = remote.code_for(number)
+    dump = "\n".join(dependencies.get_storage_manager().db._connection.iterdump())
+    assert code not in dump and code.split("#")[0] not in dump
+    for path in ("progress", "records", "scope"):
+        assert code.split("#")[0] not in (await client.get(f"{BASE}/{path}")).text
+
+
+async def test_an_onboarded_row_is_no_longer_watched_for_that_system(
+    client, remote, row_browser, fast
+):
+    await ready(client)
+    profile = await a_row(client)
+    tab = await link_tab_of(client, remote, row_browser, profile)
+    await authorize(remote, tab)
+    await settled(client, profile, "awaiting_copy")
+    tab.press()
+    await settled(client, profile, "onboarded")
+
+    again = await open_row(client, profile)
+
+    assert again.json()["systems"] == []
+    await sign_in_to_onboarding(row_browser)
+    await asyncio.sleep(0.03)
+    assert len(remote.orders) == 1
+
+
+@pytest.mark.parametrize(
+    ("creates", "state", "result", "message"),
+    [
+        ("failed", "failed", "failed", "该账号已存在"),
+        ("unknown", "unknown", "unknown", "创建超时，结果未知"),
+    ],
+)
+async def test_an_account_that_was_not_created_is_recorded_and_can_be_tried_again(
+    client, remote, row_browser, fast, creates, state, result, message
+):
+    await ready(client)
+    profile = await a_row(client)
+    remote.creates = creates
+    tab = await link_tab_of(client, remote, row_browser, profile)
+    await authorize(remote, tab)
+    await settled(client, profile, "awaiting_copy")
+
+    tab.press()
+    said = await settled(client, profile, state)
+
+    assert said["message"] == message
+    assert said["reason"] == ("rpa_create_failed" if creates == "failed" else None)
+    assert tab.closed is True
+    assert [record["result"] for record in (await records_of(client))["records"]] == [result]
+    assert (await scope_of(client))["rows"][0]["onboarded"] == []
+    # Not onboarded, so the next press of Onboard is for this system again.
+    assert (await open_row(client, profile)).json()["systems"] == ["iwz"]
+
+
+async def test_a_code_the_platform_refuses_leaves_the_tab_and_writes_no_record(
+    client, remote, row_browser, fast
+):
+    await ready(client)
+    profile = await a_row(client)
+    tab = await link_tab_of(client, remote, row_browser, profile)
+    await authorize(remote, tab)
+    await settled(client, profile, "awaiting_copy")
+    remote.refuse_code = (409, "BUSINESS_REJECTED", "授权码与当前授权链接不匹配")
+
+    tab.press()
+    said = await settled(client, profile, "failed")
+
+    assert said["message"] == "BUSINESS_REJECTED: 授权码与当前授权链接不匹配"
+    assert tab.closed is False
+    assert (await records_of(client))["total"] == 0
+    # Pressed again once the platform takes it, it goes through.
+    remote.refuse_code = None
+    tab.press()
+    await settled(client, profile, "onboarded")
+    assert tab.closed is True
 
 
 # --- who may ---------------------------------------------------------------------

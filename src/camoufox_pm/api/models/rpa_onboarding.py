@@ -173,11 +173,25 @@ class RowOpenData(BaseModel):
 class SystemProgress(BaseModel):
     #: "waiting" for the browser to go from sign-in to onboarding; "applying"
     #: for an order number; "fetching" the link; "queued" behind another order;
-    #: "opened" once the link is open in a tab; "failed".
-    state: Literal["waiting", "applying", "fetching", "queued", "opened", "failed"]
+    #: "opened" once the link is open in a tab; "awaiting_copy" once that tab
+    #: shows the code and its Copy code button is waited for; "submitting" the
+    #: code; then "onboarded", "unknown" for a result to be verified, or "failed".
+    state: Literal[
+        "waiting",
+        "applying",
+        "fetching",
+        "queued",
+        "opened",
+        "awaiting_copy",
+        "submitting",
+        "onboarded",
+        "unknown",
+        "failed",
+    ]
     #: Why it failed, by this app's code.
     reason: str | None = None
-    #: The platform's own code and words, when it was the platform that refused.
+    #: The platform's own words: its code and message when it refused, or why
+    #: the system did not create the account.
     message: str | None = None
     order_no: str | None = None
 

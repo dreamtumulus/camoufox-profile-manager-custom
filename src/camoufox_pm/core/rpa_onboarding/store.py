@@ -92,25 +92,55 @@ def initialize_tables(connection: sqlite3.Connection) -> None:
         "ON rpa_onboarding_record (profile_id, id)"
     )
     # An order taken on the platform for one account and one system, and how far
-    # it has come here. The number is what the later steps go on with. The
-    # authorize link is not kept, here or anywhere: it is a one-time credential.
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS rpa_onboarding_order (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at TIMESTAMP NOT NULL,
-            updated_at TIMESTAMP NOT NULL,
-            profile_id TEXT NOT NULL,
-            email TEXT NOT NULL,
-            system TEXT NOT NULL,
-            order_no TEXT,
-            state TEXT NOT NULL CHECK (state IN ('fetching', 'opened', 'failed')),
-            reason TEXT
-        )
-    """)
+    # it has come here: "fetching" its link, "opened" in a tab, "submitting" its
+    # code, then "succeeded", "create_failed" or "unknown"; or "failed" before a
+    # code was handed over. The number is what the later steps go on with.
+    # Neither the authorize link nor the code is kept, here or anywhere.
+    _orders_without_state_check(connection)
+    connection.execute(_ORDERS)
     connection.execute(
         "CREATE INDEX IF NOT EXISTS rpa_onboarding_order_profile "
         "ON rpa_onboarding_order (profile_id, id)"
     )
+
+
+_ORDERS = """
+    CREATE TABLE IF NOT EXISTS rpa_onboarding_order (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TIMESTAMP NOT NULL,
+        updated_at TIMESTAMP NOT NULL,
+        profile_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        system TEXT NOT NULL,
+        order_no TEXT,
+        state TEXT NOT NULL,
+        reason TEXT
+    )
+"""
+
+
+def _orders_without_state_check(connection: sqlite3.Connection) -> None:
+    """Rebuild a table of orders made while it held its states to a list of three.
+
+    The first version of the table checked `state` against the states it knew
+    then. The states are the code's to keep, so the check is gone: later ones
+    need no rebuild. Every row is carried over as it is.
+    """
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rpa_onboarding_order'"
+    ).fetchone()
+    if row is None or "CHECK" not in str(row[0]):
+        return
+    with connection:
+        connection.execute("ALTER TABLE rpa_onboarding_order RENAME TO rpa_onboarding_order_old")
+        connection.execute("DROP INDEX IF EXISTS rpa_onboarding_order_profile")
+        connection.execute(_ORDERS)
+        connection.execute(
+            "INSERT INTO rpa_onboarding_order (id, created_at, updated_at, profile_id, email, "
+            "system, order_no, state, reason) SELECT id, created_at, updated_at, profile_id, "
+            "email, system, order_no, state, reason FROM rpa_onboarding_order_old"
+        )
+        connection.execute("DROP TABLE rpa_onboarding_order_old")
 
 
 def preview_of(key: str) -> str:
@@ -272,9 +302,8 @@ class RpaStore:
     ) -> None:
         """Note that this profile's account, under this address, is on a system.
 
-        Nothing onboards an account yet, so nothing but the tests calls this:
-        it is here so that what "onboarded" means is said in one place, beside
-        the reading of it.
+        Called when the platform has created the account; what "onboarded"
+        means is said in one place here, beside the reading of it.
         """
         with self.connection:
             self.connection.execute(
@@ -298,8 +327,8 @@ class RpaStore:
     ) -> int:
         """Record one onboarding of one account to one system; returns the record's id.
 
-        `result` is "done", "failed" or "unknown". Nothing onboards an account
-        yet, so nothing but the tests calls this. A record holds no key,
+        `result` is "done", "failed" or "unknown". Called when the platform
+        has a result for a code handed over. A record holds no key,
         authorization link or authorization code, and has no place for one.
         """
         with self.connection:
@@ -364,7 +393,7 @@ class RpaStore:
         return int(cursor.lastrowid or 0)
 
     def set_order_state(self, order_id: int, state: str, reason: str | None = None) -> None:
-        """How far an order has come: "opened" once its link is open, or "failed" and why."""
+        """How far an order has come, and why when it did not get further."""
         with self.connection:
             self.connection.execute(
                 "UPDATE rpa_onboarding_order SET state = ?, reason = ?, updated_at = ? WHERE id = ?",
