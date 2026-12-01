@@ -304,8 +304,10 @@ class Watch:
         where = place(url)
         if where == "login":
             self._from_login.add(page)
-        elif where == "onboarding" and page in self._from_login and not started:
+        elif not started and page in self._from_login and (where == "onboarding" or at_new(url)):
             # One passage: it has to be on the sign-in page again to count again.
+            # An account that is already active lands on /new instead of
+            # /onboarding; it is still signed in and can authorize the link.
             self._from_login.discard(page)
             self.on_passage(self)
         if self.on_visit is not None and (at_new(url) or where == "onboarding"):
