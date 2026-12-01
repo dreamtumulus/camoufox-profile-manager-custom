@@ -155,7 +155,24 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
             manager, profile_id, profile.email, [target.code for target in targets]
         )
         if state in ("timeout", "failed") and await challenge_seen(manager, profile_id):
-            return "challenge", "rpa_challenge"
+            state, reason = "challenge", "rpa_challenge"
+        if state in ("failed", "timeout", "challenge"):
+            # A row with no record cannot be retried from the page; the failure
+            # itself is worth a record, whatever the step that did not finish.
+            store = RpaStore(manager.storage)
+            latest = store.latest_results([(profile_id, profile.email)]).get(profile_id, {})
+            for target in targets:
+                if latest.get(target.code) not in TERMINAL:
+                    store.add_record(
+                        profile_id,
+                        profile.name,
+                        profile.email,
+                        target.code,
+                        target.name,
+                        "failed",
+                        None,
+                        reason=reason or "rpa_row_failed",
+                    )
         return state, reason
     finally:
         try:

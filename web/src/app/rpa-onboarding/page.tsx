@@ -485,7 +485,8 @@ export default function RpaOnboardingPage() {
           values={values}
           unread={problem !== null || systems === null}
           loading={choosing !== null}
-          opening={autoRunning ? new Set(rows.map(row => row.profile_id)) : opening}
+          opening={opening}
+          locked={autoRunning}
           progress={progress}
           onGroup={choose}
           onOnboard={(row, _systems, retry) => onboard(row.profile_id, retry)}

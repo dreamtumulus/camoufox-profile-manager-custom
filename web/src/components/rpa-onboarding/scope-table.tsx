@@ -37,6 +37,7 @@ export function ScopeTable({
   unread,
   loading,
   opening,
+  locked,
   progress,
   onGroup,
   onOnboard,
@@ -54,6 +55,8 @@ export function ScopeTable({
   loading: boolean
   /** The rows whose browser is being opened just now. */
   opening: ReadonlySet<string>
+  /** The auto-onboarding queue is running: every row's button waits, without saying it is opening. */
+  locked?: boolean
   /** How far the rows whose browser is watched have come with each system. */
   progress: RowsProgress
   onGroup: (group: string) => void
@@ -118,7 +121,9 @@ export function ScopeTable({
                   return last === 'failed' || last === 'unknown'
                 })
               : []
-            const why = busy
+            const why = locked
+              ? t('Auto onboarding is running')
+              : busy
               ? t(retrying ? 'Retrying…' : 'Opening this profile’s browser')
               : action.enabled
               ? action.retry
@@ -151,9 +156,9 @@ export function ScopeTable({
                     type="button"
                     className="btn btn-default w-16 px-0"
                     title={why}
-                    disabled={!action.enabled || busy}
+                    disabled={!action.enabled || busy || locked === true}
                     data-opening={busy || undefined}
-                    onClick={() => action.enabled && !busy && onOnboard(row, action.systems, action.retry)}
+                    onClick={() => action.enabled && !busy && locked !== true && onOnboard(row, action.systems, action.retry)}
                   >
                     {busy ? t(retrying ? 'Retrying…' : 'Opening…') : action.enabled && action.retry ? t('Retry') : t('Onboard')}
                   </button>

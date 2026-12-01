@@ -574,6 +574,16 @@ class Onboarding:
         progress.state, progress.reason, progress.message = "failed", reason, message
         if order_id is not None:
             store.set_order_state(order_id, "failed", reason)
+        store.add_record(
+            watching.profile_id,
+            watching.name,
+            watching.email,
+            target.code,
+            target.name,
+            "failed",
+            None,
+            reason=reason,
+        )
         logger.info(
             f"No authorize link for profile {watching.profile_id} on {target.code}: {reason}"
         )

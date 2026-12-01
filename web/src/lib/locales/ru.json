@@ -1906,5 +1906,6 @@
   "Could not save the human level": "Не удалось сохранить уровень человекоподобности",
   "Applies to the next sign-in or onboarding.": "Применяется при следующем входе или подключении.",
   "Challenge": "Проверка",
-  "Could not change the auto onboarding queue": "Не удалось изменить очередь автоподключения"
+  "Could not change the auto onboarding queue": "Не удалось изменить очередь автоподключения",
+  "Auto onboarding is running": "Автоподключение выполняется"
 }

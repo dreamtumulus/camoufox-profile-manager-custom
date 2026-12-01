@@ -1756,5 +1756,6 @@
   "Could not save the human level": "无法保存拟人程度",
   "Applies to the next sign-in or onboarding.": "下次登录或上号时生效。",
   "Challenge": "挑战",
-  "Could not change the auto onboarding queue": "无法更改自动上号队列"
+  "Could not change the auto onboarding queue": "无法更改自动上号队列",
+  "Auto onboarding is running": "自动上号进行中"
 }
