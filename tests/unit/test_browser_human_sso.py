@@ -126,8 +126,8 @@ def human_calls(monkeypatch):
 async def test_sso_enters_the_address_and_presses_with_human_input(fast, human_calls, monkeypatch):
     seen = []
 
-    async def fake_authentik(page, email, password, human=None):
-        seen.append(human)
+    async def fake_authentik(page, email, password):
+        seen.append((email, password))
         return "identity entered"
 
     monkeypatch.setattr(bs, "_authentik_login", fake_authentik)
@@ -143,7 +143,7 @@ async def test_sso_enters_the_address_and_presses_with_human_input(fast, human_c
         ("click", "button"),
     ]
     assert ("fill", "email") not in page.log
-    assert seen and seen[0] is not None
+    assert seen == [("me@example.com", "secret")]
 
 
 async def test_manual_sign_in_keeps_fill_and_click(fast, human_calls):
@@ -157,9 +157,7 @@ async def test_manual_sign_in_keeps_fill_and_click(fast, human_calls):
     assert human_calls == []
 
 
-async def test_authentik_types_identity_and_password_with_human_input(
-    fast, human_calls, monkeypatch
-):
+async def test_authentik_fills_and_clicks_without_human_input(fast, human_calls, monkeypatch):
     page = FakePage("https://auth.example.com/if/flow/")
 
     async def fake_wait(page, seconds):
@@ -167,19 +165,16 @@ async def test_authentik_types_identity_and_password_with_human_input(
 
     monkeypatch.setattr(bs, "_authentik_wait", fake_wait)
 
-    outcome = await bs._authentik_login(page, "me@example.com", "secret", human=bs.HumanInput())
+    outcome = await bs._authentik_login(page, "me@example.com", "secret")
 
     assert outcome == "identity entered; password entered and submitted"
-    kinds = [call[0] for call in human_calls]
-    assert kinds.count("type") == 2
-    assert ("type", "identity", "me@example.com") in human_calls
-    assert ("type", "password", "secret") in human_calls
-    assert ("click", "form-submit") in human_calls
-    assert ("fill", "identity") not in page.log
-    assert ("fill", "password") not in page.log
+    assert human_calls == []
+    assert ("fill", "identity") in page.log
+    assert ("fill", "password") in page.log
+    assert ("click", "form-submit") in page.log
 
 
-async def test_authentik_without_human_keeps_fill(fast, human_calls, monkeypatch):
+async def test_authentik_keeps_fill_after_the_identity_step(fast, human_calls, monkeypatch):
     page = FakePage("https://auth.example.com/if/flow/")
 
     async def fake_wait(page, seconds):

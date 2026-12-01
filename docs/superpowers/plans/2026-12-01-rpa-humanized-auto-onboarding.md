@@ -59,9 +59,9 @@
 - Consumes: Task 1 的 `HumanInput`、`human_click`、`human_type`。
 - Produces: `_sign_in_with_sso(..., human: HumanInput | None = None)` 等参数；`human` 为 None 时保持现状。
 
-- [x] **Step 1: 写失败测试**：自动化开启（传 `human`）时 `fill` 不被调用、`keyboard.type` 逐字；关闭时不传 `human`，行为同旧测试。
+- [x] **Step 1: 写失败测试**：自动化开启（传 `human`）时邮箱 `fill` 不被调用、`keyboard.type` 逐字；Authentik 仍用 `fill`/`click`；关闭时不传 `human`，行为同旧测试。
 - [x] **Step 2: 运行确认失败**。
-- [x] **Step 3: 实现**：`open_start_page` 在 `sso_password` 存在时构造 `HumanInput()` 并下传；邮箱、身份、密码用 `human_type`，SSO/提交按钮用 `human_click`；`press_sequentially` 路径改 `human_type`。
+- [x] **Step 3: 实现**：`open_start_page` 在 `sso_password` 存在时构造 `HumanInput()` 并下传；Claude 登录页的邮箱用 `human_type`、SSO 按钮用 `human_click`；**Authentik 身份/密码与提交保持 `fill`/`click`（不拟人）**；`press_sequentially` 路径改 `human_type`。
 - [x] **Step 4: 运行 `tests/unit/test_browser_session.py`、`test_browser_human_sso.py`、`test_browser_input_methods.py` 全过**。
 - [x] **Step 5: 提交**。
 

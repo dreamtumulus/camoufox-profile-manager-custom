@@ -30,6 +30,7 @@
 **目标**
 
 - 页面收到的输入/点击事件流在结构上像真人：有轨迹、悬停、按下间隔、逐键输入、思考停顿、焦点一致；
+- **Authentik 身份/密码页不拟人**：那里保持现有 `fill`/`click`，只保证登录功能；
 - 「配置范围」头部加「自动上号」按钮，**自动化开启时才可点**；
 - 点击后按列表顺序**串行**自动上号；某行失败**跳过继续**；每行结束**关闭浏览器**；
 - 单号 18–25 秒，批量 3 行 2 分钟内完成。
@@ -80,9 +81,9 @@
 | --- | --- |
 | `browser_session.py:536` 邮箱 | `fill` → `human_type` |
 | `browser_session.py:559` SSO 按钮 | `click` → `human_click` |
-| `browser_session.py:504` Authentik 身份 | `fill` → `human_type` |
-| `browser_session.py:464` Authentik 密码 | `fill` → `human_type` |
-| `browser_session.py:444` / `:484` 提交按钮 | `click` → `human_click`（保留 Enter 回退 `:446`、`:486`） |
+| `browser_session.py:504` Authentik 身份 | **保持 `fill`**（Authentik 不拟人，保功能） |
+| `browser_session.py:464` Authentik 密码 | **保持 `fill`**（Authentik 不拟人，保功能） |
+| `browser_session.py:444` / `:484` Authentik 提交按钮 | **保持 `click`**（保留 Enter 回退 `:446`、`:486`） |
 | `watch.py:650` Authorize | `click` → `human_click`（仍然只点 Authorize） |
 | `watch.py:679` Copy code | `click` → `human_click` |
 | `onboarding.py:50` 另一流程邮箱 | `fill` → `human_type`（可选，同一 helper） |
@@ -174,7 +175,7 @@ flowchart TD
     C -- 是 --> D[建队列: 取第一个未上号的行]
     D --> E[启动该行浏览器]
     E --> F[拟人输入邮箱 + 点 SSO]
-    F --> G[Authentik 身份/密码逐字输入 + 提交]
+    F --> G[Authentik 身份/密码: 原生 fill/click（不拟人）]
     G --> H[授权页 点 Authorize]
     H --> I[回调页 点 Copy code + 平台回填]
     I --> J{结果?}
@@ -221,7 +222,7 @@ sequenceDiagram
     Q->>P: 页面加载, 等输入框可见
     Q->>P: human_click(邮箱框) + human_type(邮箱)
     Q->>P: human_click(SSO)
-    Q->>P: Authentik: click + type + click
+    Q->>P: Authentik: fill + click (native)
     Q->>P: human_click(Authorize)
     Q->>P: human_click(Copy code)
     P-->>Q: 平台回填结果
@@ -284,7 +285,7 @@ sequenceDiagram
 | 阶段 | 内容 | 估时 |
 | --- | --- | --- |
 | M1 | `human_input` + 探针台 + 单测 | 1.5 天 |
-| M2 | 接入 8 处（邮箱/密码/按钮） | 1 天 |
+| M2 | 接入 4 处（邮箱/SSO/Authorize/Copy code；Authentik 保持原生） | 1 天 |
 | M3 | 队列 + 接口（启动/状态/暂停/继续/停止） | 1.5 天 |
 | M3.5 | 队列落库 + 重启续跑 + 心跳接管 + 相关测试 | 1 天 |
 | M4 | 前端按钮/状态/汇总/i18n | 1 天 |
