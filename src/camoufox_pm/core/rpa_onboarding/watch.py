@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, urlsplit
 from loguru import logger
 
 from ..app_settings import automation_enabled
+from ..human_input import HumanInput, human_click
 from ..onboarding import OnboardingError
 from . import platform
 from .scope import account_of
@@ -647,7 +648,7 @@ class Onboarding:
                 if await button.is_visible() and await button.is_enabled():
                     if not automation_enabled(self.manager.storage):
                         return
-                    await button.click(timeout=5000)
+                    await human_click(page, button, human=HumanInput())
                     logger.info(
                         f"Authorize pressed for profile {watching.profile_id} on {tab.target.code}"
                     )
@@ -676,7 +677,7 @@ class Onboarding:
                 if await button.is_visible() and await button.is_enabled():
                     if not automation_enabled(self.manager.storage):
                         return
-                    await button.click(timeout=5000)
+                    await human_click(page, button, human=HumanInput())
                     logger.info(
                         f"Copy code pressed for profile {watching.profile_id} on {tab.target.code}"
                     )
