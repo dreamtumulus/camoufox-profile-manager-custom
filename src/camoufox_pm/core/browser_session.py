@@ -300,7 +300,7 @@ AUTHENTIK_IDENTITY = 'input[name="uidField"], input[name="username"]'
 # stages' password inputs in the page, hidden, and they are not the one shown.
 AUTHENTIK_PASSWORD_ID = "input#ak-stage-password-input"
 AUTHENTIK_PASSWORD = 'input[name="password"]'
-AUTHENTIK_STEP_WAIT = 60.0
+AUTHENTIK_STEP_WAIT = 180.0
 # The password input is inside Authentik's flow component. Its open shadow
 # roots are walked here, focus the shown input, so a keyboard entry reaches the
 # field the person sees even when a plain selector finds an older hidden one.

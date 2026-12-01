@@ -23,7 +23,7 @@ from .rpa_onboarding.store import RpaStore
 from .rpa_onboarding.targets import targets_for
 
 #: How long one row may take, waiting for the authorize link and the code included.
-ROW_TIMEOUT = 300.0
+ROW_TIMEOUT = 600.0
 #: How long a standing challenge is given before the row is called one.
 CHALLENGE_GRACE = 240.0
 #: How often the queue and the watcher are asked whether anything moved.
