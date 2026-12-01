@@ -11,6 +11,10 @@ class FakeButton:
     def __init__(self):
         self.clicks = 0
 
+    @property
+    def first(self):
+        return self
+
     async def is_visible(self):
         return True
 

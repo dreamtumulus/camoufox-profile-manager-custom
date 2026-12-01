@@ -925,7 +925,7 @@ class Onboarding:
                     await asyncio.sleep(AUTHORIZE_SETTLE)
                     if not self._current(watching, tab) or tab.settled:
                         return
-                    if not at_any(str(getattr(page, "url", "")), AUTHORIZE):
+                    if not at_any(str(getattr(page, "url", "")), CALLBACK):
                         return
                     if not await button.is_visible() or not await button.is_enabled():
                         continue
@@ -939,7 +939,10 @@ class Onboarding:
                     # The click is what the page asks for; the code it shows is
                     # then read and handed over even if the counter missed it.
                     await asyncio.sleep(1.0)
-                    if await self._current(watching, tab) and not tab.settled:
+                    # The listener counted this press too; handed over here, it
+                    # must not be handed over a second time by the waiting.
+                    await page.evaluate(TAKEN)
+                    if self._current(watching, tab) and not tab.settled:
                         await self._copied(watching, tab)
                     return
             logger.info(

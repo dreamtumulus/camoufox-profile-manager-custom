@@ -56,8 +56,13 @@ class Tab(Listened):
         self.copy_visible = True
 
     def get_by_role(self, role, name=None, exact=False):
-        assert role == "button" and name == "Authorize" and exact
-        return _Click(self, "authorize")
+        assert role == "button"
+        if name == "Authorize":
+            assert exact
+            return _Click(self, "authorize")
+        # Copy code is looked for by its accessible name, which may be worded either way.
+        assert name.search("Copy code") and name.search("复制代码")
+        return _Click(self, "copy")
 
     def locator(self, selector):
         assert "Copy code" in selector
@@ -992,6 +997,31 @@ async def test_pressing_more_than_once_hands_the_code_over_once(
 
     assert len(remote.code_requests) == 1
     assert RpaStore(manager.storage).records(None)[1] == 1
+
+
+async def test_the_automatic_copy_code_press_hands_the_code_over_once(
+    onboarding, manager, remote, monkeypatch
+):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    monkeypatch.setattr(watch, "AUTHORIZE_SETTLE", 0.0)
+    stub_human_click(monkeypatch)
+    watching, link_tab = await link_opened(onboarding)
+    (number,) = remote.orders
+    await authorized(remote, link_tab)
+    # This link's code by its ending, which the platform refuses: no result, the tab stays.
+    link_tab.shows = f"wrongcode#{rpa.state_of(number)}"
+
+    for _ in range(300):
+        await asyncio.sleep(0.02)
+        if watching.progress["iwz"].state == "failed":
+            break
+    # The press is counted by the page's listener as well; it is not handed over again.
+    await asyncio.sleep(0.2)
+
+    assert link_tab.copy_clicks == 1
+    assert len(remote.code_requests) == 1
+    assert watching.progress["iwz"].reason == "rpa_platform_refused"
+    assert link_tab.closed is False
 
 
 async def test_the_tab_has_to_have_been_on_the_authorize_page(
