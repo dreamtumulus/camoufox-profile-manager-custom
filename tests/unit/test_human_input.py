@@ -176,3 +176,13 @@ async def test_level_off_types_with_fill(pauses):
     )
     assert locator.fills == ["a@b.c"]
     assert page.keyboard.calls == []
+
+
+def test_the_realistic_level_hovers_and_pauses_longer_than_basic():
+    basic = hu.human_for("basic")
+    realistic = hu.human_for("realistic")
+
+    assert realistic.level == "realistic"
+    assert realistic.hover_ms[1] > basic.hover_ms[1]
+    assert realistic.pause_ms[1] > basic.pause_ms[1]
+    assert hu.human_for("off").level == "off"

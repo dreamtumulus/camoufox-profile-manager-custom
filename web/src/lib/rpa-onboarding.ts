@@ -26,6 +26,8 @@ export interface SystemParam {
   options: SystemOption[] | null
   /** The platform's own description of it. */
   hint: string | null
+  /** The platform's own text for an empty choice, when it gives one. */
+  placeholder?: string | null
 }
 
 /** What the rules below need to know of a system of the RPA platform that accounts can be onboarded to. */

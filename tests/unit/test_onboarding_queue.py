@@ -109,7 +109,7 @@ async def test_stop_cancels_the_rest_and_closes_the_running_browser(manager):
     assert queue.status()["state"] == "cancelled"
 
 
-async def test_a_restart_marks_the_running_row_interrupted_and_continues(manager):
+async def test_a_restart_marks_the_running_row_interrupted_and_continues(manager, monkeypatch):
     store = RpaStore(manager.storage)
     store.save_run("r1", "group", [("p1", "a@x"), ("p2", "b@x")])
     store.set_row("r1", 0, state="running", started_at="2026-12-01T00:00:00+00:00")
@@ -119,6 +119,10 @@ async def test_a_restart_marks_the_running_row_interrupted_and_continues(manager
         seen.append(profile_id)
         return "done", None
 
+    async def readable(_manager):
+        return True
+
+    monkeypatch.setattr(oq, "systems_readable", readable)
     queue = oq.OnboardingQueue(manager, runner)
     await queue.recover()
     await queue._task
@@ -162,3 +166,101 @@ async def test_start_is_refused_with_nothing_to_do(manager):
         await queue.start([])
 
     assert refused.value.code == "rpa_no_rows"
+
+
+async def test_a_live_run_of_another_instance_is_left_alone(manager, monkeypatch):
+    store = RpaStore(manager.storage)
+    store.save_run("r1", "group", [("p1", "a@x")])
+    store.set_row("r1", 0, state="running")
+    store.set_run("r1", owner_instance="other-instance", heartbeat_at=oq._now())
+    seen = []
+
+    async def runner(_manager, profile_id, _email):
+        seen.append(profile_id)
+        return "done", None
+
+    async def readable(_manager):
+        return True
+
+    monkeypatch.setattr(oq, "systems_readable", readable)
+    queue = oq.OnboardingQueue(manager, runner)
+    await queue.recover()
+
+    assert queue._task is None
+    assert seen == []
+    assert queue.status()["rows"][0]["state"] == "running"
+    # The run is looked at again once the other instance's heartbeat can be stale.
+    assert queue._retry_task is not None
+    queue._retry_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await queue._retry_task
+
+
+async def test_a_stale_owner_is_taken_over(manager, monkeypatch):
+    store = RpaStore(manager.storage)
+    store.save_run("r1", "group", [("p1", "a@x"), ("p2", "b@x")])
+    store.set_row("r1", 0, state="running")
+    store.set_run("r1", owner_instance="other-instance", heartbeat_at="2026-01-01T00:00:00+00:00")
+    seen = []
+
+    async def runner(_manager, profile_id, _email):
+        seen.append(profile_id)
+        return "done", None
+
+    async def readable(_manager):
+        return True
+
+    monkeypatch.setattr(oq, "systems_readable", readable)
+    queue = oq.OnboardingQueue(manager, runner)
+    await queue.recover()
+    await queue._task
+
+    assert seen == ["p2"]
+    assert [row["state"] for row in queue.status()["rows"]] == ["interrupted", "done"]
+
+
+async def test_a_restart_without_a_readable_platform_waits_paused(manager, monkeypatch):
+    store = RpaStore(manager.storage)
+    store.save_run("r1", "group", [("p1", "a@x")])
+    store.set_row("r1", 0, state="running")
+
+    async def unreadable(_manager):
+        return False
+
+    monkeypatch.setattr(oq, "systems_readable", unreadable)
+    queue = oq.OnboardingQueue(manager, runner=lambda *args: None)
+    await queue.recover()
+
+    status = queue.status()
+    assert status["state"] == "paused"
+    assert status["pause_reason"] == "disconnected"
+    assert status["rows"][0]["state"] == "interrupted"
+
+
+async def test_two_challenge_rows_pause_the_queue(manager):
+    async def runner(_manager, profile_id, _email):
+        return ("challenge", "rpa_challenge") if profile_id in ("p2", "p3") else ("done", None)
+
+    queue = oq.OnboardingQueue(manager, runner)
+    await queue.start([("p1", "a@x"), ("p2", "b@x"), ("p3", "c@x")])
+    await queue._task
+
+    status = queue.status()
+    assert status["state"] == "paused"
+    assert status["pause_reason"] == "challenge"
+    assert [row["state"] for row in status["rows"]] == ["done", "challenge", "challenge"]
+
+
+async def test_stopping_an_idle_queue_keeps_the_last_result(manager):
+    async def runner(_manager, _profile_id, _email):
+        return "done", None
+
+    queue = oq.OnboardingQueue(manager, runner)
+    await queue.start([("p1", "a@x")])
+    await queue._task
+    done = queue.status()["state"]
+
+    await queue.stop()
+
+    assert done == "done"
+    assert queue.status()["state"] == "done"

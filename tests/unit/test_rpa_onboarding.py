@@ -301,13 +301,14 @@ def test_text_numbers_and_fixed_choices_become_fields():
     assert fields == [
         {"key": "node", "label": "Exit node", "type": "select", "required": True,
          "options": [{"value": "worker-01", "label": "worker-01"},
-                     {"value": "worker-02", "label": "worker-02"}], "hint": None},
+                     {"value": "worker-02", "label": "worker-02"}], "hint": None,
+         "placeholder": None},
         {"key": "limit", "label": "limit", "type": "number", "required": False,
-         "options": None, "hint": "Leave empty for the default"},
+         "options": None, "hint": "Leave empty for the default", "placeholder": None},
         {"key": "ratio", "label": "ratio", "type": "number", "required": False,
-         "options": None, "hint": None},
+         "options": None, "hint": None, "placeholder": None},
         {"key": "note", "label": "Note", "type": "text", "required": False,
-         "options": None, "hint": None},
+         "options": None, "hint": None, "placeholder": None},
     ]  # fmt: skip
 
 
@@ -915,5 +916,20 @@ def test_live_options_are_value_label_objects_with_dependent_hints():
             }
         ],
         "hint": None,
+        "placeholder": None,
     }
     assert fields[2]["options"][0]["node"] == "worker-01"
+
+
+def test_a_placeholder_from_the_platform_is_carried_to_the_field():
+    schema = {
+        "type": "object",
+        "properties": {
+            "org": {"type": "string", "placeholder": "自动归属（可留空）"},
+        },
+    }
+
+    fields, supported = platform.params_of(schema)
+
+    assert supported is True
+    assert fields[0]["placeholder"] == "自动归属（可留空）"

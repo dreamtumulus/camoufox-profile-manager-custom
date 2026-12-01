@@ -18,6 +18,7 @@ from typing import Any
 from loguru import logger
 
 from .app_settings import authentik_password, automation_enabled, human_level
+from .rpa_onboarding import platform
 from .rpa_onboarding.store import RpaStore
 from .rpa_onboarding.targets import targets_for
 
@@ -29,6 +30,12 @@ POLL = 0.5
 TERMINAL = ("done", "failed", "unknown")
 #: Where a row's own browser is sent first, as the button on the page does.
 CLAUDE = "https://claude.ai"
+#: This process. A run carries the instance that is working it, so that another
+#: instance can tell a live run from one whose process is gone.
+INSTANCE = uuid.uuid4().hex
+HEARTBEAT_SECONDS = 10.0
+#: A heartbeat older than this means no live instance owns the run.
+STALE_SECONDS = 30.0
 
 
 class QueueError(Exception):
@@ -45,6 +52,45 @@ Runner = Callable[[Any, str, str], Awaitable[tuple[str, str | None]]]
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _fresh(stamp: str | None) -> bool:
+    """Whether a heartbeat is recent enough to say its instance is still working."""
+    if not stamp:
+        return False
+    try:
+        seen = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return False
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - seen).total_seconds() < STALE_SECONDS
+
+
+async def systems_readable(manager: Any) -> bool:
+    """Whether the saved connection can be read just now."""
+    credentials = RpaStore(manager.storage).credentials()
+    if credentials is None:
+        return False
+    try:
+        await platform.read_systems(*credentials)
+    except Exception:  # noqa: BLE001 - unreadable is unreadable, whatever the reason
+        return False
+    return True
+
+
+async def challenge_seen(manager: Any, profile_id: str) -> bool:
+    """Whether any page of the row's browser is on a challenge or captcha."""
+    session = manager.browser_sessions.active_sessions.get(profile_id)
+    context = None if session is None else session.context
+    if context is None:
+        return False
+    try:
+        pages = [page for page in context.pages if not page.is_closed()]
+    except Exception:  # noqa: BLE001 - a closed window is not a challenge
+        return False
+    words = ("challenge", "captcha", "turnstile", "arkose")
+    return any(any(word in str(page.url).lower() for word in words) for page in pages)
 
 
 async def wait_for_result(
@@ -86,6 +132,13 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
     targets = await targets_for(manager, profile)
     if not targets:
         return "skipped", "rpa_no_systems"
+    latest = (
+        RpaStore(manager.storage).latest_results([(profile_id, profile.email)]).get(profile_id, {})
+    )
+    if any(latest.get(target.code) in ("failed", "unknown") for target in targets):
+        # A failed account needs the retry flow, which starts from /new; a plain
+        # open would wait for a sign-in that already happened and then time out.
+        return "skipped", "rpa_retry_required"
     automated = automation_enabled(manager.storage)
     sso_password = authentik_password(manager.storage) if automated else None
     try:
@@ -98,9 +151,12 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
             sso_password=sso_password,
             human_level=human_level(manager.storage),
         )
-        return await wait_for_result(
+        state, reason = await wait_for_result(
             manager, profile_id, profile.email, [target.code for target in targets]
         )
+        if state in ("timeout", "failed") and await challenge_seen(manager, profile_id):
+            return "challenge", "rpa_challenge"
+        return state, reason
     finally:
         try:
             await manager.close_browser(profile_id)
@@ -115,8 +171,11 @@ class OnboardingQueue:
         self.manager = manager
         self._runner = runner or run_row
         self._task: asyncio.Task[None] | None = None
+        self._retry_task: asyncio.Task[None] | None = None
         self._pause_requested = False
         self._stop_requested = False
+        #: Rows in a row that ended on a challenge; two of them pause the queue.
+        self._challenges = 0
 
     def _store(self) -> RpaStore:
         return RpaStore(self.manager.storage)
@@ -148,8 +207,10 @@ class OnboardingQueue:
             raise QueueError("No rows to onboard", "rpa_no_rows")
         run_id = uuid.uuid4().hex
         self._store().save_run(run_id, group_id, rows)
+        self._store().set_run(run_id, owner_instance=INSTANCE, heartbeat_at=_now())
         self._pause_requested = False
         self._stop_requested = False
+        self._challenges = 0
         self._task = asyncio.create_task(self._work(run_id), name="rpa-auto-onboarding")
         return self.status()
 
@@ -169,7 +230,14 @@ class OnboardingQueue:
             raise QueueError("The queue is not paused", "rpa_auto_not_paused")
         self._pause_requested = False
         self._stop_requested = False
-        self._store().set_run(run["id"], state="running", pause_reason=None)
+        self._challenges = 0
+        self._store().set_run(
+            run["id"],
+            state="running",
+            pause_reason=None,
+            owner_instance=INSTANCE,
+            heartbeat_at=_now(),
+        )
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._work(run["id"]), name="rpa-auto-onboarding")
         return self.status()
@@ -177,7 +245,8 @@ class OnboardingQueue:
     async def stop(self) -> dict[str, Any]:
         self._stop_requested = True
         run = self._store().latest_run()
-        if run is None:
+        if run is None or run["state"] not in ("running", "paused"):
+            # Nothing is being worked: the last run's own outcome is left alone.
             return self.status()
         row = self._store().running_row(run["id"])
         if row is not None:
@@ -195,6 +264,18 @@ class OnboardingQueue:
         run = self._store().latest_run()
         if run is None or run["state"] != "running":
             return
+        # Another instance may be working this run right now: its heartbeat is
+        # the only thing that says so, and it is not taken over while it is fresh.
+        owner = run.get("owner_instance")
+        if owner and owner != INSTANCE and _fresh(run.get("heartbeat_at")):
+            # Its instance looks alive. It may be gone without its heartbeat
+            # having gone stale yet, so the run is looked at again once that
+            # can no longer be true.
+            if self._retry_task is None or self._retry_task.done():
+                self._retry_task = asyncio.create_task(
+                    self._recover_later(), name="rpa-auto-recover"
+                )
+            return
         row = self._store().running_row(run["id"])
         if row is not None:
             # It may have taken an order or even created the account already:
@@ -209,13 +290,27 @@ class OnboardingQueue:
         if not automation_enabled(self.manager.storage):
             self._store().set_run(run["id"], state="paused", pause_reason="automation_off")
             return
+        if not await systems_readable(self.manager):
+            # No connection, or a platform that cannot be read: nothing to go on.
+            self._store().set_run(run["id"], state="paused", pause_reason="disconnected")
+            return
         self._pause_requested = False
         self._stop_requested = False
+        self._challenges = 0
+        self._store().set_run(run["id"], owner_instance=INSTANCE, heartbeat_at=_now())
         self._task = asyncio.create_task(self._work(run["id"]), name="rpa-auto-onboarding")
+
+    async def _recover_later(self) -> None:
+        """Look again after a heartbeat that looks alive has had time to go stale."""
+        await asyncio.sleep(STALE_SECONDS + 1)
+        await self.recover()
 
     async def shutdown(self) -> None:
         """The process is going away; leave the run as it was for `recover`."""
         self._stop_requested = True
+        if self._retry_task is not None:
+            self._retry_task.cancel()
+            self._retry_task = None
         if self._task is not None:
             self._task.cancel()
             try:
@@ -226,27 +321,55 @@ class OnboardingQueue:
 
     # --- the loop --------------------------------------------------------------------
 
+    async def _beat(self, run_id: str) -> None:
+        """Keep saying this instance is still working the run."""
+        while True:
+            try:
+                self._store().set_run(run_id, heartbeat_at=_now())
+            except Exception as exc:  # noqa: BLE001 - a heartbeat is not worth a crash
+                logger.info(f"Queue heartbeat not written: {type(exc).__name__}")
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+
     async def _work(self, run_id: str) -> None:
         store = self._store()
-        while not self._stop_requested:
-            if self._pause_requested:
-                await asyncio.sleep(POLL)
-                continue
-            row = store.next_queued(run_id)
-            if row is None:
-                store.set_run(run_id, state="done", finished_at=_now())
-                return
-            store.set_row(run_id, row["position"], state="running", started_at=_now())
+        beat = asyncio.create_task(self._beat(run_id), name="rpa-auto-heartbeat")
+        try:
+            while not self._stop_requested:
+                if self._pause_requested:
+                    await asyncio.sleep(POLL)
+                    continue
+                row = store.next_queued(run_id)
+                if row is None:
+                    store.set_run(run_id, state="done", finished_at=_now())
+                    return
+                if self._pause_requested:
+                    continue
+                store.set_row(run_id, row["position"], state="running", started_at=_now())
+                try:
+                    state, reason = await self._runner(
+                        self.manager, row["profile_id"], row["email"]
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - a row that fails does not stop the queue
+                    state, reason = "failed", type(exc).__name__
+                store.set_row(
+                    run_id, row["position"], state=state, reason=reason, finished_at=_now()
+                )
+                logger.info(
+                    f"Auto onboarding row {row['position'] + 1} for {row['profile_id']}: {state}"
+                )
+                self._challenges = self._challenges + 1 if state == "challenge" else 0
+                if self._challenges >= 2:
+                    self._pause_requested = True
+                    store.set_run(run_id, state="paused", pause_reason="challenge")
+                    return
+        finally:
+            beat.cancel()
             try:
-                state, reason = await self._runner(self.manager, row["profile_id"], row["email"])
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - a row that fails does not stop the queue
-                state, reason = "failed", type(exc).__name__
-            store.set_row(run_id, row["position"], state=state, reason=reason, finished_at=_now())
-            logger.info(
-                f"Auto onboarding row {row['position'] + 1} for {row['profile_id']}: {state}"
-            )
+                await beat
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
 
 
 _QUEUES: dict[int, OnboardingQueue] = {}

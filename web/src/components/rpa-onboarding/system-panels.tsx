@@ -230,7 +230,7 @@ function ParamField({ param, value, onChange, onSave }: { param: SystemParam; va
             onSave()
           }}
         >
-          <option value="">{t('Choose…')}</option>
+          <option value="">{param.placeholder ?? t('Choose…')}</option>
           {(param.options ?? []).map(option => (
             <option key={option.value} value={option.value}>{option.label}</option>
           ))}

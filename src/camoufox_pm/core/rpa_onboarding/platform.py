@@ -237,6 +237,11 @@ def params_of(schema: Any, live: Any = None) -> tuple[list[dict[str, Any]], bool
                 "required": key in required,
                 "options": options,
                 "hint": hint if isinstance(hint, str) and hint else None,
+                "placeholder": (
+                    field["placeholder"]
+                    if isinstance(field.get("placeholder"), str) and field["placeholder"]
+                    else None
+                ),
             }
         )
     return fields, supported

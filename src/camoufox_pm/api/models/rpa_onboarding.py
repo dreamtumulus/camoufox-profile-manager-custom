@@ -60,6 +60,9 @@ class SystemParam(BaseModel):
     required: bool
     options: list[SystemOption] | None = Field(default=None, description="For a select")
     hint: str | None = Field(default=None, description="The platform's own description of it")
+    placeholder: str | None = Field(
+        default=None, description="The platform's own text for an empty choice"
+    )
 
 
 class SystemData(BaseModel):

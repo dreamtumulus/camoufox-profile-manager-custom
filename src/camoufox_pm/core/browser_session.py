@@ -27,7 +27,7 @@ import psutil
 from loguru import logger
 
 from ..config import get_settings
-from .human_input import HumanInput, human_click, human_type
+from .human_input import HumanInput, human_click, human_for, human_type
 from .proxy_chain import PipeRelay, front_dialer
 from .socks_relay import SocksRelay
 
@@ -613,7 +613,7 @@ async def _open_start_page(
     if page is None or not email:
         return
     began = asyncio.get_running_loop().time()
-    human = HumanInput(level=human_level) if sso_password else None
+    human = human_for(human_level) if sso_password else None
     try:
         outcome = await _sign_in_with_sso(page, url, email, sso_password, human=human)
     except Exception as exc:  # noqa: BLE001 - the window stays usable by hand

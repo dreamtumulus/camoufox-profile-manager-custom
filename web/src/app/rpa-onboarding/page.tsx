@@ -363,7 +363,7 @@ export default function RpaOnboardingPage() {
   const autoRunning = auto?.state === 'running' || auto?.state === 'paused'
   const currentAutoRow = auto?.rows.find(row => row.state === 'running') ?? null
   const doneAutoRows = auto?.rows.filter(row => row.state === 'done').length ?? 0
-  const failedAutoRows = auto?.rows.filter(row => ['failed', 'timeout', 'interrupted'].includes(row.state)).length ?? 0
+  const failedAutoRows = auto?.rows.filter(row => ['failed', 'timeout', 'interrupted', 'challenge'].includes(row.state)).length ?? 0
   const finishedAutoRows = auto?.rows.filter(row => row.state !== 'queued').length ?? 0
   const currentAutoIndex = currentAutoRow
     ? currentAutoRow.position + 1
@@ -385,7 +385,7 @@ export default function RpaOnboardingPage() {
             : await rpaAutoAPI.stop()
       setAuto(answer)
     } catch (err) {
-      toast('error', t('Auto onboarding could not start'), err instanceof Error ? t(err.message) : String(err))
+      toast('error', t('Could not change the auto onboarding queue'), err instanceof Error ? t(err.message) : String(err))
       // The button is disabled while automation is off; the server is asked for the truth.
       try {
         const config = await systemAPI.config()

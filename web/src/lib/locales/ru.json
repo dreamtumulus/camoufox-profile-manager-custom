@@ -1904,5 +1904,7 @@
   "How the automation moves and types inside a page. Applies to the next sign-in or onboarding.": "Как автоматизация двигает мышь и печатает на странице. Применяется при следующем входе или подключении.",
   "Human level saved": "Уровень человекоподобности сохранён",
   "Could not save the human level": "Не удалось сохранить уровень человекоподобности",
-  "Applies to the next sign-in or onboarding.": "Применяется при следующем входе или подключении."
+  "Applies to the next sign-in or onboarding.": "Применяется при следующем входе или подключении.",
+  "Challenge": "Проверка",
+  "Could not change the auto onboarding queue": "Не удалось изменить очередь автоподключения"
 }

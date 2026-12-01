@@ -95,3 +95,20 @@ async def test_a_row_launches_watches_signs_in_and_closes(manager, monkeypatch):
         "realistic",
     )
     assert manager.closed == ["p1"]
+
+
+async def test_a_row_that_needs_the_retry_flow_is_skipped(manager, monkeypatch):
+    from camoufox_pm.core.rpa_onboarding.store import RpaStore
+
+    async def targets(_manager, _profile):
+        return [SimpleNamespace(code="onedayapi")]
+
+    RpaStore(manager.storage).add_record(
+        "p1", "Row one", "user@example.com", "onedayapi", "OneDay", "failed"
+    )
+    monkeypatch.setattr(oq, "targets_for", targets)
+
+    state, reason = await oq.run_row(manager, "p1", "user@example.com")
+
+    assert (state, reason) == ("skipped", "rpa_retry_required")
+    assert manager.launched == []

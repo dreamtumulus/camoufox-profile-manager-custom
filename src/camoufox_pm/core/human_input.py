@@ -42,6 +42,22 @@ class HumanInput:
     seed: int | None = None
 
 
+def human_for(level: str) -> HumanInput:
+    """The timing a level asks for: `realistic` hovers and pauses longer than `basic`."""
+    if level == "off":
+        return HumanInput(level="off")
+    if level == "realistic":
+        return HumanInput(
+            level="realistic",
+            hover_ms=(150, 350),
+            press_ms=(70, 150),
+            iki_ms=(70, 180),
+            pause_ms=(300, 900),
+            pause_every=12,
+        )
+    return HumanInput(level="basic")
+
+
 async def _pause(seconds: float) -> None:
     """The one place time passes, so a test can take none."""
     await asyncio.sleep(seconds)

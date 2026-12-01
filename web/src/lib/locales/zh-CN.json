@@ -1754,5 +1754,7 @@
   "How the automation moves and types inside a page. Applies to the next sign-in or onboarding.": "自动化在页面里移动和输入的方式。下次登录或上号时生效。",
   "Human level saved": "拟人程度已保存",
   "Could not save the human level": "无法保存拟人程度",
-  "Applies to the next sign-in or onboarding.": "下次登录或上号时生效。"
+  "Applies to the next sign-in or onboarding.": "下次登录或上号时生效。",
+  "Challenge": "挑战",
+  "Could not change the auto onboarding queue": "无法更改自动上号队列"
 }
