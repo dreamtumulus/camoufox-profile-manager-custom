@@ -31,6 +31,7 @@ it is used and is kept nowhere: not in the table of orders, not in a log.
 
 import asyncio
 import re
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -639,6 +640,8 @@ class Onboarding:
             # The type only: what went wrong may quote the link.
             self._failed(store, order_id, watching, target, progress, "rpa_failed", None)
             logger.warning(f"Onboarding step two failed unexpectedly: {type(exc).__name__}")
+            # Frames only, never the message: a link or a code may be quoted there.
+            logger.debug("Step two traceback:\n" + "".join(traceback.format_tb(exc.__traceback__)))
 
     def _failed(
         self,
