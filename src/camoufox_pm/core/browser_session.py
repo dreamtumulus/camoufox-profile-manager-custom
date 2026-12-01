@@ -285,6 +285,8 @@ _SSO_LABEL = re.compile(r"\bSSO\b")
 # Never the button that sends a message to the mailbox.
 _MAIL_LABEL = re.compile(r"e-?mail", re.IGNORECASE)
 EMAIL_FIELD_WAIT = 60.0
+#: A Cloudflare challenge is pressed by hand, so the form is given longer to appear.
+CHALLENGE_WAIT = 180.0
 SSO_WAIT_AFTER_FILL = 20.0
 SSO_WAIT_AFTER_TYPING = 25.0
 # How long the button must stay shown and enabled before it is pressed.
@@ -398,6 +400,7 @@ async def _wait_for_sign_in(page: Any, field: Any, seconds: float) -> bool:
                 title = ""
             if "just a moment" in title or "security verification" in title:
                 logger.info("Cloudflare challenge shown; press 'Verify you are human' by hand")
+                deadline = max(deadline, started + CHALLENGE_WAIT)
             else:
                 logger.info(f"Still waiting for the sign-in form (title={title!r})")
         if loop.time() >= deadline:
@@ -567,7 +570,7 @@ async def _sign_in_with_sso(
     try:
         ready = await asyncio.wait_for(
             _wait_for_sign_in(page, field, EMAIL_FIELD_WAIT),
-            EMAIL_FIELD_WAIT + 10,
+            max(EMAIL_FIELD_WAIT, CHALLENGE_WAIT) + 20,
         )
     except asyncio.TimeoutError:
         # A challenge page can leave a Playwright call waiting; the row must not wait with it.

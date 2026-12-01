@@ -25,7 +25,7 @@ from .rpa_onboarding.targets import targets_for
 #: How long one row may take, waiting for the authorize link and the code included.
 ROW_TIMEOUT = 300.0
 #: How long a standing challenge is given before the row is called one.
-CHALLENGE_GRACE = 120.0
+CHALLENGE_GRACE = 240.0
 #: How often the queue and the watcher are asked whether anything moved.
 POLL = 0.5
 #: What a record's result can be when it is no longer going to change.
