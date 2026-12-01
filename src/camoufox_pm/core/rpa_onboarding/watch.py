@@ -905,7 +905,12 @@ class Onboarding:
                 # Still the callback page, and the code it shows is this link's.
                 if not at_any(str(getattr(page, "url", "")), CALLBACK):
                     return
-                if code_in(await page.evaluate(READ), tab.state) is None:
+                try:
+                    text = await asyncio.wait_for(page.evaluate(READ), 5.0)
+                except Exception:  # noqa: BLE001 - a page between navigations answers late
+                    await asyncio.sleep(AUTO_CLICK_POLL)
+                    continue
+                if code_in(text, tab.state) is None:
                     await asyncio.sleep(AUTO_CLICK_POLL)
                     continue
                 if await button.is_visible() and await button.is_enabled():
