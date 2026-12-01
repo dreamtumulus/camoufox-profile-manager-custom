@@ -291,3 +291,27 @@ async def test_no_turnstile_click_once_the_form_is_there(monkeypatch):
 
     assert await bs._wait_for_sign_in(page, field, bs.HumanInput(), 1.0) is True
     assert clicked == []
+
+
+class EmptyThing:
+    @property
+    def first(self):
+        return self
+
+    async def count(self):
+        return 0
+
+    async def input_value(self):
+        return ""
+
+
+class NoWidgetPage(FakePage):
+    def locator(self, selector):
+        if selector in (bs.TURNSTILE_TOKEN, "iframe", bs.TURNSTILE_HOST):
+            return EmptyThing()
+        return super().locator(selector)
+
+
+async def test_a_challenge_page_without_a_widget_is_not_an_error():
+    page = NoWidgetPage("https://claude.ai/login")
+    assert await bs._turnstile_point(page) is None

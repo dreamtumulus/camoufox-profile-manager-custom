@@ -409,6 +409,7 @@ async def _turnstile_point(page: Any) -> tuple[float, float] | None:
         if 150 <= width <= 600 and 30 <= height <= 140:
             # The checkbox is at the widget's left, vertically centred.
             return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
+    box = None
     try:
         host = page.locator(TURNSTILE_HOST).first
         if await host.count():
@@ -425,22 +426,44 @@ async def _turnstile_point(page: Any) -> tuple[float, float] | None:
 async def _wait_for_sign_in(
     page: Any, field: Any, human: HumanInput | None, seconds: float
 ) -> bool:
-    """Wait for the address field, pressing a Turnstile checkbox once when one blocks it."""
+    """Wait for the address field, pressing a Turnstile checkbox when one blocks it."""
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + seconds
-    pressed = False
+    started = loop.time()
+    deadline = started + seconds
+    pressed = 0
+    last_click = 0.0
+    said = False
     while True:
         try:
             if await field.is_visible():
+                if pressed:
+                    logger.info(f"Turnstile passed after {pressed} click(s)")
                 return True
         except Exception:  # noqa: BLE001 - a page between scripts is asked again
             pass
-        if human is not None and not pressed:
-            point = await _turnstile_point(page)
+        if human is not None and pressed < 2 and (pressed == 0 or loop.time() - last_click >= 4.0):
+            try:
+                point = await asyncio.wait_for(_turnstile_point(page), 3.0)
+            except asyncio.TimeoutError:
+                point = None
             if point is not None:
+                logger.info(
+                    f"Turnstile shown at ({point[0]:.0f},{point[1]:.0f}); "
+                    f"pressing it (attempt {pressed + 1})"
+                )
                 await human_click_at(page, *point, human=human)
-                pressed = True
+                pressed += 1
+                last_click = loop.time()
+        if not said and loop.time() - started >= 10:
+            said = True
+            try:
+                title = str(await page.title()).lower()
+            except Exception:  # noqa: BLE001 - no title is not a finding
+                title = ""
+            logger.info(f"Still waiting for the sign-in form (title={title!r})")
         if loop.time() >= deadline:
+            if pressed:
+                logger.info(f"Turnstile not passed after {pressed} click(s)")
             return False
         await asyncio.sleep(_POLL)
 
