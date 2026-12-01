@@ -66,7 +66,7 @@ from camoufox_pm.core import onboarding_queue
 from camoufox_pm.core.app_settings import authentik_password, automation_enabled, human_level
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
-from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, watch
+from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, trail, watch
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
 from camoufox_pm.core.rpa_onboarding.targets import targets_for
 
@@ -470,9 +470,21 @@ async def open_row(profile_id: str):
         )
     # With automation on, the sign-in after Claude's SSO is done with the shared
     # Authentik password. Missing, it is said before any browser is opened.
+    trail.begin(profile_id, profile.name, profile.email, "onboard")
     automated = automation_enabled(manager.storage)
     sso_password = authentik_password(manager.storage) if automated else None
+    trail.log(
+        profile_id,
+        "press",
+        "pressed",
+        automation=automated,
+        sso_password_saved=bool(sso_password),
+        human_level=human_level(manager.storage),
+    )
     if automated and not sso_password:
+        trail.log(
+            profile_id, "press", "refused", level="WARNING", reason="rpa_sso_password_missing"
+        )
         raise OnboardingError(
             "Set the Authentik password in Settings first",
             409,
@@ -480,8 +492,17 @@ async def open_row(profile_id: str):
         )
     # The systems are settled now, at the press, so that the moment the browser
     # comes to onboarding nothing stands between it and the link but the two calls.
-    targets = await _targets(profile)
-    launched = await _launch_row(profile_id)
+    start = trail.started()
+    with trail.acting(profile_id):
+        targets = await _targets(profile)
+    trail.log(
+        profile_id,
+        "press",
+        "systems_chosen",
+        ms=trail.ms_since(start),
+        systems=[_described(target) for target in targets],
+    )
+    launched = await _launch_logged(profile_id)
     was_running = not launched
     sessions = manager.browser_sessions
     # Watched before the page is opened, so that no address it passes is missed.
@@ -494,17 +515,31 @@ async def open_row(profile_id: str):
     # A system that failed is gone through again at once when the browser is on
     # the onboarding page already; nothing is brought to the front or opened then.
     retried = watching is not None and was_running and onboarding.retry(watching)
+    if watching is None:
+        trail.log(
+            profile_id, "watch", "not_watched", reason="no_systems" if not targets else "no_browser"
+        )
+    elif retried:
+        trail.log(profile_id, "watch", "failed_systems_again", url=CLAUDE)
     # A tab it already has on the site is shown as it is; otherwise the page is
     # opened, and only then may the address be entered on it.
-    if not retried and not (was_running and await sessions.show_site(profile_id, CLAUDE)):
+    shown = False
+    if not retried:
+        shown = was_running and await sessions.show_site(profile_id, CLAUDE)
+    if shown:
+        trail.log(profile_id, "start_page", "existing_tab_shown", url=CLAUDE)
+    if not retried and not shown:
         email = profile.email if automated else None
-        sessions.open_start_page(
-            profile_id,
-            CLAUDE,
-            email=email,
-            sso_password=sso_password,
-            human_level=human_level(manager.storage),
-        )
+        trail.log(profile_id, "start_page", "opening", url=CLAUDE, fill_email=email is not None)
+        # The page's sign-in runs in a task of its own, which writes to this row's trail.
+        with trail.acting(profile_id):
+            sessions.open_start_page(
+                profile_id,
+                CLAUDE,
+                email=email,
+                sso_password=sso_password,
+                human_level=human_level(manager.storage),
+            )
     await record_audit("open_rpa_row", profile_id)
     return RowOpenData(
         profile_id=profile_id,
@@ -543,21 +578,36 @@ async def retry_row(profile_id: str):
             409,
             "rpa_row_unavailable",
         )
-    targets = await _targets(profile)
+    trail.begin(profile_id, profile.name, profile.email, "retry")
+    trail.log(profile_id, "press", "pressed")
+    start = trail.started()
+    with trail.acting(profile_id):
+        targets = await _targets(profile)
     latest = _store().latest_results([(profile.id, profile.email)]).get(profile.id, {})
     failed = [target for target in targets if latest.get(target.code) in ("failed", "unknown")]
+    trail.log(
+        profile_id,
+        "press",
+        "systems_chosen",
+        ms=trail.ms_since(start),
+        systems=[_described(target) for target in failed],
+        latest=latest,
+    )
     if not failed:
+        trail.log(profile_id, "press", "refused", level="WARNING", reason="rpa_retry_not_available")
         raise OnboardingError(
             "This row has no failed or unknown system to retry", 409, "rpa_retry_not_available"
         )
-    launched = await _launch_row(profile_id)
+    launched = await _launch_logged(profile_id)
     onboarding = watch.of(manager)
     watching = onboarding.watch(
         profile_id, profile.email, failed, current_principal(), profile.name
     )
     if watching is None:
+        trail.log(profile_id, "press", "refused", level="WARNING", reason="rpa_browser_gone")
         raise OnboardingError("The browser is gone", 409, "rpa_browser_gone")
     if not onboarding.retry_now(watching):
+        trail.log(profile_id, "press", "refused", level="WARNING", reason="rpa_retry_busy")
         raise OnboardingError("This row is already being retried", 409, "rpa_retry_busy")
     await record_audit("retry_rpa_row", profile_id)
     return RowOpenData(
@@ -566,6 +616,45 @@ async def retry_row(profile_id: str):
         url=watch.NEW_URL,
         systems=[target.code for target in failed],
     )
+
+
+async def _launch_logged(profile_id: str) -> bool:
+    """`_launch_row`, written to the onboarding trail: how long, and what stood in the way."""
+    start = trail.started()
+    try:
+        launched = await _launch_row(profile_id)
+    except OnboardingError as exc:
+        trail.log(
+            profile_id,
+            "launch",
+            "failed",
+            level="ERROR",
+            ms=trail.ms_since(start),
+            reason=exc.code,
+            error=type(exc.__cause__).__name__ if exc.__cause__ else None,
+            trace=trail.locations(exc.__cause__) if exc.__cause__ else None,
+        )
+        raise
+    session = get_profile_manager().browser_sessions.active_sessions.get(profile_id)
+    trail.log(
+        profile_id,
+        "launch",
+        "launched" if launched else "already_running",
+        ms=trail.ms_since(start),
+        pid=getattr(session, "process_id", None),
+    )
+    return launched
+
+
+def _described(target: watch.Target) -> dict[str, object]:
+    """A system as the trail writes it: which, which version, whether it takes an order number."""
+    return {
+        "code": target.code,
+        "name": target.name,
+        "version": target.version,
+        "order": target.order_apply is not None,
+        "params": sorted(target.params),
+    }
 
 
 async def _targets(profile) -> list[watch.Target]:

@@ -29,6 +29,7 @@ from loguru import logger
 from ..config import get_settings
 from .human_input import HumanInput, human_click, human_for, human_type
 from .proxy_chain import PipeRelay, front_dialer
+from .rpa_onboarding import trail
 from .socks_relay import SocksRelay
 
 if TYPE_CHECKING:
@@ -383,6 +384,11 @@ def _at_onboarding(page: Any) -> bool:
         return False
 
 
+def _trail(event: str, **fields: Any) -> None:
+    """A line of the onboarding trail, when this runs for an RPA onboarding; else nothing."""
+    trail.log(None, "sign_in", event, **fields)
+
+
 async def _wait_for_sign_in(page: Any, field: Any, seconds: float) -> bool:
     """Wait for the address field; a Cloudflare challenge is left for a person to press."""
     loop = asyncio.get_running_loop()
@@ -392,6 +398,11 @@ async def _wait_for_sign_in(page: Any, field: Any, seconds: float) -> bool:
     while True:
         try:
             if await field.is_visible():
+                _trail(
+                    "email_field_shown",
+                    ms=int((loop.time() - started) * 1000),
+                    url=getattr(page, "url", ""),
+                )
                 return True
         except Exception:  # noqa: BLE001 - a page between scripts is asked again
             pass
@@ -403,10 +414,18 @@ async def _wait_for_sign_in(page: Any, field: Any, seconds: float) -> bool:
                 title = ""
             if "just a moment" in title or "security verification" in title:
                 logger.info("Cloudflare challenge shown; press 'Verify you are human' by hand")
+                _trail("cloudflare_challenge", url=getattr(page, "url", ""), title=title)
                 deadline = max(deadline, started + CHALLENGE_WAIT)
             else:
                 logger.info(f"Still waiting for the sign-in form (title={title!r})")
+                _trail("still_waiting_for_email_field", url=getattr(page, "url", ""), title=title)
         if loop.time() >= deadline:
+            _trail(
+                "email_field_not_shown",
+                level="WARNING",
+                ms=int((loop.time() - started) * 1000),
+                url=getattr(page, "url", ""),
+            )
             return False
         await asyncio.sleep(_POLL)
 
@@ -538,31 +557,62 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
     empty form. Returns what was done, in words fit for the log (no values).
     """
     done: list[str] = []
-    for _ in range(3):
+    loop = asyncio.get_running_loop()
+    for attempt in range(1, 4):
+        began = loop.time()
         kind, field = await _authentik_wait(page, AUTHENTIK_STEP_WAIT)
+        _trail(
+            "authentik_stage",
+            attempt=attempt,
+            stage=kind,
+            ms=int((loop.time() - began) * 1000),
+            url=getattr(page, "url", ""),
+        )
         if kind == "onboarding":
             return _said(done, "already at onboarding")
         if kind == "none":
+            _trail("authentik_no_form", level="WARNING", attempt=attempt)
             return _said(done, "no Authentik sign-in form appeared")
         if kind == "identity":
             await field.fill(email)
             await _press_authentik(field.locator("xpath=ancestor::form[1]"), field)
+            _trail("authentik_identity_submitted", attempt=attempt)
             if "identity entered" not in done:
                 done.append("identity entered")
             # Let the stage change before looking again; the identity form can
             # linger for a moment while the password stage is being built.
             await asyncio.sleep(1.0)
             continue
+        began = loop.time()
         if not await _fill_authentik_password(page, password):
+            _trail(
+                "authentik_no_password_field",
+                level="WARNING",
+                attempt=attempt,
+                ms=int((loop.time() - began) * 1000),
+                url=getattr(page, "url", ""),
+            )
             return _said(done, "no Authentik password form appeared")
+        _trail(
+            "authentik_password_submitted", attempt=attempt, ms=int((loop.time() - began) * 1000)
+        )
         if "password entered and submitted" not in done:
             done.append("password entered and submitted")
         # The flow may have gone back to the identity stage (SAML restart) or
         # moved on to Claude; a short look tells which.
+        began = loop.time()
         kind, _ = await _authentik_wait(page, 15.0)
+        _trail(
+            "authentik_after_password",
+            attempt=attempt,
+            stage=kind,
+            ms=int((loop.time() - began) * 1000),
+            url=getattr(page, "url", ""),
+        )
         if kind == "identity":
             continue
         return _said(done, "")
+    _trail("authentik_gave_up", level="WARNING", url=getattr(page, "url", ""))
     return _said(done, "left on the sign-in page")
 
 
@@ -597,6 +647,7 @@ async def _sign_in_with_sso(
     except asyncio.TimeoutError:
         # A challenge page can leave a Playwright call waiting; the row must not wait with it.
         logger.info("Waiting for the sign-in form timed out")
+        _trail("email_field_wait_timed_out", level="WARNING", url=getattr(page, "url", ""))
         ready = False
     if not ready:
         return "no sign-in form appeared"  # signed in, a challenge, or it never loaded
@@ -604,12 +655,14 @@ async def _sign_in_with_sso(
         return "the page went to another site; nothing entered"
     held = await field.input_value()
     if held and not _same_address(held, email):
+        _trail("email_field_held_something_else", level="WARNING")
         return "the email field already held something; left alone"
     if not held:
         if human is not None:
             await human_type(page, field, email, human=human)
         else:
             await field.fill(email)
+    _trail("email_entered", already_there=bool(held), human=human is not None)
     button = (
         page.locator(SSO_BUTTON)
         .filter(has_text=_SSO_LABEL, has_not_text=_MAIL_LABEL, visible=True)
@@ -627,7 +680,9 @@ async def _sign_in_with_sso(
             await field.fill("")
             await field.press_sequentially(email)
         how = "address entered, then typed again as keys"
+        _trail("email_typed_again_as_keys")
         if not await _pressable_within(button, SSO_WAIT_AFTER_TYPING):
+            _trail("sso_button_not_offered", level="WARNING", url=getattr(page, "url", ""))
             return f"{how}; no SSO button was offered, nothing pressed"
     if _site(page.url) != site or not _same_address(await field.input_value(), email):
         return f"{how}; the page or the field changed, nothing pressed"
@@ -640,6 +695,7 @@ async def _sign_in_with_sso(
     else:
         await button.click(timeout=10000)
     shown = label[:40] if "@" not in label else "the SSO button"
+    _trail("sso_pressed", label=shown, url=getattr(page, "url", ""))
     if sso_password:
         done = await _authentik_login(page, email, sso_password)
         return f'{how}; pressed "{shown}"; {done}'
@@ -655,8 +711,18 @@ async def _open_start_page(
     human_level: str = "basic",
 ) -> None:
     """The start page, and on it the profile's address when it has one."""
+    began = asyncio.get_running_loop().time()
     page = await _show_start_page(context, url)
+    trail.log(
+        None,
+        "start_page",
+        "shown" if page is not None else "already_on_site",
+        ms=int((asyncio.get_running_loop().time() - began) * 1000),
+        url=getattr(page, "url", url) if page is not None else url,
+    )
     if page is None or not email:
+        if page is not None:
+            _trail("skipped", reason="automation_off")
         return
     began = asyncio.get_running_loop().time()
     human = human_for(human_level) if sso_password else None
@@ -667,9 +733,18 @@ async def _open_start_page(
         logger.info(
             f"Email not entered on the start page for profile {profile_id}: {type(exc).__name__}"
         )
+        trail.error(
+            None,
+            "sign_in",
+            "failed",
+            exc,
+            ms=int((asyncio.get_running_loop().time() - began) * 1000),
+            url=getattr(page, "url", ""),
+        )
         return
     waited = asyncio.get_running_loop().time() - began
     logger.info(f"Start page sign-in for profile {profile_id} after {waited:.0f}s: {outcome}")
+    _trail("finished", ms=int(waited * 1000), outcome=outcome, url=getattr(page, "url", ""))
 
 
 async def _show_start_page(context: Any, url: str) -> Any:
@@ -1103,11 +1178,14 @@ class BrowserSessionManager:
             return
 
         def finished(task: asyncio.Task[None]) -> None:
-            if not task.cancelled() and task.exception() is not None:
+            failure = None if task.cancelled() else task.exception()
+            if failure is not None:
                 logger.info(
-                    f"Start page not shown for profile {profile_id}: "
-                    f"{type(task.exception()).__name__}"
+                    f"Start page not shown for profile {profile_id}: {type(failure).__name__}"
                 )
+                # Run in the context it was added in: the trail's only when an
+                # RPA onboarding opened this page.
+                trail.error(None, "start_page", "failed", failure)
 
         task = asyncio.create_task(
             _open_start_page(session.context, url, email, profile_id, sso_password, human_level)

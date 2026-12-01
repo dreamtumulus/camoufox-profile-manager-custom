@@ -1020,7 +1020,7 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 
 **状态：已实现（2026-11-30），见 11.2。**
 
-#### 实现时会动的地方（审核后才做）
+#### 实现时动的地方
 
 - 后端（公共部分）：启动配置浏览器的代码改成不用固定指纹里的屏幕、窗口、显卡，窗口打开就最大化；显卡的读取和记忆从 Firefox 按钮那里挪到公共的地方共用。
 - 后端：一个新接口（暂名 `POST /api/v1/rpa-onboarding/rows/{配置 id}/open`），里面调用现有的启动和打开页面的代码；权限同「运行」。
@@ -1168,7 +1168,7 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 
 **状态：已实现（2026-11-30），见 11.4。**
 
-#### 实现时会动的地方（审核后才做）
+#### 实现时动的地方
 
 - 后端：监听地址的代码；调用平台申请单号和取链接；一张存单号的新表；一个查进度的接口；点「上号」的接口里记下这次要上的系统并开始监听。
 - 前端：「各系统的上号情况」一列按进度显示；有行在进行时定时查进度。
@@ -1342,7 +1342,7 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 
 **状态：已实现（2026-11-30），见 11.6。**
 
-#### 实现时会动的地方（审核后才做）
+#### 实现时动的地方
 
 - 后端：第二步打开标签页时记下标签页和 state；监听它到 callback 页和「Copy code」的点击；调用 `submit_auth_code`；成功后关标签页；写已上号和操作记录；单号记录多几个状态。
 - 前端：进度那一列多几种显示；有新记录后操作记录抽屉里能看到。
@@ -1540,3 +1540,109 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 - 前端 `tsc`/`eslint`/单测、设置页 UI 测试通过。
 - 真实 Authentik 登录已跑通：日志 `identity entered; password entered and submitted`；进度 `waiting → fetching → opened → submitting → onboarded`；新单 `ODAY-ACC-20261201-000006`，记录 `done`，1DayAPI 已上号。
 - 真实页面是 Authentik 的 web component（shadow DOM）。第一次用 `input[name=password]` 命中了旧的隐藏输入，页面原生提示「Please fill out this field」。改为优先 `input#ak-stage-password-input`；若 Playwright 看不到它，就遍历 open shadow root、聚焦当前显示的输入框，用键盘输入密码并点 Continue/Enter。这样填的是人看到的密码框。
+
+### 11.10 上号流程的详细日志（2026-12-01，已实现）
+
+#### 需求（你的回答）
+
+点「上号」之后的整个业务流程要有详细日志，为后面报错优化提供数据。六处逐个确认：
+
+1. 写到**独立的文件** `rpa-onboarding.log`，放在数据目录（和 `profiles.db` 同一个文件夹），不写进 `desktop.log`。
+2. **每行一条 JSON**。
+3. **按天切分，保留 1 天**：每天零点换新文件，超过 1 天的删掉，任何时候最多有今天和昨天两个文件。
+4. 账号写 **profile id、名称和邮箱**。（11.9 说"日志不写邮箱"，那条指 `desktop.log`；这个文件按这次的决定写邮箱。）
+5. **非常详细**。
+6. 出错时记**调用栈，只记代码位置**（文件:行 函数），不记错误消息原文。
+
+不用问、照旧的规则：**授权链接、授权码、API 密钥、Authentik 密码一律不写**；网址只写到路径（`https://host/path`），不写 `?` 后面的参数，因为 callback 页的参数里就有授权码。
+
+#### 流程与记录点
+
+```
+点「上号」/「重试」 ──► 新 run_id
+  │  press：账号、自动化开/关、选中的系统（代码、版本、要不要单号）、浏览器新开/已在运行
+  ▼
+① 打开浏览器 → claude.ai
+  │  launch：耗时、pid；start_page：打开/复用标签页
+  │  sign_in：填邮箱、点 SSO、Authentik 用户名/密码各一步的结果与耗时，停下的原因
+  ▼
+② 每个标签页的每次跳转（navigate：标签页编号、从哪到哪）
+  │  passage：/login → /onboarding 或 /new，开始第几轮
+  │  visit_check：无席位 / 无法使用 Claude Code 的检查结果
+  ▼
+  每个系统依次：
+  apply_order ──► HTTP 状态、耗时、单号；失败时平台的错误码和原话
+  get_auth_link ──► 每次轮询一行：拿到链接 / 排队中（已等多久）/ 已有结果
+  open_link ──► 新标签页编号（不写链接）
+  ▼
+③ 链接标签页
+  │  navigate：每次跳转；authorize_check：页面问题检查结果
+  │  authorize_button：开始找 → 能看见/能点的变化 → 按下，或放弃及原因
+  ▼
+  callback：到达；code_on_page：有/无（不写码）
+  copy_button：开始找 → 变化 → 按下，或放弃及原因；listener：人手按下被数到
+  ▼
+  submit_code ──► HTTP 状态、耗时、平台结果；read_order 回查的结果
+  ▼
+  settle：成功/失败/未知、写入的记录、关标签页、关浏览器
+```
+
+重试多两步：`retry_page`（打开 /new、是否被带到 /login、等登录、页面就绪，各自耗时）和 `retry_failed`（原因码）。
+
+#### 每行的字段
+
+| 字段 | 说明 |
+| --- | --- |
+| `time` | 本地时间，到毫秒，带时区 |
+| `level` | `INFO` / `WARNING` / `ERROR` |
+| `run_id` | 每按一次「上号」或「重试」一个，同一次按下之后的所有行相同 |
+| `round` | 第几轮申请（一次按下后每次 /login → /onboarding 算一轮） |
+| `profile`、`name`、`email` | 账号 |
+| `system`、`order_no` | 系统代码、单号（有才写） |
+| `step`、`event` | 上图里的步骤名、这一步里发生了什么 |
+| `ms` | 这一步或这次请求的耗时 |
+| `result`、`reason` | 结果、原因码（如 `rpa_platform_refused`） |
+| `http_status`、`platform_code`、`platform_message` | 平台请求的状态码、平台给的错误码和原话 |
+| `url`、`tab` | 只到路径的网址、标签页编号 |
+| `error`、`trace` | 异常类型；代码位置列表，如 `["watch.py:974 _copied", "platform.py:471 submit_auth_code"]` |
+
+例：
+
+```
+{"time":"2026-12-01T21:30:05.123+08:00","level":"INFO","run_id":"r8f2c1","round":1,"profile":"p18","name":"UK 18","email":"user18@example.com","system":"iwz","order_no":"IWZ-ACC-20261201-000001","step":"submit_code","event":"platform_answered","ms":842,"http_status":409,"result":"failed","reason":"rpa_platform_refused","platform_code":"BUSINESS_REJECTED","platform_message":"授权码与当前授权链接不匹配"}
+```
+
+#### 我定的几处（可以改）
+
+- **找按钮时不是每次轮询都写一行**：每 0.25 秒查一次，30 秒就是 120 行。改为只在状态变化时写（没出现 → 出现、不能点 → 能点），结束时写一行汇总（查了几次、等了多久、为什么结束）。平台的排队轮询（每 5 秒一次）每次都写。
+- **只写新文件**：这些详细行不再写进 `desktop.log`；`desktop.log` 里现有的那些简短行保持不变。
+- **「重试」也算在内**：它是上号之后的流程。
+
+#### 实现时动的地方
+
+| 位置 | 内容 |
+| --- | --- |
+| `core/rpa_onboarding/trail.py`（新） | 打开文件（按天切分、保留 1 天）、拼 JSON 行、去掉网址参数、取代码位置 |
+| `main.py` 启动时 | 在数据目录挂上这个文件 |
+| `api/routes/rpa_onboarding.py` | 按下、启动浏览器、重试 |
+| `core/browser_session.py` | 开始页、填邮箱、SSO、Authentik 每一步 |
+| `core/rpa_onboarding/watch.py` | 第二、三步所有记录点，`Watch` 上加 `run_id` 和轮次 |
+| `core/rpa_onboarding/platform.py` | 每次请求的路径、状态码、耗时、平台错误码和原话（不写请求和响应正文） |
+| 测试 | 一次完整上号写出的行；链接、授权码、密钥、密码、网址参数都不出现在文件里；按天切分和保留 |
+
+#### 和方案相比（实现时定的，可以改）
+
+- 每行多一个 `trigger`：`onboard`（「上号」）或 `retry`（「重试」）。
+- 打开授权链接那行写了 `url`，但只到路径（如 `https://claude.ai/oauth/authorize`），参数一律不写；链接本身不在文件里。
+- 第一轮开始之前的行 `round` 是 0。
+- 旧的「自动上号」页面也用同一套登录代码，但它不写这个文件：只有「RPA 上号」按下后的流程才写。
+- 浏览器关闭后，「Copy code」监听会以 `copy_listener / stopped` 结束，带一次 `RuntimeError` 和代码位置，这是正常收尾。
+
+#### 验证
+
+- `tests/unit/test_rpa_trail.py`：一行的字段、新按一次就是新 `run_id`、网址去参数、链接/授权码/密钥/密码不写、只在 RPA 上号里才写、错误只记类型和代码位置、按天切分保留 1 天；在模拟平台上完整走一次上号，33 行，从 `watch / started` 到 `close / browser_closed`，文件里没有链接、授权码、密钥，也没有带 `?` 的网址。
+- `tests/integration/test_api_rpa_onboarding.py`：点「上号」后依次写 `press / pressed`、`press / systems_chosen`、`launch / launched`、`watch / not_watched`、`start_page / opening`、`start_page / shown`、`sign_in / skipped`，同一个 `run_id`。
+
+#### 没有验证的
+
+- 真实 claude.ai、Authentik、RPA 平台上的日志内容；按天切分只在配置上检查过，没有真的跨过零点。

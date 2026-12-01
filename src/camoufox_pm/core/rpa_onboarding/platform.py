@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from ..onboarding import OnboardingError
+from . import trail
 
 KEY_HEADER = "X-API-Key"
 #: Where the platform's own compose files publish it; offered until an address is saved.
@@ -94,14 +95,17 @@ def _client() -> httpx.AsyncClient:
 
 async def _read(client: httpx.AsyncClient, url: str, key: str, path: str) -> dict[str, Any]:
     """One read of the platform, answered with a JSON object or not taken for an answer at all."""
+    start = trail.started()
     try:
         response = await client.get(
             f"{url}{path}", headers={KEY_HEADER: key, "Accept": "application/json"}
         )
     except httpx.HTTPError as exc:
+        _unreached("GET", url, path, start, exc)
         raise OnboardingError(
             f"The RPA platform could not be reached: {type(exc).__name__}", 503, "rpa_unavailable"
         ) from exc
+    _answered("GET", url, path, start, response.status_code)
     if response.status_code == 401:
         raise KeyRefused()
     if response.status_code == 503:
@@ -370,31 +374,73 @@ async def _send(
     Unlike a read, this asks the platform to do something, so an answer of its
     own that says no is kept as it is: `PlatformRefused`, with its code.
     """
+    start = trail.started()
     try:
         response = await client.post(
             f"{url}{path}", json=body, headers={KEY_HEADER: key, "Accept": "application/json"}
         )
     except httpx.HTTPError as exc:
+        _unreached("POST", url, path, start, exc)
         raise OnboardingError(
             f"The RPA platform could not be reached: {type(exc).__name__}", 503, "rpa_unavailable"
         ) from exc
     if response.status_code == 401:
+        _answered("POST", url, path, start, 401)
         raise KeyRefused()
     try:
         answer = response.json()
     except ValueError as exc:
+        _answered("POST", url, path, start, response.status_code, reason="not_json")
         raise _not_a_platform() from exc
     if not isinstance(answer, dict):
+        _answered("POST", url, path, start, response.status_code, reason="not_an_object")
         raise _not_a_platform()
     if response.status_code in (200, 201, 202):
+        _answered("POST", url, path, start, response.status_code)
         return answer
     error = answer.get("error")
     if isinstance(error, dict) and isinstance(error.get("code"), str) and error["code"]:
         message = error.get("message")
+        _answered(
+            "POST",
+            url,
+            path,
+            start,
+            response.status_code,
+            platform_code=error["code"],
+            platform_message=message if isinstance(message, str) else None,
+        )
         raise PlatformRefused(
             error["code"], message if isinstance(message, str) else "", response.status_code
         )
+    _answered("POST", url, path, start, response.status_code, reason="no_error_code")
     raise _not_a_platform()
+
+
+def _answered(method: str, url: str, path: str, start: float, status: int, **fields: Any) -> None:
+    """A request the platform answered, on the onboarding trail: never its body."""
+    trail.log(
+        None,
+        "platform",
+        "answered",
+        method=method,
+        url=f"{url}{path}",
+        http_status=status,
+        ms=trail.ms_since(start),
+        **fields,
+    )
+
+
+def _unreached(method: str, url: str, path: str, start: float, exc: BaseException) -> None:
+    trail.error(
+        None,
+        "platform",
+        "unreached",
+        exc,
+        method=method,
+        url=f"{url}{path}",
+        ms=trail.ms_since(start),
+    )
 
 
 async def apply_order(url: str, key: str, apply: dict[str, str]) -> str:

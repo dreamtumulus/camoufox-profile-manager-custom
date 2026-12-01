@@ -90,6 +90,10 @@ async def lifespan(app: FastAPI):
             from camoufox_pm.core.rpa_onboarding import firefox as casual_browser
 
             casual_browser.of(profile_manager.data_dir).sweep()
+            # What happens after Onboard is pressed is written to a file of its own.
+            from camoufox_pm.core.rpa_onboarding import trail as onboarding_trail
+
+            onboarding_trail.open_in(Path(settings.db_path).parent)
             sync.set_sync_directory(
                 Path(settings.db_path).expanduser().resolve().parent / "sync-control"
             )

@@ -1181,6 +1181,41 @@ async def test_onboarding_a_row_opens_its_browser_on_claude(client, remote, row_
     assert audited("open_rpa_row") == [("open_rpa_row", profile["id"])]
 
 
+async def test_the_press_and_the_browser_it_opened_are_on_the_onboarding_trail(
+    client, remote, row_browser, tmp_path
+):
+    import json
+
+    from camoufox_pm.core.rpa_onboarding import trail
+
+    path = trail.open_in(tmp_path / "trail")
+    try:
+        profile = await a_row(client)
+        await open_row(client, profile)
+        await shown(row_browser)
+        trail._handler.flush()
+        lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    finally:
+        trail.close()
+        trail._runs.clear()
+
+    assert [(line["step"], line["event"]) for line in lines] == [
+        ("press", "pressed"),
+        ("press", "systems_chosen"),
+        ("launch", "launched"),
+        ("watch", "not_watched"),
+        ("start_page", "opening"),
+        # The page's own task, apart from the press, on the same run.
+        ("start_page", "shown"),
+        ("sign_in", "skipped"),
+    ]
+    assert {line["run_id"] for line in lines} == {lines[0]["run_id"]}
+    assert {line["profile"] for line in lines} == {profile["id"]}
+    assert lines[0]["automation"] is False and lines[0]["trigger"] == "onboard"
+    assert lines[1]["systems"] == [] and lines[3]["reason"] == "no_systems"
+    assert isinstance(lines[2]["ms"], int)
+
+
 async def test_a_row_whose_browser_is_running_is_not_started_again(client, remote, row_browser):
     profile = await a_row(client)
     await open_row(client, profile)
