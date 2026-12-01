@@ -437,6 +437,9 @@ export default function RpaOnboardingPage() {
 
       <section aria-labelledby="rpa-block-scope">
         <BlockHead number={3} id="rpa-block-scope" title={t('Configuration scope')}>
+          <button type="button" className="btn btn-default ml-auto whitespace-nowrap" aria-haspopup="dialog" onClick={() => setRecords(true)}>
+            {t('View onboarding records')}
+          </button>
           {autoRunning ? (
             <>
               {auto?.state === 'paused' ? (
@@ -464,9 +467,6 @@ export default function RpaOnboardingPage() {
               {t('Auto onboarding')}
             </button>
           )}
-          <button type="button" className="btn btn-default ml-auto whitespace-nowrap" aria-haspopup="dialog" onClick={() => setRecords(true)}>
-            {t('View onboarding records')}
-          </button>
         </BlockHead>
         {auto && auto.state !== 'idle' && (
           <p className="mb-2 px-1 text-[12px] text-ink-dim" data-testid="rpa-auto-status">

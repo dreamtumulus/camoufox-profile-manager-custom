@@ -817,8 +817,10 @@ class RpaOnboardingUI(DesktopUI):
         self.assertAlmostEqual(select["x"], table["x"], delta=1)
         self.assertAlmostEqual(select["width"], table["width"], delta=1)
         expect(self.page.get_by_test_id("rpa-group").locator("option")).to_have_text(["德国住宅9 · 4 profiles", "英国住宅3 · 2 profiles"])
-        # Nothing is written beside the heading but the button that opens the records.
-        expect(self.page.locator("#rpa-block-scope").locator("xpath=..")).to_have_text("3Configuration scopeView onboarding records")
+        # The records button, then the auto-onboarding button on its right.
+        expect(self.page.locator("#rpa-block-scope").locator("xpath=..")).to_have_text(
+            "3Configuration scopeView onboarding recordsAuto onboarding"
+        )
 
     def test_changing_the_scope_changes_the_table_and_every_systems_counts(self):
         self.open()
@@ -1154,13 +1156,14 @@ class RpaOnboardingUI(DesktopUI):
         self.open()
         expect(self.fx()).to_have_text("Firefox")
         heading, panel = self.box(self.page.locator("#rpa-block-connection")), self.box(self.block())
-        spot, records = self.box(self.fx()), self.box(self.page.get_by_role("button", name="View onboarding records"))
+        spot = self.box(self.fx())
+        rightmost = self.box(self.page.get_by_test_id("rpa-auto-start"))
         self.assertAlmostEqual(spot["x"] + spot["width"], panel["x"] + panel["width"], delta=1)
         self.assertAlmostEqual(spot["y"] + spot["height"] / 2, heading["y"] + heading["height"] / 2, delta=6)
         self.assertLess(spot["y"] + spot["height"], panel["y"] + 1)
-        # The same button as the one that opens the records, right under each other.
-        self.assertAlmostEqual(spot["x"] + spot["width"], records["x"] + records["width"], delta=1)
-        self.assertAlmostEqual(spot["height"], records["height"], delta=1)
+        # The same right edge as the rightmost control below it, the auto-onboarding button.
+        self.assertAlmostEqual(spot["x"] + spot["width"], rightmost["x"] + rightmost["width"], delta=1)
+        self.assertAlmostEqual(spot["height"], rightmost["height"], delta=1)
         # Nothing is written beside the heading but the button, and nothing under the button.
         expect(self.page.locator("#rpa-block-connection").locator("xpath=..")).to_have_text("1RPA platform connectionFirefox")
         expect(self.fx()).to_have_attribute("title", "Open the built-in Firefox browser")
@@ -1270,14 +1273,17 @@ class RpaOnboardingUI(DesktopUI):
 
     # --- the records ---------------------------------------------------------------
 
-    def test_the_records_button_is_at_the_right_of_the_scope_heading(self):
+    def test_the_auto_button_is_at_the_right_of_the_scope_heading(self):
         self.open()
-        button = self.page.get_by_role("button", name="View onboarding records")
+        records = self.page.get_by_role("button", name="View onboarding records")
+        auto = self.page.get_by_test_id("rpa-auto-start")
         heading, panel = self.box(self.page.locator("#rpa-block-scope")), self.box(self.page.get_by_test_id("rpa-scope"))
-        spot = self.box(button)
+        spot, before = self.box(auto), self.box(records)
         self.assertAlmostEqual(spot["x"] + spot["width"], panel["x"] + panel["width"], delta=1)
         self.assertAlmostEqual(spot["y"] + spot["height"] / 2, heading["y"] + heading["height"] / 2, delta=6)
         self.assertLess(spot["y"] + spot["height"], panel["y"] + 1)
+        # Auto onboarding is to the right of the records button.
+        self.assertGreater(spot["x"], before["x"] + before["width"] - 1)
         # The records themselves are not on the page.
         expect(self.page.locator("main table")).to_have_count(1)
 
