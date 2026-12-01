@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from camoufox_pm.api.principal import Principal
+from camoufox_pm.core import browser_session
 from camoufox_pm.core.database import StorageManager
 from camoufox_pm.core.rpa_onboarding import watch
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
@@ -54,9 +55,14 @@ class Tab(Listened):
         self.copy_clicks = 0
         self.authorize_visible = True
         self.copy_visible = True
+        #: Who the browser is signed in as, as claude.ai's account endpoint would say.
+        self.account: str | None = "user18@example.com"
 
     def get_by_role(self, role, name=None, exact=False):
         assert role == "button"
+        if name == "Log out":
+            assert exact
+            return _LogOut(self)
         if name == "Authorize":
             assert exact
             return _Click(self, "authorize")
@@ -90,6 +96,8 @@ class Tab(Listened):
             self._pressed.clear()
         elif script == watch.READ:
             return self.shows
+        elif script == browser_session._ACCOUNT:
+            return {"status": 200, "email": self.account} if self.account else {"status": 401}
         return None
 
     async def wait_for_function(self, script, **_options):
@@ -125,6 +133,24 @@ class _Click:
         setattr(self.tab, f"{self.kind}_clicks", getattr(self.tab, f"{self.kind}_clicks") + 1)
         if self.kind == "copy":
             self.tab.press()
+
+
+class _LogOut:
+    """Claude's "Log out of Claude?" confirmation: pressing it signs the tab out."""
+
+    def __init__(self, tab):
+        self.tab = tab
+
+    async def is_visible(self):
+        return self.tab.url == browser_session.CLAUDE_LOGOUT
+
+    async def is_enabled(self, timeout=None):
+        return True
+
+    async def click(self, timeout=0):
+        self.tab.log_outs = getattr(self.tab, "log_outs", 0) + 1
+        self.tab.account = None
+        self.tab.go(LOGIN)
 
 
 class Context(Listened):
@@ -1375,12 +1401,20 @@ class RetryPage(Tab):
 
     async def goto(self, url, **_options):
         self.goto_calls.append(url)
+        if url == browser_session.CLAUDE_LOGOUT:
+            # Claude asks first; only its Log out button signs out.
+            self.go(browser_session.CLAUDE_LOGOUT)
+            return
         self.go(self.goto_to)
 
     async def wait_for_url(self, pattern, **_options):
         self.wait_urls.append(pattern)
+        if callable(pattern) and pattern(self.url):
+            return
         if self.login_gate is not None:
             await self.login_gate.wait()
+        # Signed in: as the row's own address.
+        self.account = "user18@example.com"
         self.go(self.after_login)
 
     async def wait_for_load_state(self, *_args, **_kwargs):
@@ -1455,6 +1489,32 @@ async def test_auto_authorize_does_not_press_a_button_after_the_page_moved(
     await asyncio.gather(*list(watching.auto_tasks))
 
     assert tab.authorize_clicks == 0
+
+
+async def test_auto_authorize_tries_again_when_the_tab_comes_back_to_authorize(
+    onboarding, manager, monkeypatch
+):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    monkeypatch.setattr(watch, "AUTHORIZE_SETTLE", 0.0)
+    stub_human_click(monkeypatch)
+    tab = Tab(AUTHORIZE_URL)
+    tab.authorize_visible = False
+    watching, _ = start(onboarding, tab)
+    onboarding._link_opened(watching, link_for(tab))
+    await asyncio.sleep(0.05)
+
+    # As on the real platform: Claude sends the link's tab to /onboarding and back.
+    tab.go(ONBOARDING)
+    await asyncio.sleep(0.4)
+    tab.authorize_visible = True
+    tab.go(AUTHORIZE_URL)
+    for _ in range(100):
+        await asyncio.sleep(0.05)
+        if tab.authorize_clicks:
+            break
+    await asyncio.gather(*list(watching.auto_tasks))
+
+    assert tab.authorize_clicks == 1
 
 
 async def test_auto_copy_waits_for_the_code_then_presses_copy_once(
@@ -1555,13 +1615,156 @@ async def test_a_retry_waits_for_sign_in_then_takes_orders(onboarding, manager, 
     await asyncio.sleep(0.01)
 
     assert states(watching) == {"iwz": "waiting_login"}
-    assert page.wait_urls == ["**/new"]
+    # Waited for: back on /new, or sent on to /onboarding; nothing else.
+    (waited_for,) = page.wait_urls
+    assert waited_for(watch.NEW_URL) and waited_for(ONBOARDING)
+    assert not waited_for(LOGIN) and not waited_for("https://claude.ai/other")
     page.login_gate.set()
 
     await watching.retry_task
     await done(watching)
     assert states(watching) == {"iwz": "opened"}
     assert len(remote.orders) == 1
+
+
+async def test_a_retry_that_finds_sign_in_signs_in_when_automation_is_on(
+    onboarding, manager, remote, monkeypatch
+):
+    from camoufox_pm.core import browser_session
+
+    signed = []
+
+    async def sign_in_on(page, url, email, profile_id, sso_password, human_level):
+        signed.append((page, url, email, profile_id, sso_password, human_level))
+        return "signed in"
+
+    monkeypatch.setattr(browser_session, "sign_in_on", sign_in_on)
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    monkeypatch.setattr(watch, "authentik_password", lambda _storage: "shared-secret")
+    monkeypatch.setattr(watch, "human_level", lambda _storage: "realistic")
+    page = RetryPage(goto_to="https://claude.ai/login")
+    page.login_gate = asyncio.Event()
+    watching = await retrying(onboarding, manager, page)
+    await asyncio.sleep(0.01)
+
+    # On the sign-in page: signed in there, as a press of Onboard would, while /new is waited for.
+    assert states(watching) == {"iwz": "waiting_login"}
+    assert signed == [
+        (page, "https://claude.ai", "user18@example.com", "p18", "shared-secret", "realistic")
+    ]
+    page.login_gate.set()
+    await watching.retry_task
+    await done(watching)
+    assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
+
+
+async def test_a_retry_that_finds_sign_in_leaves_it_to_the_person_when_automation_is_off(
+    onboarding, manager, remote, monkeypatch
+):
+    from camoufox_pm.core import browser_session
+
+    signed = []
+
+    async def sign_in_on(*args):
+        signed.append(args)
+
+    monkeypatch.setattr(browser_session, "sign_in_on", sign_in_on)
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: False)
+    page = RetryPage(goto_to="https://claude.ai/login")
+    page.login_gate = asyncio.Event()
+    watching = await retrying(onboarding, manager, page)
+    await asyncio.sleep(0.01)
+
+    assert states(watching) == {"iwz": "waiting_login"} and signed == []
+    page.login_gate.set()
+    await watching.retry_task
+    await done(watching)
+    assert states(watching) == {"iwz": "opened"}
+
+
+async def test_a_retry_already_signed_in_does_not_sign_in(onboarding, manager, remote, monkeypatch):
+    from camoufox_pm.core import browser_session
+
+    signed = []
+
+    async def sign_in_on(*args):
+        signed.append(args)
+
+    monkeypatch.setattr(browser_session, "sign_in_on", sign_in_on)
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    watching = await retrying(onboarding, manager, RetryPage())
+    await watching.retry_task
+    await done(watching)
+
+    assert signed == [] and states(watching) == {"iwz": "opened"}
+
+
+async def test_a_retry_whose_page_lands_on_onboarding_takes_orders(onboarding, manager, remote):
+    # An account Claude has not onboarded yet is sent from /new on to /onboarding.
+    page = RetryPage(goto_to=ONBOARDING)
+    watching = await retrying(onboarding, manager, page)
+    await watching.retry_task
+    await done(watching)
+
+    assert page.selector_waits == 0
+    assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
+
+
+async def test_a_retry_signed_in_and_sent_on_to_onboarding_takes_one_order(
+    onboarding, manager, remote
+):
+    page = RetryPage(goto_to=LOGIN, after_login=ONBOARDING)
+    watching = await retrying(onboarding, manager, page)
+    await watching.retry_task
+    await done(watching)
+
+    assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
+
+
+async def test_a_retry_signed_in_as_another_account_signs_out_then_in(onboarding, manager, remote):
+    # The profile was given a new address; its browser kept the old account's sign-in.
+    page = RetryPage()
+    page.account = "previous@example.com"
+    watching = await retrying(onboarding, manager, page)
+    await watching.retry_task
+    await done(watching)
+
+    assert page.goto_calls == [watch.NEW_URL, browser_session.CLAUDE_LOGOUT]
+    assert page.log_outs == 1
+    assert page.account == "user18@example.com"
+    assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
+
+
+async def test_a_retry_signed_in_as_this_account_is_kept(onboarding, manager, remote):
+    page = RetryPage()
+    watching = await retrying(onboarding, manager, page)
+    await watching.retry_task
+    await done(watching)
+
+    assert browser_session.CLAUDE_LOGOUT not in page.goto_calls
+    assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
+
+
+async def test_no_order_is_taken_while_signed_in_as_another_account(onboarding, manager, remote):
+    tab = Tab(LOGIN)
+    watching, _context = start(onboarding, tab)
+    tab.account = "previous@example.com"
+    tab.go(ONBOARDING)
+    await done(watching)
+
+    assert remote.orders == {} and manager.browser_sessions.opened == []
+    said = watching.progress["iwz"]
+    assert (said.state, said.reason) == ("failed", "rpa_wrong_account")
+
+
+async def test_an_account_that_cannot_be_told_does_not_stop_the_order(onboarding, manager, remote):
+    tab = Tab(LOGIN)
+    watching, _context = start(onboarding, tab)
+    tab.account = None
+    tab.go(ONBOARDING)
+    await done(watching)
+
+    assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
 
 
 async def test_a_retry_that_never_signs_in_is_failed_without_an_order(onboarding, manager, remote):

@@ -1004,6 +1004,9 @@ class Tab:
         self.pressed = asyncio.Event()
         # What the app's goto lands on; None means the address it was given.
         self.goto_to: str | None = None
+        #: Who the browser is signed in as, as claude.ai's account endpoint says; None
+        #: when it cannot be told (no order is held back for that).
+        self.account: str | None = None
 
     def is_closed(self):
         return self.closed
@@ -1039,8 +1042,11 @@ class Tab:
             self.pressed.set()
 
     async def evaluate(self, script):
+        from camoufox_pm.core import browser_session
         from camoufox_pm.core.rpa_onboarding import watch
 
+        if script == browser_session._ACCOUNT:
+            return {"status": 200, "email": self.account} if self.account else {"status": 401}
         if script == watch.LISTEN:
             self.listening = True
         elif script == watch.TAKEN:
@@ -1264,6 +1270,8 @@ async def test_the_address_is_entered_only_with_automation_on(
     if on:
         set_authentik_password(dependencies.get_storage_manager(), "shared-secret")
     profile = await a_row(client)
+    # Signed out, as a new profile's browser is: claude.ai sends it to its sign-in page.
+    row_browser.tabs[0].goto_to = "https://claude.ai/login"
 
     await open_row(client, profile)
     await shown(row_browser)
@@ -1713,6 +1721,8 @@ async def test_a_failed_row_can_retry_after_its_own_new_page_loads(
     await ready(client)
     profile = await a_row(client)
     record(profile, result="failed", order="IWZ-ACC-20261130-000001", email="user17@example.com")
+    # Signed in already, as this row's own address: it stays signed in.
+    row_browser.tabs[0].account = "user17@example.com"
 
     response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
 

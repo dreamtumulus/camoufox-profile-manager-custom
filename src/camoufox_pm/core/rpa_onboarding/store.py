@@ -349,7 +349,16 @@ class RpaStore:
             )
         return found
 
-    def latest_results(self, accounts: list[tuple[str, str]]) -> dict[str, dict[str, str]]:
+    def newest_record_id(self) -> int:
+        """The id of the newest record of all, 0 when there is none."""
+        row = self.connection.execute(
+            "SELECT COALESCE(MAX(id), 0) AS n FROM rpa_onboarding_record"
+        ).fetchone()
+        return int(row["n"])
+
+    def latest_results(
+        self, accounts: list[tuple[str, str]], after: int | None = None
+    ) -> dict[str, dict[str, str]]:
         """The newest record's result for each system of these accounts.
 
         An account is its profile and its address together: a profile given a
@@ -364,7 +373,11 @@ class RpaStore:
         if not pairs:
             return {}
         where = " OR ".join("(profile_id = ? AND LOWER(email) = ?)" for _ in pairs)
-        values = [value for pair in pairs for value in pair]
+        values: list[Any] = [value for pair in pairs for value in pair]
+        if after is not None:
+            # Only what was written since: an earlier run's result is not this one's.
+            where = f"({where}) AND id > ?"
+            values.append(after)
         rows = self.connection.execute(
             "SELECT record.profile_id, record.system, record.result "
             "FROM rpa_onboarding_record AS record "

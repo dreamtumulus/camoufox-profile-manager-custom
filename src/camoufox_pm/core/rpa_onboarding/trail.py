@@ -211,6 +211,31 @@ def error(profile_id: str | None, step: str, event: str, exc: BaseException, **f
     )
 
 
+def systems(targets: Any) -> list[dict[str, Any]]:
+    """The systems of a press as the trail writes them; whatever a system cannot tell is left out."""
+    described = []
+    for target in targets or []:
+        params = getattr(target, "params", None)
+        order = getattr(target, "order_apply", None)
+        one = {
+            "code": getattr(target, "code", None),
+            "name": getattr(target, "name", None),
+            "version": getattr(target, "version", None),
+            "order": None if not hasattr(target, "order_apply") else order is not None,
+            # The keys only: what is filled in is the person's, not the trail's.
+            "params": sorted(params) if isinstance(params, dict) else None,
+        }
+        described.append({key: value for key, value in one.items() if value is not None})
+    return described
+
+
+def pid_of(manager: Any, profile_id: str) -> int | None:
+    """The browser's process id, when the manager can say it."""
+    sessions = getattr(getattr(manager, "browser_sessions", None), "active_sessions", None)
+    session = sessions.get(profile_id) if isinstance(sessions, dict) else None
+    return getattr(session, "process_id", None)
+
+
 def failure(exc: Any) -> dict[str, Any]:
     """What an onboarding error says that may be written: its code and the platform's."""
     said: dict[str, Any] = {"reason": getattr(exc, "code", None) or type(exc).__name__}

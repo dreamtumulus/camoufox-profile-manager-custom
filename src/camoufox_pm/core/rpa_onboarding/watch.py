@@ -39,7 +39,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from loguru import logger
 
-from ..app_settings import automation_enabled, human_level
+from ..app_settings import authentik_password, automation_enabled, human_level
 from ..human_input import human_click, human_for
 from ..onboarding import OnboardingError
 from . import platform, trail
@@ -198,6 +198,15 @@ def at_new(url: str) -> bool:
     return parts.path.rstrip("/") == NEW_PATH
 
 
+def retry_landed(url: str) -> bool:
+    """Whether a retry's page is where orders may be taken: /new, or /onboarding.
+
+    An account that has not been through Claude's own onboarding is sent on from
+    /new to /onboarding once it is signed in; it can authorize a link all the same.
+    """
+    return at_new(url) or place(url) == "onboarding"
+
+
 def state_of(link: str) -> str | None:
     """The `state` an authorize link carries: what its code will end with."""
     try:
@@ -239,14 +248,36 @@ class LinkTab:
 
 
 def _link_log(watching: Any, tab: LinkTab, step: str, event: str, **fields: Any) -> None:
-    """A line of the trail about a link's tab: its system, order and tab number with it."""
+    """A line of the trail about a link's tab: its system, order and tab number with it.
+
+    Like the trail itself, it never raises: whatever it cannot tell is left out.
+    """
+    who = getattr(watching, "profile_id", None)
+    target = getattr(tab, "target", None)
     trail.log(
-        watching.profile_id,
+        who,
         step,
         event,
-        system=tab.target.code,
-        order_no=tab.order_no,
-        tab=trail.tab_of(watching.profile_id, tab.page),
+        system=getattr(target, "code", None),
+        order_no=getattr(tab, "order_no", None),
+        tab=trail.tab_of(who, getattr(tab, "page", None)) if who else None,
+        **fields,
+    )
+
+
+def _link_error(
+    watching: Any, tab: LinkTab, step: str, event: str, exc: BaseException, **fields: Any
+) -> None:
+    """An error about a link's tab: its type and where it went, never its message."""
+    level = fields.pop("level", "WARNING")
+    _link_log(
+        watching,
+        tab,
+        step,
+        event,
+        level=level,
+        error=type(exc).__name__,
+        trace=trail.locations(exc),
         **fields,
     )
 
@@ -318,7 +349,7 @@ class Watch:
     #: The page work of a retry, before its round begins.
     retry_task: asyncio.Task[None] | None = None
     #: The automatic clicks this row has scheduled (one per link page).
-    auto_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    auto_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     #: The tab of each system's current link. A later link takes an earlier one's place.
     links: dict[str, LinkTab] = field(default_factory=dict)
     # The tabs that have been on the sign-in page and not yet come to onboarding.
@@ -690,8 +721,9 @@ class Onboarding:
 
         The page is the one this call navigates, not any tab that happens to be
         on /new: a manual visit, another tab, a page that was already there, or
-        one that does not reach /new in time is not accepted. Nothing is asked
-        of the platform before the page has loaded.
+        one that does not reach /new in time is not accepted. The same page sent
+        on to /onboarding counts as well (an account Claude has not onboarded
+        yet). Nothing is asked of the platform before the page has loaded.
         """
         targets = list(watching.targets)
         who = watching.profile_id
@@ -725,34 +757,54 @@ class Onboarding:
                     url=current,
                     ms=trail.ms_since(began),
                 )
-                if not at_new(current) and place(current) != "login":
+                if not retry_landed(current) and place(current) != "login":
                     raise OnboardingError(
                         "claude.ai/new did not load", 502, "rpa_page_not_ready"
                     ) from None
-            if not at_new(str(getattr(page, "url", ""))):
+            if retry_landed(str(getattr(page, "url", ""))):
+                # Signed in already: as this row's address, or the browser kept
+                # another account's sign-in (the profile was given a new address).
+                # Another is signed out here, and this row's signed in below.
+                from .. import browser_session
+
+                with trail.acting(who):
+                    account = await browser_session.ensure_account(page, watching.email)
+                if account == "not_signed_out":
+                    raise OnboardingError("Signed in as another account", 409, "rpa_wrong_account")
+            if not retry_landed(str(getattr(page, "url", ""))):
                 if place(str(getattr(page, "url", ""))) != "login":
                     raise OnboardingError("claude.ai/new did not load", 502, "rpa_page_not_ready")
                 self._retry_state(watching, "waiting_login")
-                trail.log(who, "retry_page", "waiting_for_sign_in", tab=tab)
+                signing_in = self._sign_in_for_retry(watching, page)
+                trail.log(
+                    who,
+                    "retry_page",
+                    "waiting_for_sign_in",
+                    tab=tab,
+                    automatic=signing_in is not None,
+                )
                 waited = trail.started()
                 try:
-                    # Signed out: the person signs in, then this page comes back to /new.
-                    await page.wait_for_url(f"**{NEW_PATH}", timeout=LOGIN_WAIT_MS)
+                    # Signed out: the sign-in is done here when automation is on, or by
+                    # the person; either way this page then comes back to /new, or
+                    # on to /onboarding.
+                    await page.wait_for_url(retry_landed, timeout=LOGIN_WAIT_MS)
                 except Exception:  # noqa: BLE001 - the wait timed out or the page went away
+                    if signing_in is not None and not signing_in.done():
+                        signing_in.cancel()
                     raise OnboardingError(
                         "Sign-in did not finish", 504, "rpa_login_timeout"
                     ) from None
                 trail.log(who, "retry_page", "signed_in", tab=tab, ms=trail.ms_since(waited))
             waited = trail.started()
-            await page.wait_for_load_state("load", timeout=PAGE_LOAD_MS)
-            await page.wait_for_selector(NEW_READY, timeout=PAGE_LOAD_MS)
-            if not at_new(str(getattr(page, "url", ""))):
-                raise OnboardingError("claude.ai/new did not load", 502, "rpa_page_not_ready")
+            landed = await self._retry_page_ready(page)
             trail.log(
                 who,
                 "retry_page",
                 "ready",
                 tab=tab,
+                landed=landed,
+                url=getattr(page, "url", ""),
                 ms=trail.ms_since(waited),
                 total_ms=trail.ms_since(began),
             )
@@ -784,6 +836,62 @@ class Onboarding:
                 reason="rpa_page_not_ready",
             )
             self._retry_failed(watching, "rpa_page_not_ready", None)
+
+    async def _retry_page_ready(self, page: Any) -> str:
+        """Wait until the retry's page has loaded: /new with its input shown, or /onboarding.
+
+        Returns which. /new can send a signed-in account on to /onboarding a
+        moment later, so neither is waited for alone.
+        """
+        await page.wait_for_load_state("load", timeout=PAGE_LOAD_MS)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + PAGE_LOAD_MS / 1000
+        while True:
+            url = str(getattr(page, "url", ""))
+            if place(url) == "onboarding":
+                return "onboarding"
+            if at_new(url):
+                try:
+                    await page.wait_for_selector(NEW_READY, timeout=2000)
+                except Exception:  # noqa: BLE001 - not yet, or the page moved on: look again
+                    pass
+                else:
+                    url = str(getattr(page, "url", ""))
+                    if at_new(url):
+                        return "new"
+                    if place(url) == "onboarding":
+                        return "onboarding"
+            if loop.time() >= deadline:
+                raise OnboardingError("claude.ai/new did not load", 502, "rpa_page_not_ready")
+            await asyncio.sleep(0.25)
+
+    def _sign_in_for_retry(self, watching: Watch, page: Any) -> asyncio.Task[Any] | None:
+        """Sign the retry's page in, as a press of Onboard does, when automation is on.
+
+        The address is this row's; the Authentik password is the shared one,
+        and without it the identity provider's page is left for the person. It
+        runs beside the wait for /new and is cancelled with the row. None when
+        automation is off: the person signs in.
+        """
+        storage = self.manager.storage
+        if not automation_enabled(storage):
+            return None
+        from .. import browser_session
+
+        with trail.acting(watching.profile_id):
+            task = asyncio.get_running_loop().create_task(
+                browser_session.sign_in_on(
+                    page,
+                    f"https://{SITE}",
+                    watching.email,
+                    watching.profile_id,
+                    authentik_password(storage),
+                    human_level(storage),
+                )
+            )
+        watching.auto_tasks.add(task)
+        task.add_done_callback(watching.auto_tasks.discard)
+        return task
 
     def _retry_state(self, watching: Watch, state: State) -> None:
         for progress in watching.progress.values():
@@ -835,6 +943,9 @@ class Onboarding:
             if credentials is None:
                 raise OnboardingError("No connection is saved", 409, "rpa_connection_missing")
             url, key = credentials
+            # The account the link will be authorized with must be this row's.
+            step = "account"
+            await self._same_account(watching)
             if target.order_apply is not None:
                 step = "apply_order"
                 began = trail.started()
@@ -966,6 +1077,41 @@ class Onboarding:
             logger.warning(f"Onboarding step two failed unexpectedly: {type(exc).__name__}")
             # Frames only, never the message: a link or a code may be quoted there.
             logger.debug("Step two traceback:\n" + "".join(traceback.format_tb(exc.__traceback__)))
+
+    async def _same_account(self, watching: Watch) -> None:
+        """Refuse to go on when the browser is signed in as another account than the row's.
+
+        Read from a tab of the browser on claude.ai. One that cannot be told is
+        let through: the sign-in this app did was with the row's own address.
+        """
+        from .. import browser_session
+
+        page = next(
+            (
+                one
+                for one in list(watching._tabs)
+                if place(str(getattr(one, "url", ""))) == "onboarding"
+                or at_new(str(getattr(one, "url", "")))
+            ),
+            None,
+        )
+        if page is None:
+            trail.log(watching.profile_id, "account", "not_checked", reason="no_claude_tab")
+            return
+        with trail.acting(watching.profile_id):
+            who = await browser_session.signed_in_email(page)
+        if who is None:
+            return
+        if who.strip().lower() != watching.email.strip().lower():
+            trail.log(
+                watching.profile_id,
+                "account",
+                "wrong_account",
+                level="ERROR",
+                signed_in_as=who,
+            )
+            raise OnboardingError("Signed in as another account", 409, "rpa_wrong_account")
+        trail.log(watching.profile_id, "account", "matches")
 
     def _failed(
         self,
@@ -1127,15 +1273,13 @@ class Onboarding:
             raise
         except Exception as exc:  # noqa: BLE001 - a tab closed or gone elsewhere is not waited on
             logger.info(f"No longer waiting for Copy code: {type(exc).__name__}")
-            trail.error(
-                watching.profile_id,
+            _link_error(
+                watching,
+                tab,
                 "copy_listener",
                 "stopped",
                 exc,
                 level="INFO",
-                system=tab.target.code,
-                order_no=tab.order_no,
-                tab=trail.tab_of(watching.profile_id, page),
             )
 
     async def _page_problem(self, page: Any) -> str | None:
@@ -1189,13 +1333,12 @@ class Onboarding:
             _link_log(watching, tab, "close", "tab_closed")
         except Exception as exc:  # noqa: BLE001 - a tab closed meanwhile is already closed
             logger.info(f"The refused link's tab was not closed: {type(exc).__name__}")
-            trail.error(
-                watching.profile_id,
+            _link_error(
+                watching,
+                tab,
                 "close",
                 "tab_not_closed",
                 exc,
-                system=target.code,
-                order_no=tab.order_no,
             )
         await self._close_if_done(watching)
 
@@ -1220,6 +1363,9 @@ class Onboarding:
                 # button on another page is not this order's consent.
                 if not at_any(str(getattr(page, "url", "")), AUTHORIZE):
                     looks.end("given_up", reason="page_moved_on")
+                    # Claude can send the link's tab to /onboarding and back to the
+                    # authorize page: nothing was pressed, so the next arrival tries again.
+                    tab.auto_authorized = False
                     return
                 problem = await self._page_problem(page)
                 if problem is not None:
@@ -1268,14 +1414,12 @@ class Onboarding:
             raise
         except Exception as exc:  # noqa: BLE001 - the page stays for the person
             logger.info(f"Authorize not pressed for {watching.profile_id}: {type(exc).__name__}")
-            trail.error(
-                watching.profile_id,
+            _link_error(
+                watching,
+                tab,
                 "authorize_button",
                 "failed",
                 exc,
-                system=tab.target.code,
-                order_no=tab.order_no,
-                tab=trail.tab_of(watching.profile_id, page),
                 looks=looks.looks,
                 ms=trail.ms_since(looks.began),
             )
@@ -1368,14 +1512,12 @@ class Onboarding:
             raise
         except Exception as exc:  # noqa: BLE001 - the page stays for the person
             logger.info(f"Copy code not pressed for {watching.profile_id}: {type(exc).__name__}")
-            trail.error(
-                watching.profile_id,
+            _link_error(
+                watching,
+                tab,
                 "copy_button",
                 "failed",
                 exc,
-                system=tab.target.code,
-                order_no=tab.order_no,
-                tab=trail.tab_of(watching.profile_id, page),
                 looks=looks.looks,
                 ms=trail.ms_since(looks.began),
             )
@@ -1483,14 +1625,13 @@ class Onboarding:
         except Exception as exc:  # noqa: BLE001
             # The type only: what went wrong may quote the code.
             progress.state, progress.reason, progress.message = "failed", "rpa_failed", None
-            trail.error(
-                who,
+            _link_error(
+                watching,
+                tab,
                 "submit_code",
                 "failed_unexpectedly",
                 exc,
                 level="ERROR",
-                system=target.code,
-                order_no=tab.order_no,
                 reason="rpa_failed",
                 ms=trail.ms_since(began),
             )
@@ -1599,13 +1740,12 @@ class Onboarding:
             _link_log(watching, tab, "close", "tab_closed")
         except Exception as exc:  # noqa: BLE001 - a tab closed by hand meanwhile is closed
             logger.info(f"The code's tab was not closed: {type(exc).__name__}")
-            trail.error(
-                watching.profile_id,
+            _link_error(
+                watching,
+                tab,
                 "close",
                 "tab_not_closed",
                 exc,
-                system=target.code,
-                order_no=tab.order_no,
             )
         # With every system of this press done, the browser is no longer needed.
         await self._close_if_done(watching)

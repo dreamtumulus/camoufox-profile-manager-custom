@@ -10,6 +10,7 @@ that is running and cancels the rest.
 """
 
 import asyncio
+import contextvars
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from typing import Any
 from loguru import logger
 
 from .app_settings import authentik_password, automation_enabled, human_level
-from .rpa_onboarding import platform
+from .rpa_onboarding import platform, trail
 from .rpa_onboarding.store import RpaStore
 from .rpa_onboarding.targets import targets_for
 
@@ -50,6 +51,12 @@ class QueueError(Exception):
 
 
 Runner = Callable[[Any, str, str], Awaitable[tuple[str, str | None]]]
+
+#: Which run of the queue and which of its rows is being worked, for the trail:
+#: the row's own run on the trail begins inside `run_row`, which writes it there.
+_QUEUE_ROW: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "rpa_queue_row", default=None
+)
 
 
 def _now() -> str:
@@ -112,8 +119,13 @@ async def wait_for_result(
     email: str,
     codes: list[str],
     seconds: float = ROW_TIMEOUT,
+    after: int | None = None,
 ) -> tuple[str, str | None]:
-    """Wait until every system of the row has a result, or the row runs out of time."""
+    """Wait until every system of the row has a result, or the row runs out of time.
+
+    With `after`, only records written after that record id count: a row that
+    is gone through again must not be taken as finished by its earlier result.
+    """
     from .rpa_onboarding import watch
 
     store = RpaStore(manager.storage)
@@ -125,7 +137,7 @@ async def wait_for_result(
             # A challenge that is still there after the click was tried is
             # not something this run can pass by waiting.
             return "challenge", "rpa_challenge"
-        latest = store.latest_results([(profile_id, email)]).get(profile_id, {})
+        latest = store.latest_results([(profile_id, email)], after=after).get(profile_id, {})
         if all(latest.get(code) in TERMINAL for code in codes):
             results = {code: latest.get(code) for code in codes}
             if all(value == "done" for value in results.values()):
@@ -134,8 +146,17 @@ async def wait_for_result(
                 (code for code, value in results.items() if value != "done"), "rpa_row_failed"
             )
             return "failed", reason
-        if not watch.of(manager).watches.get(profile_id):
+        watching = watch.of(manager).watches.get(profile_id)
+        if not watching:
             return "failed", "rpa_browser_closed"
+        # A retry whose page never got to /new writes no record; it says so in its progress.
+        retry_task = getattr(watching, "retry_task", None)
+        if retry_task is not None and retry_task.done() and not watching.running():
+            said = [watching.progress.get(code) for code in codes]
+            if said and all(one is not None and one.state == "failed" for one in said):
+                return "failed", next(
+                    (one.reason for one in said if one and one.reason), "rpa_retry_failed"
+                )
         await asyncio.sleep(POLL)
     return "timeout", "rpa_row_timeout"
 
@@ -145,42 +166,114 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
     from .rpa_onboarding import watch
 
     profile = await manager.get_profile(profile_id)
-    if profile is None or profile.deleted_at is not None or not profile.email or not profile.group:
-        return "skipped", "rpa_row_unavailable"
-    targets = await targets_for(manager, profile)
-    if not targets:
-        return "skipped", "rpa_no_systems"
-    latest = (
-        RpaStore(manager.storage).latest_results([(profile_id, profile.email)]).get(profile_id, {})
+    began = trail.started()
+    trail.begin(
+        profile_id,
+        getattr(profile, "name", "") or "",
+        getattr(profile, "email", "") or email,
+        "auto",
     )
-    if any(latest.get(target.code) in ("failed", "unknown") for target in targets):
-        # A failed account needs the retry flow, which starts from /new; a plain
-        # open would wait for a sign-in that already happened and then time out.
-        return "skipped", "rpa_retry_required"
+    # The row's first line, now that its run on the trail carries its name and address.
+    trail.log(profile_id, "queue", "row_started", **(_QUEUE_ROW.get() or {}))
+    if profile is None or profile.deleted_at is not None or not profile.email or not profile.group:
+        trail.log(profile_id, "press", "skipped", level="WARNING", reason="rpa_row_unavailable")
+        return "skipped", "rpa_row_unavailable"
     automated = automation_enabled(manager.storage)
     sso_password = authentik_password(manager.storage) if automated else None
+    trail.log(
+        profile_id,
+        "press",
+        "pressed",
+        automation=automated,
+        sso_password_saved=bool(sso_password),
+        human_level=human_level(manager.storage),
+    )
+    with trail.acting(profile_id):
+        targets = await targets_for(manager, profile)
+    trail.log(
+        profile_id,
+        "press",
+        "systems_chosen",
+        ms=trail.ms_since(began),
+        systems=trail.systems(targets),
+    )
+    if not targets:
+        trail.log(profile_id, "press", "skipped", level="WARNING", reason="rpa_no_systems")
+        return "skipped", "rpa_no_systems"
+    store = RpaStore(manager.storage)
+    latest = store.latest_results([(profile_id, profile.email)]).get(profile_id, {})
+    # An account that failed before has signed in already: it goes the retry's way,
+    # from /new, signing in there when it has to. A plain open would wait for a
+    # passage through sign-in that need not come.
+    again = any(latest.get(target.code) in ("failed", "unknown") for target in targets)
+    if again:
+        trail.log(profile_id, "press", "via_retry", latest=latest)
+    # What is written from here on is this run's result; what was there before is not.
+    after = store.newest_record_id()
     try:
-        await manager.launch_browser(profile_id, headless=False)
-        watch.of(manager).watch(
+        launching = trail.started()
+        try:
+            await manager.launch_browser(profile_id, headless=False)
+        except Exception as exc:
+            trail.error(
+                profile_id, "launch", "failed", exc, level="ERROR", ms=trail.ms_since(launching)
+            )
+            raise
+        trail.log(
+            profile_id,
+            "launch",
+            "launched",
+            ms=trail.ms_since(launching),
+            pid=trail.pid_of(manager, profile_id),
+        )
+        onboarding = watch.of(manager)
+        watching = onboarding.watch(
             profile_id, profile.email, targets, watch.SystemActor(), profile.name
         )
-        manager.browser_sessions.open_start_page(
-            profile_id,
-            CLAUDE,
-            email=profile.email if automated else None,
-            sso_password=sso_password,
-            human_level=human_level(manager.storage),
-        )
+        if again:
+            if watching is None or not onboarding.retry_now(watching):
+                trail.log(profile_id, "queue", "retry_not_started", level="WARNING")
+                return "failed", "rpa_retry_busy"
+        else:
+            trail.log(
+                profile_id,
+                "start_page",
+                "opening",
+                url=CLAUDE,
+                fill_email=automated,
+            )
+            # The page's sign-in runs in a task of its own, which writes to this row's trail.
+            with trail.acting(profile_id):
+                manager.browser_sessions.open_start_page(
+                    profile_id,
+                    CLAUDE,
+                    email=profile.email if automated else None,
+                    sso_password=sso_password,
+                    human_level=human_level(manager.storage),
+                )
+        waiting = trail.started()
+        trail.log(profile_id, "queue", "waiting_for_result", timeout_s=ROW_TIMEOUT)
         state, reason = await wait_for_result(
-            manager, profile_id, profile.email, [target.code for target in targets]
+            manager, profile_id, profile.email, [target.code for target in targets], after=after
+        )
+        trail.log(
+            profile_id,
+            "queue",
+            "result_waited",
+            level="INFO" if state == "done" else "WARNING",
+            result=state,
+            reason=reason,
+            ms=trail.ms_since(waiting),
         )
         if state in ("timeout", "failed") and await challenge_seen(manager, profile_id):
+            trail.log(profile_id, "queue", "challenge_seen", level="WARNING", was=state)
             state, reason = "challenge", "rpa_challenge"
         if state in ("failed", "timeout", "challenge"):
             # A row with no record cannot be retried from the page; the failure
             # itself is worth a record, whatever the step that did not finish.
-            store = RpaStore(manager.storage)
-            latest = store.latest_results([(profile_id, profile.email)]).get(profile_id, {})
+            latest = store.latest_results([(profile_id, profile.email)], after=after).get(
+                profile_id, {}
+            )
             for target in targets:
                 if latest.get(target.code) not in TERMINAL:
                     store.add_record(
@@ -193,12 +286,29 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
                         None,
                         reason=reason or "rpa_row_failed",
                     )
+                    trail.log(
+                        profile_id,
+                        "record",
+                        "written",
+                        level="WARNING",
+                        system=target.code,
+                        result="failed",
+                        reason=reason or "rpa_row_failed",
+                    )
         return state, reason
+    except asyncio.CancelledError:
+        trail.log(profile_id, "queue", "row_cancelled", ms=trail.ms_since(began))
+        raise
+    except Exception as exc:
+        trail.error(profile_id, "queue", "row_failed", exc, level="ERROR", ms=trail.ms_since(began))
+        raise
     finally:
         try:
             await manager.close_browser(profile_id)
+            trail.log(profile_id, "close", "row_browser_closed", total_ms=trail.ms_since(began))
         except Exception as exc:  # noqa: BLE001 - the row is over; the next one starts clean
             logger.info(f"Row {profile_id} browser not closed: {type(exc).__name__}")
+            trail.error(profile_id, "close", "row_browser_not_closed", exc)
 
 
 class OnboardingQueue:
@@ -382,6 +492,7 @@ class OnboardingQueue:
                 if self._pause_requested:
                     continue
                 store.set_row(run_id, row["position"], state="running", started_at=_now())
+                token = _QUEUE_ROW.set({"queue_run": run_id, "position": row["position"] + 1})
                 try:
                     state, reason = await self._runner(
                         self.manager, row["profile_id"], row["email"]
@@ -390,8 +501,20 @@ class OnboardingQueue:
                     raise
                 except Exception as exc:  # noqa: BLE001 - a row that fails does not stop the queue
                     state, reason = "failed", type(exc).__name__
+                finally:
+                    _QUEUE_ROW.reset(token)
                 store.set_row(
                     run_id, row["position"], state=state, reason=reason, finished_at=_now()
+                )
+                trail.log(
+                    row["profile_id"],
+                    "queue",
+                    "row_finished",
+                    level="INFO" if state == "done" else "WARNING",
+                    queue_run=run_id,
+                    position=row["position"] + 1,
+                    result=state,
+                    reason=reason,
                 )
                 logger.info(
                     f"Auto onboarding row {row['position'] + 1} for {row['profile_id']}: {state}"

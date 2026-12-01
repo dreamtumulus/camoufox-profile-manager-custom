@@ -302,9 +302,14 @@ AUTHENTIK_IDENTITY = (
 
 # The stage's own input, before the generic name: Authentik leaves earlier
 # stages' password inputs in the page, hidden, and they are not the one shown.
+#: The path of Authentik's sign-in flow. Its host changes and is never relied on;
+#: this path does not change, and only a page on it is taken for Authentik.
+AUTHENTIK_FLOW_PATH = "/if/flow/default-authentication-flow"
 AUTHENTIK_PASSWORD_ID = "input#ak-stage-password-input"
 AUTHENTIK_PASSWORD = 'input[name="password"], input[type="password"]'
 AUTHENTIK_STEP_WAIT = 180.0
+#: After the identity was submitted, how long Authentik may take to show its next stage.
+AUTHENTIK_NEXT_STAGE_WAIT = 30.0
 # The password input is inside Authentik's flow component. Its open shadow
 # roots are walked here, focus the shown input, so a keyboard entry reaches the
 # field the person sees even when a plain selector finds an older hidden one.
@@ -376,12 +381,210 @@ def _same_address(value: str, email: str) -> bool:
     return value.strip().lower() == email.strip().lower()
 
 
+#: Where Claude signs the browser out; it then shows its sign-in page.
+CLAUDE_LOGOUT = "https://claude.ai/logout"
+#: How long a just-opened start page may take to show either its sign-in or a signed-in page.
+LANDING_WAIT = 20.0
+#: Pages only a signed-in browser is shown.
+_SIGNED_IN_PATHS = ("/new", "/onboarding", "/chat", "/recents", "/project")
+
+# Run in a claude.ai page: the signed-in account's address, as Claude's own
+# account endpoint gives it. The page's cookies go with the request; nothing
+# else is read. Which keys came back is said too, so that a change shows.
+_ACCOUNT = """async () => {
+  try {
+    const answer = await fetch('/api/account', {credentials: 'include', headers: {accept: 'application/json'}})
+    if (!answer.ok) return {status: answer.status}
+    const body = await answer.json()
+    const pick = o => (o && typeof o === 'object') ? (o.email_address || o.email || null) : null
+    return {status: answer.status, email: pick(body) || pick(body && body.account),
+            keys: Object.keys(body || {}).slice(0, 15)}
+  } catch (error) { return {error: (error && error.name) || 'error'} }
+}"""
+
+
+def _signed_in_page(url: str, site: str) -> bool:
+    """Whether a page of `site` is one that only a signed-in browser is shown."""
+    if _site(url) != site:
+        return False
+    try:
+        path = urlsplit(url).path.rstrip("/")
+    except ValueError:
+        return False
+    return any(path == one or path.startswith(one + "/") for one in _SIGNED_IN_PATHS)
+
+
+async def signed_in_email(page: Any) -> str | None:
+    """The address of the account a claude.ai page is signed in as; None when it cannot be told."""
+    try:
+        found = await asyncio.wait_for(page.evaluate(_ACCOUNT), 10.0)
+    except Exception as exc:  # noqa: BLE001 - a page that will not say is not signed in as anyone known
+        trail.error(None, "account", "not_read", exc, url=getattr(page, "url", ""))
+        return None
+    if not isinstance(found, dict):
+        trail.log(None, "account", "not_read", level="WARNING", reason="no_answer")
+        return None
+    email = found.get("email")
+    email = email.strip() if isinstance(email, str) and email.strip() else None
+    trail.log(
+        None,
+        "account",
+        "read",
+        level="INFO" if email else "WARNING",
+        http_status=found.get("status"),
+        keys=found.get("keys"),
+        error=found.get("error"),
+        signed_in_as=email,
+        url=getattr(page, "url", ""),
+    )
+    return email
+
+
+async def ensure_account(page: Any, email: str) -> str:
+    """On a signed-in claude.ai page: keep it if it is `email`'s account, else sign out.
+
+    "same" when the browser is signed in as this address; "signed_out" when it
+    was another account, or one that could not be told, and the page is now on
+    the sign-in page; "not_signed_out" when signing out did not get there.
+    """
+    who = await signed_in_email(page)
+    if who is not None and _same_address(who, email):
+        trail.log(None, "account", "matches")
+        return "same"
+    trail.log(
+        None,
+        "account",
+        "differs" if who else "unknown",
+        level="WARNING",
+        signed_in_as=who,
+        url=getattr(page, "url", ""),
+    )
+    began = asyncio.get_running_loop().time()
+    try:
+        await page.goto(CLAUDE_LOGOUT, wait_until="commit", timeout=30_000)
+        # Claude asks "Log out of Claude?" first; only its Log out button signs out.
+        confirm = page.get_by_role("button", name="Log out", exact=True)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 30.0
+        while not urlsplit(str(getattr(page, "url", ""))).path.startswith("/login"):
+            if await _pressable(confirm):
+                await confirm.click(timeout=10_000)
+                trail.log(None, "account", "log_out_confirmed")
+                break
+            if loop.time() >= deadline:
+                break
+            await asyncio.sleep(_POLL)
+        await page.wait_for_url(
+            lambda url: urlsplit(str(url)).path.startswith("/login"), timeout=60_000
+        )
+    except Exception as exc:  # noqa: BLE001 - the page is left as it is, and says so
+        trail.error(
+            None,
+            "account",
+            "sign_out_failed",
+            exc,
+            ms=int((asyncio.get_running_loop().time() - began) * 1000),
+            url=getattr(page, "url", ""),
+        )
+        return "not_signed_out"
+    trail.log(
+        None,
+        "account",
+        "signed_out",
+        ms=int((asyncio.get_running_loop().time() - began) * 1000),
+        url=getattr(page, "url", ""),
+    )
+    return "signed_out"
+
+
+async def _landing(page: Any, site: str, seconds: float) -> str:
+    """After the start page was opened: "login", "signed_in", or "unknown" when neither showed in time."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while True:
+        url = str(getattr(page, "url", ""))
+        if _site(url) == site and urlsplit(url).path.startswith("/login"):
+            return "login"
+        if _signed_in_page(url, site):
+            return "signed_in"
+        if loop.time() >= deadline:
+            return "unknown"
+        await asyncio.sleep(_POLL)
+
+
 def _at_onboarding(page: Any) -> bool:
     """Whether the page has come back to the site's onboarding page."""
     try:
         return urlsplit(str(getattr(page, "url", ""))).path.rstrip("/") == "/onboarding"
     except ValueError:
         return False
+
+
+def _at_authentik(page: Any) -> bool:
+    """Whether the page is on Authentik's sign-in flow: by its path, on whatever host."""
+    try:
+        path = urlsplit(str(getattr(page, "url", ""))).path.rstrip("/")
+    except ValueError:
+        return False
+    return path == AUTHENTIK_FLOW_PATH or path.startswith(AUTHENTIK_FLOW_PATH + "/")
+
+
+async def _reached_authentik(page: Any, seconds: float) -> bool:
+    """Wait after SSO for the page to reach Authentik's flow, or to come straight to onboarding."""
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    deadline = began + seconds
+    while True:
+        url = str(getattr(page, "url", ""))
+        if _at_authentik(page) or _at_onboarding(page):
+            _trail("authentik_reached", ms=int((loop.time() - began) * 1000), url=url)
+            return True
+        if loop.time() >= deadline:
+            _trail(
+                "authentik_not_reached",
+                level="WARNING",
+                ms=int((loop.time() - began) * 1000),
+                url=url,
+            )
+            return False
+        await asyncio.sleep(_POLL)
+
+
+# Run in the page: what the shown stage offers, without a value. Authentik
+# draws its forms inside open shadow roots, which are walked as well.
+_STAGE_SHOWS = """() => {
+  const inputs = [], seen = new Set(); let alerts = 0
+  const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
+  const walk = root => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot)
+      if (el.matches('input, button[type=submit]') && shown(el) && !seen.has(el)) {
+        seen.add(el)
+        inputs.push([el.tagName.toLowerCase(), el.type || '', el.name || '', el.id || ''].join(':'))
+      }
+      if (el.matches('[role=alert], .pf-m-error, .pf-c-form__helper-text.pf-m-error') && shown(el)) alerts += 1
+    }
+  }
+  walk(document)
+  return { title: document.title || '', inputs: inputs.slice(0, 12), alerts }
+}"""
+
+
+async def _stage_shows(page: Any) -> dict[str, Any]:
+    """For the trail: the shown stage's title, visible inputs and errors; never a value."""
+    if trail.acting_for() is None:
+        return {}
+    try:
+        found = await asyncio.wait_for(page.evaluate(_STAGE_SHOWS), 2.0)
+    except Exception:  # noqa: BLE001 - a page between stages says nothing
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {
+        "title": str(found.get("title", ""))[:80],
+        "inputs": found.get("inputs"),
+        "alerts": found.get("alerts"),
+    }
 
 
 def _trail(event: str, **fields: Any) -> None:
@@ -430,9 +633,35 @@ async def _wait_for_sign_in(page: Any, field: Any, seconds: float) -> bool:
         await asyncio.sleep(_POLL)
 
 
+# Authentik adds a form of its own straight under <html>, with plain
+# username, password and code inputs, so that password managers find
+# something to fill; what is typed there only reaches the real fields on a
+# key press. Those inputs match the plain selectors and are never Authentik's
+# stage: they are left out.
+_AUTHENTIK_HELPER = (
+    "el => { const form = el.closest('form');"
+    " return !!form && form.parentElement === document.documentElement }"
+)
+#: Matches nothing: what is returned when only the helper's inputs are shown.
+_NO_FIELD = "input#cpm-no-such-field"
+
+
 async def _authentik_field(page: Any, selector: str) -> Any:
-    """The first visible field of this selector, or a locator that is not visible."""
-    return page.locator(selector).filter(visible=True).first
+    """The first visible field of this selector that is Authentik's own, or one that is not visible."""
+    found = page.locator(selector).filter(visible=True)
+    try:
+        count = await found.count()
+    except Exception:  # noqa: BLE001 - a page that cannot count is asked the plain way
+        return found.first
+    for index in range(min(count, 8)):
+        one = found.nth(index)
+        try:
+            if await one.evaluate(_AUTHENTIK_HELPER):
+                continue
+        except Exception:  # noqa: BLE001 - an input gone meanwhile is not the one
+            continue
+        return one
+    return page.locator(_NO_FIELD).first
 
 
 async def _authentik_password_field(page: Any) -> Any:
@@ -453,13 +682,16 @@ async def _authentik_wait(page: Any, seconds: float) -> tuple[str, Any | None]:
     """Wait for the identity field, the password field, or Claude's onboarding page.
 
     Polled, so a page that never shows a form ends without an error. The first
-    of the three is what the person would act on next.
+    of the three is what the person would act on next. A page that is no longer
+    on Authentik's flow is "left": its fields are not Authentik's, whatever they match.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + seconds
     while True:
         if _at_onboarding(page):
             return "onboarding", None
+        if not _at_authentik(page):
+            return "left", None
         identity = await _authentik_field(page, AUTHENTIK_IDENTITY)
         if await identity.is_visible():
             return "identity", identity
@@ -483,6 +715,8 @@ async def _authentik_password_wait(page: Any, seconds: float) -> tuple[str, Any 
     while True:
         if _at_onboarding(page):
             return "onboarding", None
+        if not _at_authentik(page):
+            return "left", None
         password = await _authentik_password_field(page)
         if await password.is_visible():
             return "password", password
@@ -513,6 +747,8 @@ async def _fill_authentik_password(page: Any, password: str) -> bool:
     while True:
         if _at_onboarding(page):
             return True
+        if not _at_authentik(page):
+            return False
         field = await _authentik_field(page, AUTHENTIK_PASSWORD_ID)
         if await field.is_visible():
             await field.fill(password)
@@ -567,24 +803,53 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
             stage=kind,
             ms=int((loop.time() - began) * 1000),
             url=getattr(page, "url", ""),
+            **await _stage_shows(page),
         )
         if kind == "onboarding":
             return _said(done, "already at onboarding")
+        if kind == "left":
+            _trail("authentik_left", level="WARNING", attempt=attempt)
+            return _said(done, "the page left Authentik")
         if kind == "none":
             _trail("authentik_no_form", level="WARNING", attempt=attempt)
             return _said(done, "no Authentik sign-in form appeared")
         if kind == "identity":
-            await field.fill(email)
-            await _press_authentik(field.locator("xpath=ancestor::form[1]"), field)
+            # The identity stage always comes with its field; only the others have none.
+            assert field is not None
+            try:
+                await field.fill(email)
+                await _press_authentik(field.locator("xpath=ancestor::form[1]"), field)
+            except Exception as exc:  # noqa: BLE001 - a form changing under the press: look again
+                trail.error(
+                    None, "sign_in", "authentik_identity_not_submitted", exc, attempt=attempt
+                )
+                await asyncio.sleep(1.0)
+                continue
             _trail("authentik_identity_submitted", attempt=attempt)
             if "identity entered" not in done:
                 done.append("identity entered")
-            # Let the stage change before looking again; the identity form can
-            # linger for a moment while the password stage is being built.
-            await asyncio.sleep(1.0)
+            # The identity form stays on the page while Authentik asks its server
+            # for the next stage: it is not entered again until that has had time
+            # to come. Only the password stage, onboarding, or leaving ends this wait.
+            began = loop.time()
+            after, _ = await _authentik_password_wait(page, AUTHENTIK_NEXT_STAGE_WAIT)
+            _trail(
+                "authentik_after_identity",
+                attempt=attempt,
+                stage=after,
+                ms=int((loop.time() - began) * 1000),
+                url=getattr(page, "url", ""),
+                **await _stage_shows(page),
+            )
             continue
         began = loop.time()
-        if not await _fill_authentik_password(page, password):
+        try:
+            filled = await _fill_authentik_password(page, password)
+        except Exception as exc:  # noqa: BLE001 - a form changing under the press: look again
+            trail.error(None, "sign_in", "authentik_password_not_submitted", exc, attempt=attempt)
+            await asyncio.sleep(1.0)
+            continue
+        if not filled:
             _trail(
                 "authentik_no_password_field",
                 level="WARNING",
@@ -608,6 +873,7 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
             stage=kind,
             ms=int((loop.time() - began) * 1000),
             url=getattr(page, "url", ""),
+            **await _stage_shows(page),
         )
         if kind == "identity":
             continue
@@ -697,6 +963,10 @@ async def _sign_in_with_sso(
     shown = label[:40] if "@" not in label else "the SSO button"
     _trail("sso_pressed", label=shown, url=getattr(page, "url", ""))
     if sso_password:
+        # The start page's own address field matches Authentik's identity field
+        # too; nothing is looked for until the page is on Authentik's flow.
+        if not await _reached_authentik(page, AUTHENTIK_STEP_WAIT):
+            return f'{how}; pressed "{shown}"; the page did not reach Authentik'
         done = await _authentik_login(page, email, sso_password)
         return f'{how}; pressed "{shown}"; {done}'
     return f'{how}; pressed "{shown}"'
@@ -724,9 +994,37 @@ async def _open_start_page(
         if page is not None:
             _trail("skipped", reason="automation_off")
         return
+    await sign_in_on(page, url, email, profile_id, sso_password, human_level)
+
+
+async def sign_in_on(
+    page: Any,
+    url: str,
+    email: str,
+    profile_id: str,
+    sso_password: str | None = None,
+    human_level: str = "basic",
+) -> str | None:
+    """On a page at `url`'s sign-in, enter the address, press SSO, and fill Authentik.
+
+    What the start page does after a launch, for a page that is already
+    there: a retry that finds its /new page signed out uses it on that page.
+    Never raises; returns what was done, in words fit for the log, or None
+    when it broke off.
+    """
     began = asyncio.get_running_loop().time()
     human = human_for(human_level) if sso_password else None
     try:
+        # A browser that kept another account's sign-in (the profile was given a
+        # new address) is signed out first; this address's own is kept.
+        if await _landing(page, _site(url), LANDING_WAIT) == "signed_in":
+            account = await ensure_account(page, email)
+            if account == "same":
+                _trail("finished", outcome="already signed in as this account")
+                return "already signed in as this account"
+            if account == "not_signed_out":
+                _trail("finished", level="WARNING", outcome="signed in as another account")
+                return "signed in as another account; not signed out"
         outcome = await _sign_in_with_sso(page, url, email, sso_password, human=human)
     except Exception as exc:  # noqa: BLE001 - the window stays usable by hand
         # The type only: a driver error can quote the address it was typing.
@@ -741,10 +1039,11 @@ async def _open_start_page(
             ms=int((asyncio.get_running_loop().time() - began) * 1000),
             url=getattr(page, "url", ""),
         )
-        return
+        return None
     waited = asyncio.get_running_loop().time() - began
     logger.info(f"Start page sign-in for profile {profile_id} after {waited:.0f}s: {outcome}")
     _trail("finished", ms=int(waited * 1000), outcome=outcome, url=getattr(page, "url", ""))
+    return outcome
 
 
 async def _show_start_page(context: Any, url: str) -> Any:
@@ -1072,11 +1371,13 @@ class BrowserSessionManager:
                     server.startswith("socks5://")
                     and (proxy.get("username") or proxy.get("password"))
                 ):
+                    # Only given when there is one: a relay without it connects directly.
+                    chained: dict[str, Any] = {"connect": dial} if dial else {}
                     relay = SocksRelay(
                         proxy["server"],
                         proxy.get("username"),
                         proxy.get("password"),
-                        **({"connect": dial} if dial else {}),
+                        **chained,
                     )
                     await relay.start()
                     options["proxy"] = relay.browser_proxy

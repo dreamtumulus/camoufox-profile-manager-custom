@@ -500,7 +500,7 @@ async def open_row(profile_id: str):
         "press",
         "systems_chosen",
         ms=trail.ms_since(start),
-        systems=[_described(target) for target in targets],
+        systems=trail.systems(targets),
     )
     launched = await _launch_logged(profile_id)
     was_running = not launched
@@ -556,7 +556,8 @@ async def open_row(profile_id: str):
     summary="Retry the systems of a failed row: load claude.ai/new, then take new orders.",
     description=(
         "For a row whose newest record says a chosen system failed or gave no clear result, "
-        "opens the row's own browser on claude.ai/new and waits for that page to load. "
+        "opens the row's own browser on claude.ai/new and waits for that page to load; "
+        "the same page sent on to claude.ai/onboarding counts too. "
         "Only that page, navigated by this call, counts: a manual visit, another tab or a "
         "page that was already there is not accepted; neither is a page that does not "
         "reach claude.ai/new in time. A sign-in redirect is waited on for up to ten "
@@ -590,7 +591,7 @@ async def retry_row(profile_id: str):
         "press",
         "systems_chosen",
         ms=trail.ms_since(start),
-        systems=[_described(target) for target in failed],
+        systems=trail.systems(failed),
         latest=latest,
     )
     if not failed:
@@ -635,26 +636,14 @@ async def _launch_logged(profile_id: str) -> bool:
             trace=trail.locations(exc.__cause__) if exc.__cause__ else None,
         )
         raise
-    session = get_profile_manager().browser_sessions.active_sessions.get(profile_id)
     trail.log(
         profile_id,
         "launch",
         "launched" if launched else "already_running",
         ms=trail.ms_since(start),
-        pid=getattr(session, "process_id", None),
+        pid=trail.pid_of(get_profile_manager(), profile_id),
     )
     return launched
-
-
-def _described(target: watch.Target) -> dict[str, object]:
-    """A system as the trail writes it: which, which version, whether it takes an order number."""
-    return {
-        "code": target.code,
-        "name": target.name,
-        "version": target.version,
-        "order": target.order_apply is not None,
-        "params": sorted(target.params),
-    }
 
 
 async def _targets(profile) -> list[watch.Target]:

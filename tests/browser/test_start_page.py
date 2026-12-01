@@ -139,6 +139,18 @@ async def test_sign_in_form_variants_in_a_real_page(tmp_path, local_sites, monke
 
 
 AUTHENTIK_PASSWORD = "shared-secret"
+#: Authentik is known by its flow path, whatever its host: the tests' pages are served there.
+AUTHENTIK_URL = "https://auth.example.test/if/flow/default-authentication-flow/"
+
+
+async def on_authentik(page, html):
+    """Show `html` as the page at Authentik's flow address."""
+
+    async def serve(route):
+        await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+
+    await page.route(AUTHENTIK_URL, serve)
+    await page.goto(AUTHENTIK_URL)
 
 
 AUTHENTIK_PAGE = """<!doctype html><meta charset=utf-8><title>authentik</title>
@@ -174,7 +186,7 @@ async def test_authentik_identity_and_password_are_entered_and_submitted(tmp_pat
     session = await manager.launch("p", launch_options(tmp_path / "profile"))
     try:
         (page,) = session.context.pages
-        await page.set_content(AUTHENTIK_PAGE)
+        await on_authentik(page, AUTHENTIK_PAGE)
 
         outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
 
@@ -196,7 +208,8 @@ async def test_authentik_password_page_alone_is_filled_without_an_identity_step(
     session = await manager.launch("p", launch_options(tmp_path / "profile"))
     try:
         (page,) = session.context.pages
-        await page.set_content(
+        await on_authentik(
+            page,
             """<!doctype html><form id=flow>
 <input id=ak-stage-password-input name=password type=password>
 <button type=submit>Log in</button></form><output id=state></output>
@@ -204,7 +217,7 @@ async def test_authentik_password_page_alone_is_filled_without_an_identity_step(
 document.getElementById('flow').addEventListener('submit', event => {
   event.preventDefault(); document.getElementById('state').textContent = 'password'
 })
-</script>"""
+</script>""",
         )
 
         outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
@@ -226,7 +239,8 @@ async def test_authentik_password_uses_the_shown_stage_not_a_hidden_earlier_one(
     session = await manager.launch("p", launch_options(tmp_path / "profile"))
     try:
         (page,) = session.context.pages
-        await page.set_content(
+        await on_authentik(
+            page,
             """<!doctype html><form id=flow>
 <input id=old-password name=password type=password hidden>
 <input id=ak-stage-password-input name=password type=password>
@@ -235,7 +249,7 @@ async def test_authentik_password_uses_the_shown_stage_not_a_hidden_earlier_one(
 document.getElementById('flow').addEventListener('submit', event => {
   event.preventDefault(); document.getElementById('state').textContent = 'submitted'
 })
-</script>"""
+</script>""",
         )
 
         outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
@@ -256,11 +270,106 @@ async def test_authentik_with_no_form_stops_without_retrying(tmp_path, monkeypat
     session = await manager.launch("p", launch_options(tmp_path / "profile"))
     try:
         (page,) = session.context.pages
-        await page.set_content("<p>waiting for the identity provider</p>")
+        await on_authentik(page, "<p>waiting for the identity provider</p>")
 
         outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
 
         assert outcome == "no Authentik sign-in form appeared"
         assert await page.locator("input").count() == 0
+    finally:
+        await manager.close("p")
+
+
+# Authentik's own helper form for password managers: straight under <html>, with
+# plain username, password and code inputs. It comes first here, so that a
+# selector that does not leave it out would take its inputs for the stage's.
+AUTHENTIK_WITH_HELPER = (
+    AUTHENTIK_PAGE
+    + """
+<script>
+const helper = document.createElement('form')
+for (const [type, name] of [['text', 'username'], ['password', 'password'], ['text', 'code']]) {
+  const input = document.createElement('input')
+  input.type = type; input.name = name; input.className = 'helper'
+  helper.appendChild(input)
+}
+document.documentElement.insertBefore(helper, document.head)
+</script>"""
+)
+
+
+@pytest.mark.browser
+@pytest.mark.asyncio
+async def test_authentik_s_password_manager_helper_inputs_are_left_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(browser_session, "AUTHENTIK_STEP_WAIT", 2.0)
+    manager = BrowserSessionManager()
+    session = await manager.launch("p", launch_options(tmp_path / "profile"))
+    try:
+        (page,) = session.context.pages
+        await on_authentik(page, AUTHENTIK_WITH_HELPER)
+        assert await page.locator("input.helper").count() == 3
+
+        outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
+
+        assert outcome == "identity entered; password entered and submitted"
+        assert await page.locator("#identity").input_value() == ADDRESS
+        assert await page.locator("#ak-stage-password-input").input_value() == AUTHENTIK_PASSWORD
+        assert (await page.locator("#state").text_content()).strip() == "identity password"
+        for name in ("username", "password", "code"):
+            assert await page.locator(f"input.helper[name={name}]").input_value() == "", name
+    finally:
+        await manager.close("p")
+
+
+# Authentik as it answers over a real network: after the identity is submitted
+# the identity form stays shown, its button disabled, until the next stage comes.
+AUTHENTIK_SLOW_PAGE = """<!doctype html><meta charset=utf-8><title>authentik</title>
+<form id=flow>
+<input id=identity name=uidField autocomplete=off>
+<input id=ak-stage-password-input name=password type=password hidden>
+<button id=go type=submit>Log in</button>
+</form>
+<output id=state></output>
+<script>
+const form = document.getElementById('flow')
+const identity = document.getElementById('identity')
+const password = document.getElementById('ak-stage-password-input')
+const go = document.getElementById('go')
+const state = document.getElementById('state')
+form.addEventListener('submit', event => {
+  event.preventDefault()
+  if (!identity.hidden) {
+    state.textContent += 'identity '
+    go.disabled = true
+    setTimeout(() => {
+      identity.hidden = true
+      password.hidden = false
+      go.disabled = false
+    }, 2500)
+  } else {
+    state.textContent += 'password '
+  }
+})
+</script>"""
+
+
+@pytest.mark.browser
+@pytest.mark.asyncio
+async def test_authentik_s_identity_is_entered_once_while_the_next_stage_loads(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(browser_session, "AUTHENTIK_STEP_WAIT", 5.0)
+    manager = BrowserSessionManager()
+    session = await manager.launch("p", launch_options(tmp_path / "profile"))
+    try:
+        (page,) = session.context.pages
+        await on_authentik(page, AUTHENTIK_SLOW_PAGE)
+
+        outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
+
+        assert outcome == "identity entered; password entered and submitted"
+        # Submitted once, not again while the password stage was on its way.
+        assert (await page.locator("#state").text_content()).strip() == "identity password"
+        assert await page.locator("#ak-stage-password-input").input_value() == AUTHENTIK_PASSWORD
     finally:
         await manager.close("p")

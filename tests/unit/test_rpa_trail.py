@@ -132,7 +132,10 @@ def test_nothing_is_written_before_the_trail_is_opened(tmp_path):
 
 
 async def test_an_onboarding_leaves_its_whole_way_on_the_trail_and_no_credential(
-    written, onboarding, manager, remote
+    written,
+    onboarding,  # noqa: F811 - the imported fixture, by name
+    manager,  # noqa: F811
+    remote,  # noqa: F811
 ):
     trail.begin("p18", "UK 18", "user18@example.com", "onboard")
     watching, link_tab = await link_opened(onboarding)
