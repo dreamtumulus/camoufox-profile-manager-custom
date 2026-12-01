@@ -1341,7 +1341,6 @@ async def test_an_address_without_single_sign_on_is_entered_and_nothing_is_press
     "form",
     [
         SignInForm(held="someone@else.example"),  # the field is somebody's already
-        SignInForm(held=ADDRESS),
         SignInForm(form=False),  # signed in already: there is no form
         SignInForm("https://accounts.example/login"),  # the start page sent the tab elsewhere
     ],
@@ -1352,6 +1351,15 @@ async def test_a_page_that_is_not_an_empty_sign_in_form_is_left_as_it_is(short_w
     await sign_in(form)
 
     assert form.entries == [] and form.pressed == [] and form.value == held
+
+
+@pytest.mark.asyncio
+async def test_an_own_address_already_in_the_field_is_pressed_without_retyping(short_waits):
+    form = SignInForm(held=ADDRESS)
+
+    await sign_in(form)
+
+    assert form.entries == [] and form.value == ADDRESS and len(form.pressed) == 1
 
 
 @pytest.mark.asyncio
