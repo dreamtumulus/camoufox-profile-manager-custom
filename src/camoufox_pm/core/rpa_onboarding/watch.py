@@ -236,6 +236,8 @@ class Watch:
     on_visit: Callable[["Watch", Any], None] | None = None
     #: One check at a time per row.
     checking: bool = False
+    #: This row already ended because its page said it could not go on.
+    refused: bool = False
     progress: dict[str, Progress] = field(default_factory=dict)
     round: asyncio.Task[None] | None = None
     #: The page work of a retry, before its round begins.
@@ -364,7 +366,7 @@ class Onboarding:
 
     def _visit(self, watching: Watch, page: Any) -> None:
         """Look at a page that reached /new or /onboarding; it may say the account cannot go on."""
-        if watching.checking:
+        if watching.checking or watching.refused:
             return
         watching.checking = True
         task = asyncio.create_task(self._check_visit(watching, page))
@@ -397,6 +399,9 @@ class Onboarding:
 
     async def _refuse_watching(self, watching: Watch, reason: str) -> None:
         """Every system of this row that has not settled cannot go on; record why and close."""
+        if watching.refused:
+            return
+        watching.refused = True
         store = self._store()
         for target in watching.targets:
             progress = watching.progress.get(target.code)

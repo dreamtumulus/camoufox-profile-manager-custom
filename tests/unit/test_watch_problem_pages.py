@@ -122,3 +122,31 @@ async def test_a_no_seat_new_page_ends_the_whole_row(manager):
     results = RpaStore(manager.storage).latest_results([("p2", "other@example.com")])
     assert results["p2"]["onedayapi"] == "failed"
     assert watching.checking is False
+
+
+async def test_the_same_row_is_refused_only_once(manager):
+    class NewPage:
+        async def evaluate(self, script):
+            return "No seat assigned"
+
+    target = watch.Target("onedayapi", "OneDay", "1", None, {})
+    watching = watch.Watch(
+        "p3",
+        "third@example.com",
+        SimpleNamespace(),
+        [target],
+        None,
+        lambda _watching: None,
+        "Row three",
+    )
+    watching.progress["onedayapi"] = watch.Progress()
+    onboarding = watch.Onboarding(manager)
+    onboarding.watches["p3"] = watching
+
+    await onboarding._check_visit(watching, NewPage())
+    await onboarding._check_visit(watching, NewPage())
+
+    count = manager.storage.db._connection.execute(
+        "SELECT COUNT(*) FROM rpa_onboarding_record"
+    ).fetchone()[0]
+    assert count == 1
