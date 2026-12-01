@@ -1907,5 +1907,7 @@
   "Applies to the next sign-in or onboarding.": "Применяется при следующем входе или подключении.",
   "Challenge": "Проверка",
   "Could not change the auto onboarding queue": "Не удалось изменить очередь автоподключения",
-  "Auto onboarding is running": "Автоподключение выполняется"
+  "Auto onboarding is running": "Автоподключение выполняется",
+  "Last attempt failed": "Прошлая попытка не удалась",
+  "Last attempt unclear": "Результат прошлой попытки неизвестен"
 }

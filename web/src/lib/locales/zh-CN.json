@@ -1757,5 +1757,7 @@
   "Applies to the next sign-in or onboarding.": "下次登录或上号时生效。",
   "Challenge": "挑战",
   "Could not change the auto onboarding queue": "无法更改自动上号队列",
-  "Auto onboarding is running": "自动上号进行中"
+  "Auto onboarding is running": "自动上号进行中",
+  "Last attempt failed": "上次失败",
+  "Last attempt unclear": "上次结果不明"
 }

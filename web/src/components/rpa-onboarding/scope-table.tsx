@@ -147,7 +147,11 @@ export function ScopeTable({
                   {chosen.map(system => (
                     <div key={system.code} className="flex flex-wrap gap-x-2.5 [&+&]:mt-1" data-system={system.code}>
                       <span className="text-ink-dim sm:min-w-[96px]">{system.name}</span>
-                      <SystemState onboarded={row.onboarded.includes(system.code)} progress={progress[row.profile_id]?.[system.code]} />
+                      <SystemState
+                        onboarded={row.onboarded.includes(system.code)}
+                        progress={progress[row.profile_id]?.[system.code]}
+                        last={row.last_results?.[system.code]}
+                      />
                     </div>
                   ))}
                 </td>
@@ -173,10 +177,23 @@ export function ScopeTable({
 }
 
 /** Where a row stands with one system: onboarded, on its way since Onboard was pressed, or neither. */
-function SystemState({ onboarded, progress }: { onboarded: boolean; progress: RowsProgress[string][string] | undefined }) {
+function SystemState({
+  onboarded,
+  progress,
+  last,
+}: {
+  onboarded: boolean
+  progress: RowsProgress[string][string] | undefined
+  last?: 'done' | 'failed' | 'unknown'
+}) {
   const { t } = useI18n()
   if (onboarded) return <span className="text-ok">{t('Already onboarded')}</span>
-  if (!progress) return <span className="text-ink-dim">{t('Not onboarded yet')}</span>
+  if (!progress) {
+    // The browser is gone; what its last attempt came to is kept in the record.
+    if (last === 'failed') return <span className="text-danger" data-last="failed">{t('Last attempt failed')}</span>
+    if (last === 'unknown') return <span className="text-warn" data-last="unknown">{t('Last attempt unclear')}</span>
+    return <span className="text-ink-dim">{t('Not onboarded yet')}</span>
+  }
   if (progress.state === 'failed') {
     const said = failureSaid(progress)
     // The platform's own words are shown as it gave them.
