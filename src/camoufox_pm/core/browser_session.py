@@ -293,8 +293,9 @@ _POLL = 0.25
 # Authentik's flow executor: the identity and password stages, and how long
 # each may take to appear after the SSO button was pressed.
 AUTHENTIK_IDENTITY = 'input[name="uidField"], input[name="username"]'
-#: The Cloudflare Turnstile widget on the sign-in page, and the field it fills.
-TURNSTILE = 'iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]'
+#: The field a solved Cloudflare Turnstile fills. The widget itself is looked
+#: for by size as well: a managed challenge may serve it from the site's own
+#: `/cdn-cgi/challenge-platform` path rather than from challenges.cloudflare.com.
 TURNSTILE_TOKEN = "input[name='cf-turnstile-response']"
 # The stage's own input, before the generic name: Authentik leaves earlier
 # stages' password inputs in the page, hidden, and they are not the one shown.
@@ -386,18 +387,26 @@ async def _turnstile_point(page: Any) -> tuple[float, float] | None:
         token = page.locator(TURNSTILE_TOKEN).first
         if await token.count() and str(await token.input_value()):
             return None  # already passed
-        frame = page.locator(TURNSTILE).first
-        if not await frame.is_visible():
-            return None
-        box = await frame.bounding_box()
+        frames = page.locator("iframe")
+        count = await frames.count()
     except Exception:  # noqa: BLE001 - no widget is not a problem
         return None
-    if not box or float(box.get("width") or 0) < 50 or float(box.get("height") or 0) < 30:
-        return None
-    # The checkbox is at the widget's left, vertically centred.
-    return float(box["x"]) + min(34.0, float(box["width"]) * 0.15), float(box["y"]) + float(
-        box["height"]
-    ) / 2
+    for index in range(count):
+        try:
+            frame = frames.nth(index)
+            if not await frame.is_visible():
+                continue
+            box = await frame.bounding_box()
+        except Exception:  # noqa: BLE001 - a frame between scripts is skipped
+            continue
+        if not box:
+            continue
+        width, height = float(box.get("width") or 0), float(box.get("height") or 0)
+        # The widget is a wide, short box; a page's other frames are not.
+        if 150 <= width <= 600 and 30 <= height <= 140:
+            # The checkbox is at the widget's left, vertically centred.
+            return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
+    return None
 
 
 async def _wait_for_sign_in(

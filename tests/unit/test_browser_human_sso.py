@@ -228,6 +228,17 @@ class VisibleField(FakeLocator):
         return self.visible
 
 
+class FrameList:
+    def __init__(self, frames):
+        self.frames = frames
+
+    async def count(self):
+        return len(self.frames)
+
+    def nth(self, index):
+        return self.frames[index]
+
+
 class TurnstilePage(FakePage):
     def __init__(self, visible=False):
         super().__init__("https://claude.ai/login")
@@ -238,8 +249,8 @@ class TurnstilePage(FakePage):
     def locator(self, selector):
         if selector == bs.TURNSTILE_TOKEN:
             return self.token
-        if selector == bs.TURNSTILE:
-            return self.frame
+        if selector == "iframe":
+            return FrameList([self.frame])
         if selector == bs.EMAIL_FIELD:
             return self.field
         return super().locator(selector)
