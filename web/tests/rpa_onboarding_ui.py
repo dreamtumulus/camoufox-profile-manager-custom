@@ -40,6 +40,8 @@ RECORDS = "/rpa-onboarding/records"
 FIREFOX = "/rpa-onboarding/firefox"
 OPEN_ROW = "/rpa-onboarding/rows"
 PROGRESS = "/rpa-onboarding/progress"
+AUTO = "/rpa-onboarding/auto"
+SYSTEM_CONFIG = "/system/config"
 # When the first of the stand-in's records was made; one every seven minutes since.
 STARTED = datetime(2026, 11, 28, 6, 0)
 OPENING = [("GET", "/rpa-onboarding/connection"), ("GET", SCOPE), ("GET", SYSTEMS), ("GET", FIREFOX), ("GET", PROGRESS)]
@@ -248,6 +250,10 @@ class RpaOnboardingUI(DesktopUI):
             self.progress[profile] = {code: at("waiting_page") for code in sorted(self.picked)}
             return route.fulfill(json={"profile_id": profile, "browser": "already_running" if was else "launched",
                                        "url": "https://claude.ai/new", "systems": sorted(self.picked)})
+        if path == AUTO and request.method == "GET":
+            return route.fulfill(json={"state": "idle", "pause_reason": None, "run": None, "rows": []})
+        if path == SYSTEM_CONFIG and request.method == "GET":
+            return route.fulfill(json={"data": {"automation_enabled": True}})
         if path == PROGRESS and request.method == "GET":
             return route.fulfill(json={"rows": self.progress})
         if path == SCOPE and request.method == "GET":
@@ -350,6 +356,10 @@ class RpaOnboardingUI(DesktopUI):
     def asked(self, method=None):
         return [call[:2] for call in self.requests if method is None or call[0] == method]
 
+    def rpa_asked(self):
+        """The rpa-onboarding requests, without the new queue/config reads."""
+        return [call for call in self.asked() if call[1] not in {AUTO, SYSTEM_CONFIG}]
+
     def change(self, key, url=None):
         """Open the form, type an address and a key, and save."""
         if self.page.get_by_test_id("rpa-url").count():
@@ -392,13 +402,14 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_onboarding_asks_for_the_rows_browser_and_for_nothing_else(self):
         self.open()
+        expect(self.panels()).to_have_count(2)
         with self.page.expect_response(lambda response: response.url.endswith("/open")):
             self.onboard("018").click()
         expect(self.onboard("018")).to_be_enabled()
         expect(self.state_of("018")).to_have_text("Waiting for sign-in…")
         # One request to open this row's browser, then how far it has come; no record is read.
-        self.assertEqual(self.asked()[len(OPENING):][:2], [("POST", f"{OPEN_ROW}/sample-018/open"), ("GET", PROGRESS)])
-        self.assertEqual(set(self.asked()[len(OPENING):][1:]), {("GET", PROGRESS)})
+        self.assertEqual(self.rpa_asked()[len(OPENING):][:2], [("POST", f"{OPEN_ROW}/sample-018/open"), ("GET", PROGRESS)])
+        self.assertEqual(set(self.rpa_asked()[len(OPENING):][1:]), {("GET", PROGRESS)})
         self.assertEqual(self.running, {"sample-018"})
 
     def test_a_server_that_cannot_be_reached_is_said_and_can_be_retried(self):
@@ -516,7 +527,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.block().get_by_role("button", name="Cancel")).to_have_count(0)
         expect(self.page.get_by_test_id("rpa-url")).to_have_count(0)
         expect(self.empty()).to_contain_text("Once an address and a key are saved and verified")
-        self.assertEqual(sorted(self.asked()), sorted([OPENING[0], OPENING[1], OPENING[3], OPENING[4]]), "nothing to read the systems with")
+        self.assertEqual(sorted(self.rpa_asked()), sorted([OPENING[0], OPENING[1], OPENING[3], OPENING[4]]), "nothing to read the systems with")
         # The profiles are this installation's own, so they are listed all the same.
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(4)
         expect(self.row("018")).to_contain_text("Shown once the RPA platform is connected")
@@ -535,9 +546,10 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_refresh_asks_the_platform_and_writes_nothing_while_all_is_well(self):
         self.open()
+        expect(self.panels()).to_have_count(2)
         self.refresh()
         # The key is checked, then the systems are read again; the profiles are read again as well.
-        since = self.asked()[len(OPENING):]
+        since = self.rpa_asked()[len(OPENING):]
         self.assertEqual(sorted(since), sorted([("POST", "/rpa-onboarding/connection/refresh"), ("GET", SYSTEMS), ("GET", SCOPE), ("GET", FIREFOX), ("GET", PROGRESS)]))
         self.assertLess(since.index(("POST", "/rpa-onboarding/connection/refresh")), since.index(("GET", SYSTEMS)))
         self.assertEqual(self.block().inner_text().split("\n"), ["ADDRESS AND KEY", URL, MASKED, "Refresh", "Change"])
@@ -556,7 +568,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.empty()).to_have_text("Key invalid, systems cannot be read.")
         expect(self.row("018")).to_contain_text("Key invalid, systems unknown")
         expect(self.page.get_by_test_id("rpa-rows").get_by_role("button", name="Onboard", disabled=False)).to_have_count(0)
-        self.assertEqual(self.asked()[-1], ("POST", "/rpa-onboarding/connection/refresh"), "a refused key reads no systems")
+        self.assertIn(("POST", "/rpa-onboarding/connection/refresh"), self.rpa_asked(), "a refused key reads no systems")
 
         self.change(SECOND)
         expect(refused).to_have_count(0)
