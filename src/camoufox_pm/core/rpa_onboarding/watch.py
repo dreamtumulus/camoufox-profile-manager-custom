@@ -696,6 +696,23 @@ class Onboarding:
                 else None
             ),
         )
+        # The link may reach the authorize page before this listener is attached
+        # (opening a tab navigates it): look at the page for a moment as well.
+        task = asyncio.get_running_loop().create_task(self._recheck_authorize(watching, tab))
+        watching.auto_tasks.add(task)
+        task.add_done_callback(watching.auto_tasks.discard)
+
+    async def _recheck_authorize(self, watching: Watch, tab: LinkTab) -> None:
+        """Catch an authorize page that arrived before the link tab was watched."""
+        for _ in range(120):
+            if not self._current(watching, tab) or tab.settled:
+                return
+            url = str(getattr(tab.page, "url", ""))
+            if at_any(url, AUTHORIZE):
+                self._link_at(watching, tab, url)
+                if tab.auto_authorized or not automation_enabled(self.manager.storage):
+                    return
+            await asyncio.sleep(0.5)
 
     def _current(self, watching: Watch, tab: LinkTab) -> bool:
         """Whether this is still the tab of its system's link, in a browser still watched."""
