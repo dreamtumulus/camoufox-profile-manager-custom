@@ -424,8 +424,8 @@ class RpaOnboardingUI(DesktopUI):
         self.open()
         link = self.page.get_by_role("link", name="RPA onboarding", exact=True)
         expect(link).to_have_attribute("aria-current", "page")
-        below = self.page.get_by_role("link", name="Auto onboarding", exact=True)
-        self.assertGreater(self.box(link)["y"], self.box(below)["y"])
+        above = self.page.get_by_role("link", name="Profiles", exact=True)
+        self.assertGreater(self.box(link)["y"], self.box(above)["y"])
         self.role = "operator"
         self.open()
         expect(self.page.get_by_role("link", name="RPA onboarding", exact=True)).to_be_visible()

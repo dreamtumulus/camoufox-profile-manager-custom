@@ -907,17 +907,18 @@ class AutoOnboardingUI(DesktopUI):
         expect(self.tr(17).get_by_test_id("link-block")).to_have_text("Token invalid")
         expect(self.browser_button(17)).to_be_enabled()
 
-    def test_the_page_is_in_the_menu_for_administrators_and_operators_only(self):
+    def test_the_page_is_not_in_the_menu_but_opens_by_address_for_administrators_and_operators(self):
         self.profiles = []
         self.page.goto(self.origin)
-        link = self.page.get_by_role("link", name="Auto onboarding", exact=True)
-        expect(link).to_be_visible()
-        link.click()
+        expect(self.page.get_by_role("link", name="Profiles", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("link", name="Auto onboarding", exact=True)).to_have_count(0)
+        self.open()
         expect(self.page.get_by_role("heading", name="Platform access preset", exact=True)).to_be_visible()
 
         self.role = "operator"
         self.open()
-        expect(self.page.get_by_role("link", name="Auto onboarding", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("heading", name="Platform access preset", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("link", name="Auto onboarding", exact=True)).to_have_count(0)
 
         self.role = "viewer"
         self.page.goto(f"{self.origin}/auto-onboarding/")

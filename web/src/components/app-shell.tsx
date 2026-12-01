@@ -3,26 +3,22 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { CalendarClock, Copy, KeyRound, Layers, LogOut, Settings, Network, Trash2, UserRoundCheck, Users, Shield, Workflow } from 'lucide-react'
+import { Copy, Layers, LogOut, Settings, Network, Users, Workflow } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
 import { LanguageSelector } from '@/components/language-selector'
 import { useAuth } from '@/components/login-gate'
 import { systemAPI } from '@/lib/api'
 
-// The extension library has no entry here: its page is still served at
-// /extensions/, but the menu does not lead to it.
+// Extensions, auto onboarding, Claude Team onboarding, schedules, trash and
+// access have no entry here: their pages are still served at their own
+// addresses, but the menu does not lead to them.
 const NAV = [
   { href: '/', label: 'Profiles', icon: Users },
-  { href: '/auto-onboarding/', label: 'Auto onboarding', icon: UserRoundCheck },
   { href: '/rpa-onboarding/', label: 'RPA onboarding', icon: Workflow },
-  { href: '/onboarding/', label: 'Claude Team onboarding', icon: KeyRound },
   { href: '/proxies/', label: 'Proxy library', icon: Network },
   { href: '/templates/', label: 'Templates', icon: Copy },
   { href: '/groups/', label: 'Groups', icon: Layers },
-  { href: '/schedules/', label: 'Schedules', icon: CalendarClock },
-  { href: '/trash/', label: 'Trash', icon: Trash2 },
-  { href: '/access/', label: 'Access and activity', icon: Shield },
   { href: '/settings/', label: 'Settings', icon: Settings },
 ]
 
@@ -52,7 +48,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex flex-col gap-px p-2">
-          {NAV.filter(item => canManageAccess || item.href === '/' || (role === 'operator' && ['/schedules/', '/onboarding/', '/auto-onboarding/', '/rpa-onboarding/'].includes(item.href))).map(({ href, label, icon: Icon }) => {
+          {NAV.filter(item => canManageAccess || item.href === '/' || (role === 'operator' && item.href === '/rpa-onboarding/')).map(({ href, label, icon: Icon }) => {
             const target = href.replace(/\/+$/, '') || '/'
             const active = current === target
             return (

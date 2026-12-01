@@ -318,7 +318,7 @@ class WorkflowsUI(StageThreeUI):
         self.role = "operator"
         self.open()
         expect(self.page.get_by_text("Daily demo", exact=True)).to_be_visible()
-        expect(self.page.get_by_role("link", name=self.tr("Schedules"), exact=True)).to_be_visible()
+        expect(self.page.get_by_role("link", name=self.tr("Schedules"), exact=True)).to_have_count(0)
         self.role = "viewer"
         self.workflow_calls.clear()
         self.page.reload()
