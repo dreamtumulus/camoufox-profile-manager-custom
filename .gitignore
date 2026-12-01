@@ -267,3 +267,6 @@ src/camoufox_pm/webui/
 
 # Keep the committed PyInstaller spec
 !packaging/*.spec
+
+# Archify diagram working files (generated)
+.archify/
