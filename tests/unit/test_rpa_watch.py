@@ -1536,6 +1536,28 @@ async def test_auto_copy_waits_for_the_code_then_presses_copy_once(
     assert tab.copy_clicks == 1
 
 
+async def test_a_copy_code_wait_that_was_replaced_does_not_press_too(
+    onboarding, manager, monkeypatch
+):
+    # The code page arrives three times; each arrival replaces the wait before it.
+    # A replaced wait whose cancellation was lost must not press as well.
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    monkeypatch.setattr(watch, "AUTHORIZE_SETTLE", 0.0)
+    stub_human_click(monkeypatch)
+    tab = Tab(CALLBACK_URL)
+    tab.shows = "Authentication code\nY8shki9#83c1a14255f638a671633b39b66679d7"
+    watching, _ = start(onboarding, tab)
+    link = link_for(tab)
+    watching.links["iwz"] = link
+
+    earlier = asyncio.create_task(onboarding._auto_copy(watching, link))
+    later = asyncio.create_task(onboarding._auto_copy(watching, link))
+    link.waiter = later
+    await asyncio.gather(earlier, later)
+
+    assert tab.copy_clicks == 1
+
+
 async def test_auto_copy_does_nothing_when_the_code_is_not_shown(onboarding, manager, monkeypatch):
     monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
     monkeypatch.setattr(watch, "AUTO_CLICK_WAIT", 0.1)

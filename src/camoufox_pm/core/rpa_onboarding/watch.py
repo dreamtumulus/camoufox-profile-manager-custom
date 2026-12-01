@@ -1205,6 +1205,18 @@ class Onboarding:
             and watching.links.get(tab.target.code) is tab
         )
 
+    @staticmethod
+    def _superseded(tab: LinkTab) -> bool:
+        """Whether the running Copy code wait is no longer the tab's own: a later arrival replaced it.
+
+        Each arrival on the code page cancels the wait before it and starts its
+        own. A cancellation can be lost (asyncio.wait_for in Python 3.10 drops
+        it when what it waited on finishes in the same moment), so a wait that
+        was replaced checks this before it presses or hands anything over.
+        """
+        waiter = getattr(tab, "waiter", None)
+        return waiter is not None and waiter is not asyncio.current_task()
+
     def _link_at(self, watching: Watch, tab: LinkTab, url: str) -> None:
         if not self._current(watching, tab) or tab.settled:
             return
@@ -1263,7 +1275,13 @@ class Onboarding:
                 # again, and must not leave the copy undone.
                 await self._auto_copy(watching, tab)
             while self._current(watching, tab) and not tab.settled:
+                if self._superseded(tab):
+                    _link_log(watching, tab, "copy_listener", "stopped", reason="superseded")
+                    return
                 await page.wait_for_function(COPIED, timeout=0, polling=COPY_POLL_MS)
+                if self._superseded(tab):
+                    _link_log(watching, tab, "copy_listener", "stopped", reason="superseded")
+                    return
                 await page.evaluate(TAKEN)
                 _link_log(watching, tab, "copy_listener", "press_counted")
                 # Handed over apart from this waiting, which a new page would end.
@@ -1448,6 +1466,9 @@ class Onboarding:
                 if not self._current(watching, tab) or tab.settled:
                     looks.end("given_up", reason="no_longer_this_links_tab")
                     return
+                if self._superseded(tab):
+                    looks.end("given_up", reason="superseded")
+                    return
                 # Still the callback page, and the code it shows is this link's.
                 if not at_any(str(getattr(page, "url", "")), CALLBACK):
                     looks.end("given_up", reason="page_moved_on")
@@ -1486,6 +1507,10 @@ class Onboarding:
                     if not await button.is_visible() or not await button.is_enabled():
                         looks.saw(visible=False, enabled=False, after_settling=True)
                         continue
+                    # Replaced by a later arrival while this settled: that one presses.
+                    if self._superseded(tab):
+                        looks.end("given_up", reason="superseded")
+                        return
                     await human_click(
                         page, button, human=human_for(human_level(self.manager.storage))
                     )
