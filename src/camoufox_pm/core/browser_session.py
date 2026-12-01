@@ -414,8 +414,9 @@ async def _turnstile_point(page: Any) -> tuple[float, float] | None:
         if not box:
             return None
         width, height = float(box.get("width") or 0), float(box.get("height") or 0)
-        if 150 <= width <= 600 and 30 <= height <= 140:
-            # The checkbox is at the widget's left, vertically centred.
+        # The widget's own host may span the content width (a managed challenge
+        # does); the checkbox still sits at its left, vertically centred.
+        if 150 <= width <= 1200 and 40 <= height <= 120:
             return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
         return None
 
