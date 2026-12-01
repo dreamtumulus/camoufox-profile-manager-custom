@@ -121,6 +121,14 @@ _ORDER_STATES = {"succeeded": "succeeded", "failed": "create_failed", "unknown":
 
 
 @dataclass(frozen=True)
+class SystemActor:
+    """Who a queued row's orders are taken for: the automation, not a person."""
+
+    kind: str = "system"
+    username: str | None = "auto-onboarding"
+
+
+@dataclass(frozen=True)
 class Target:
     """A system one press of Onboard is for, as the platform had it then."""
 

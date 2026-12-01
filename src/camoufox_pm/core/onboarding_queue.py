@@ -161,7 +161,9 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
     sso_password = authentik_password(manager.storage) if automated else None
     try:
         await manager.launch_browser(profile_id, headless=False)
-        watch.of(manager).watch(profile_id, profile.email, targets, None, profile.name)
+        watch.of(manager).watch(
+            profile_id, profile.email, targets, watch.SystemActor(), profile.name
+        )
         manager.browser_sessions.open_start_page(
             profile_id,
             CLAUDE,

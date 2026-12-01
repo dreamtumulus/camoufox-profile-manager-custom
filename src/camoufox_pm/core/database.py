@@ -941,6 +941,8 @@ class DatabaseManager:
         return cursor.rowcount > 0
 
     def _audit(self, actor, action, object_id, result):
+        if actor is None:
+            return
         self._connection.execute(
             "INSERT INTO audit_events(actor_kind,actor_username,action,object_id,result,created_at) VALUES (?,?,?,?,?,?)",
             (
