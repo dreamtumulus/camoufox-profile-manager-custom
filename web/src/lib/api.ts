@@ -693,6 +693,8 @@ export interface SystemConfig {
   automation_locked?: boolean
   /** Whether the shared Authentik password is saved; the password itself is never returned. */
   rpa_authentik_password_saved?: boolean
+  /** off / basic / realistic: how human-like the automation moves and types. */
+  human_level?: string
 }
 
 export interface BrowserReadiness {
@@ -838,6 +840,10 @@ export const systemAPI = {
 
   async setAutomation(enabled: boolean): Promise<{ enabled: boolean; locked: boolean }> {
     const body = await request<{ data: { enabled: boolean; locked: boolean } }>(`${API_PREFIX}/system/automation`, { method: 'PUT', body: JSON.stringify({ enabled }) })
+    return body.data
+  },
+  async setHumanLevel(level: 'off' | 'basic' | 'realistic'): Promise<{ level: string }> {
+    const body = await request<{ data: { level: string } }>(`${API_PREFIX}/system/human-level`, { method: 'PUT', body: JSON.stringify({ level }) })
     return body.data
   },
 

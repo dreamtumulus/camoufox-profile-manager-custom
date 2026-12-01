@@ -1,6 +1,6 @@
 # RPA 上号拟人操作 + 自动上号队列 实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 让自动化在网页上的输入/点击在页面看来像真人，并新增「自动上号」串行队列（持久化、可暂停/继续、失败跳过）。
 
@@ -43,11 +43,11 @@
   - `async def human_click(page: Any, locator: Any, *, human: HumanInput | None = None) -> str` — 返回 `"human"` 或 `"fallback"`。
   - `async def human_type(page: Any, locator: Any, text: str, *, human: HumanInput | None = None, clear: bool = True) -> str`
 
-- [ ] **Step 1: 写失败测试**：`test_human_click_moves_then_presses`（fake page 记录 `mouse.move/down/up` 顺序与耗时）、`test_human_click_falls_back_without_box`、`test_level_off_uses_native_click`、`test_human_type_types_char_by_char`（每字符一次 `keyboard.type`，次数等于 `len(text)`）、`test_human_type_falls_back_on_error`（`fill` 被调用）。
-- [ ] **Step 2: 运行测试确认失败**：`.venv/bin/python -m pytest tests/unit/test_human_input.py -v`
-- [ ] **Step 3: 实现**：`human_click` 取 `bounding_box`，`scroll_into_view_if_needed`，移到元素外侧→停 `hover_ms`→移到元素内随机点→`mouse.down`→停 `press_ms`→`mouse.up`；任何异常或 `level == "off"` 走 `locator.click(timeout=...)` 并返回 `"fallback"`。`human_type` 先 `human_click`，`clear` 时 `ControlOrMeta+a` + `Backspace`，逐字符 `keyboard.type`，字间取 `iki_ms` 均匀值，每 12–20 字符停 `pause_ms`；异常回退 `locator.fill`。
-- [ ] **Step 4: 运行测试确认通过**。
-- [ ] **Step 5: 提交** `feat(rpa): add human-like input primitives`。
+- [x] **Step 1: 写失败测试**：`test_human_click_moves_then_presses`（fake page 记录 `mouse.move/down/up` 顺序与耗时）、`test_human_click_falls_back_without_box`、`test_level_off_uses_native_click`、`test_human_type_types_char_by_char`（每字符一次 `keyboard.type`，次数等于 `len(text)`）、`test_human_type_falls_back_on_error`（`fill` 被调用）。
+- [x] **Step 2: 运行测试确认失败**：`.venv/bin/python -m pytest tests/unit/test_human_input.py -v`
+- [x] **Step 3: 实现**：`human_click` 取 `bounding_box`，`scroll_into_view_if_needed`，移到元素外侧→停 `hover_ms`→移到元素内随机点→`mouse.down`→停 `press_ms`→`mouse.up`；任何异常或 `level == "off"` 走 `locator.click(timeout=...)` 并返回 `"fallback"`。`human_type` 先 `human_click`，`clear` 时 `ControlOrMeta+a` + `Backspace`，逐字符 `keyboard.type`，字间取 `iki_ms` 均匀值，每 12–20 字符停 `pause_ms`；异常回退 `locator.fill`。
+- [x] **Step 4: 运行测试确认通过**。
+- [x] **Step 5: 提交** `feat(rpa): add human-like input primitives`。
 
 ### Task 2: 接入 `browser_session` 的 SSO / Authentik 路径
 
@@ -59,11 +59,11 @@
 - Consumes: Task 1 的 `HumanInput`、`human_click`、`human_type`。
 - Produces: `_sign_in_with_sso(..., human: HumanInput | None = None)` 等参数；`human` 为 None 时保持现状。
 
-- [ ] **Step 1: 写失败测试**：自动化开启（传 `human`）时 `fill` 不被调用、`keyboard.type` 逐字；关闭时不传 `human`，行为同旧测试。
-- [ ] **Step 2: 运行确认失败**。
-- [ ] **Step 3: 实现**：`open_start_page` 在 `sso_password` 存在时构造 `HumanInput()` 并下传；邮箱、身份、密码用 `human_type`，SSO/提交按钮用 `human_click`；`press_sequentially` 路径改 `human_type`。
-- [ ] **Step 4: 运行 `tests/unit/test_browser_session.py`、`test_browser_human_sso.py`、`test_browser_input_methods.py` 全过**。
-- [ ] **Step 5: 提交**。
+- [x] **Step 1: 写失败测试**：自动化开启（传 `human`）时 `fill` 不被调用、`keyboard.type` 逐字；关闭时不传 `human`，行为同旧测试。
+- [x] **Step 2: 运行确认失败**。
+- [x] **Step 3: 实现**：`open_start_page` 在 `sso_password` 存在时构造 `HumanInput()` 并下传；邮箱、身份、密码用 `human_type`，SSO/提交按钮用 `human_click`；`press_sequentially` 路径改 `human_type`。
+- [x] **Step 4: 运行 `tests/unit/test_browser_session.py`、`test_browser_human_sso.py`、`test_browser_input_methods.py` 全过**。
+- [x] **Step 5: 提交**。
 
 ### Task 3: 接入 `watch.py` 的 Authorize / Copy code
 
@@ -74,9 +74,9 @@
 **Interfaces:**
 - Consumes: `human_click`。
 
-- [ ] **Step 1: 写失败测试**：`_auto_authorize` / `_auto_copy` 在自动化开启时走 `human_click`（fake page 记录 `mouse.move`），关闭时仍走 `locator.click`。
-- [ ] **Step 2–4: 红 → 实现 → 绿**。
-- [ ] **Step 5: 提交**。
+- [x] **Step 1: 写失败测试**：`_auto_authorize` / `_auto_copy` 在自动化开启时走 `human_click`（fake page 记录 `mouse.move`），关闭时仍走 `locator.click`。
+- [x] **Step 2–4: 红 → 实现 → 绿**。
+- [x] **Step 5: 提交**。
 
 ### Task 4: `human_level` 设置与 UI
 
@@ -85,9 +85,9 @@
 - Modify: `web/src/app/settings/page.tsx`、`web/src/lib/locales/*.json`
 - Test: `tests/unit/test_app_settings.py`、前端既有测试
 
-- [ ] **Step 1: 写失败测试**：默认 `basic`、可设 `off/realistic`、非法值拒绝。
-- [ ] **Step 2–4: 红 → 实现 → 绿**。
-- [ ] **Step 5: 提交**。
+- [x] **Step 1: 写失败测试**：默认 `basic`、可设 `off/realistic`、非法值拒绝。
+- [x] **Step 2–4: 红 → 实现 → 绿**。
+- [x] **Step 5: 提交**。
 
 ### Task 5: 队列、持久化与接口
 
@@ -102,9 +102,9 @@
 - `POST /rpa-onboarding/auto`、`GET /rpa-onboarding/auto`、`POST /auto/pause|resume|stop`。
 - 队列状态字段见设计稿 4.7。
 
-- [ ] **Step 1: 写失败测试**：顺序执行、失败跳过、5 分钟超时、暂停/继续、重启续跑（中断行核对记录）、自动化关闭 409。
-- [ ] **Step 2–4: 红 → 实现 → 绿**。
-- [ ] **Step 5: 提交**。
+- [x] **Step 1: 写失败测试**：顺序执行、失败跳过、5 分钟超时、暂停/继续、重启续跑（中断行核对记录）、自动化关闭 409。
+- [x] **Step 2–4: 红 → 实现 → 绿**。
+- [x] **Step 5: 提交**。
 
 ### Task 6: 前端按钮与进度
 
@@ -112,9 +112,9 @@
 - Modify: `web/src/app/rpa-onboarding/page.tsx`、`web/src/lib/rpa-onboarding.ts`、`web/src/lib/rpa-onboarding-api.ts`、`web/src/lib/locales/*.json`
 - Test: 前端既有测试
 
-- [ ] **Step 1: 写失败测试**：自动化关闭时按钮禁用、运行中显示 `第 n/m 行`、暂停/停止、结束汇总。
-- [ ] **Step 2–4: 红 → 实现 → 绿**。
-- [ ] **Step 5: 提交**。
+- [x] **Step 1: 写失败测试**：自动化关闭时按钮禁用、运行中显示 `第 n/m 行`、暂停/停止、结束汇总。
+- [x] **Step 2–4: 红 → 实现 → 绿**。
+- [x] **Step 5: 提交**。
 
 ### Task 7: 回归与验收
 

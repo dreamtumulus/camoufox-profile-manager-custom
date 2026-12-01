@@ -1746,5 +1746,13 @@
   "Auto onboarding finished: {done} done, {failed} failed.": "自动上号结束：成功 {done}，失败 {failed}。",
   "Paused": "已暂停",
   "Timeout": "超时",
-  "Interrupted": "已中断"
+  "Interrupted": "已中断",
+  "Human level": "拟人程度",
+  "Off (fastest, least human-like)": "关闭（最快，最不像人）",
+  "Basic": "基础",
+  "Realistic": "真实",
+  "How the automation moves and types inside a page. Applies to the next sign-in or onboarding.": "自动化在页面里移动和输入的方式。下次登录或上号时生效。",
+  "Human level saved": "拟人程度已保存",
+  "Could not save the human level": "无法保存拟人程度",
+  "Applies to the next sign-in or onboarding.": "下次登录或上号时生效。"
 }

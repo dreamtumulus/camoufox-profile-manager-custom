@@ -1926,3 +1926,127 @@ async def test_the_unversioned_prefix_serves_the_same_routes(client, remote):
     assert (await client.get("/api/rpa-onboarding/connection")).json()[
         "preview"
     ] == "rpa_1a2b3c4d…DEFG"
+
+
+# --- the auto-onboarding queue over the API ---------------------------------------
+
+
+class FakeAutoQueue:
+    """Stands in for the queue: the route's checks, not the browsers, are what is tested."""
+
+    def __init__(self, data=None, error=None):
+        self.data = data or {"state": "idle", "pause_reason": None, "run": None, "rows": []}
+        self.error = error
+        self.started: tuple | None = None
+
+    def status(self):
+        return self.data
+
+    async def start(self, rows, group_id=""):
+        if self.error is not None:
+            raise self.error
+        self.started = (rows, group_id)
+        return self.data
+
+    async def pause(self, reason="paused"):
+        if self.error is not None:
+            raise self.error
+        return self.data
+
+    async def resume(self):
+        if self.error is not None:
+            raise self.error
+        return self.data
+
+    async def stop(self):
+        if self.error is not None:
+            raise self.error
+        return self.data
+
+
+async def test_auto_onboarding_is_refused_while_automation_is_off(client, remote):
+    response = await client.post(f"{BASE}/auto")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_automation_off"
+
+
+async def test_auto_onboarding_is_refused_without_a_connection(client, remote):
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+
+    response = await client.post(f"{BASE}/auto")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_connection_missing"
+
+
+async def test_auto_onboarding_is_refused_with_nothing_to_do(client, remote):
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+    await save(client)
+
+    response = await client.post(f"{BASE}/auto")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_no_rows"
+
+
+async def test_auto_onboarding_starts_with_the_groups_rows_and_is_readable(
+    client, remote, monkeypatch
+):
+    from camoufox_pm.core import onboarding_queue
+
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+    await save(client)
+    profile = await a_row(client)
+    running = {
+        "state": "running",
+        "pause_reason": None,
+        "run": {
+            "id": "run-1",
+            "state": "running",
+            "pause_reason": None,
+            "scope_group_id": "g",
+            "created_at": "2026-12-01T00:00:00+00:00",
+            "started_at": "2026-12-01T00:00:00+00:00",
+            "finished_at": None,
+            "last_error": None,
+        },
+        "rows": [
+            {
+                "position": 0,
+                "profile_id": profile["id"],
+                "email": "user17@example.com",
+                "state": "queued",
+                "reason": None,
+            }
+        ],
+    }
+    queue = FakeAutoQueue(running)
+    monkeypatch.setattr(onboarding_queue, "of", lambda _manager: queue)
+
+    started = await client.post(f"{BASE}/auto")
+
+    assert started.status_code == 200
+    assert started.json()["state"] == "running"
+    assert queue.started is not None
+    rows, group = queue.started
+    assert rows == [(profile["id"], "user17@example.com")]
+    assert group
+
+    read = await client.get(f"{BASE}/auto")
+    assert read.status_code == 200
+    assert read.json()["run"]["id"] == "run-1"
+
+
+async def test_a_busy_queue_is_refused(client, remote, monkeypatch):
+    from camoufox_pm.core import onboarding_queue
+
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+    await save(client)
+    queue = FakeAutoQueue(error=onboarding_queue.QueueError("busy", "rpa_auto_busy"))
+    monkeypatch.setattr(onboarding_queue, "of", lambda _manager: queue)
+
+    response = await client.post(f"{BASE}/auto")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_auto_busy"

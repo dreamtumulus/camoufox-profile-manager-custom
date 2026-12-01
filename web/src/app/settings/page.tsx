@@ -32,6 +32,7 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null)
   const [key, setKey] = useState('')
   const [switching, setSwitching] = useState(false)
+  const [savingLevel, setSavingLevel] = useState(false)
   const [authentikPassword, setAuthentikPassword] = useState('')
   const [savingAuthentik, setSavingAuthentik] = useState(false)
   const toast = useToast()
@@ -92,6 +93,20 @@ export default function SettingsPage() {
     }
   }
 
+  async function chooseHumanLevel(level: string) {
+    if (savingLevel || level === config?.human_level) return
+    setSavingLevel(true)
+    try {
+      const saved = await systemAPI.setHumanLevel(level as 'off' | 'basic' | 'realistic')
+      setConfig((current) => current && { ...current, human_level: saved.level })
+      toast('ok', t('Human level saved'), t('Applies to the next sign-in or onboarding.'))
+    } catch {
+      toast('error', t('Could not save the human level'), t('Reload the page and try again.'))
+    } finally {
+      setSavingLevel(false)
+    }
+  }
+
   return (
     <>
       <header className="sticky top-0 z-20 flex h-[52px] items-center gap-3 border-b border-line bg-canvas/85 px-5 backdrop-blur">
@@ -135,6 +150,24 @@ export default function SettingsPage() {
                   </span>
                   {config.automation_locked && <span className="text-ink-faint">{t('Set by CPM_AUTOMATION_ENABLED in the environment. Change it there and restart.')}</span>}
                 </span>
+              </span>
+            </div>
+            <div className="flex gap-4 border-t border-line px-4 py-2.5">
+              <label htmlFor="human-level" className="w-[150px] shrink-0 text-ink-dim">{t('Human level')}</label>
+              <span className="flex flex-1 flex-col gap-1">
+                <select
+                  id="human-level"
+                  className="field max-w-[240px]"
+                  value={config.human_level ?? 'basic'}
+                  disabled={savingLevel}
+                  onChange={(event) => chooseHumanLevel(event.target.value)}
+                  data-testid="human-level-select"
+                >
+                  <option value="off">{t('Off (fastest, least human-like)')}</option>
+                  <option value="basic">{t('Basic')}</option>
+                  <option value="realistic">{t('Realistic')}</option>
+                </select>
+                <span className="text-ink-faint">{t('How the automation moves and types inside a page. Applies to the next sign-in or onboarding.')}</span>
               </span>
             </div>
           </Group>
