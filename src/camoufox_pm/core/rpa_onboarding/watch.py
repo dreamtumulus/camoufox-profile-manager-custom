@@ -889,7 +889,11 @@ class Onboarding:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + AUTO_CLICK_WAIT
         try:
-            button = page.locator('button:has-text("Copy code")').first
+            # The label may sit on a <button> or on a role=button element; the
+            # accessible name is what both expose.
+            button = page.get_by_role(
+                "button", name=re.compile(r"copy\s*code|复制\s*代码", re.I)
+            ).first
             while loop.time() < deadline:
                 if not self._current(watching, tab) or tab.settled:
                     return
@@ -922,16 +926,12 @@ class Onboarding:
                     logger.info(
                         f"Copy code pressed for profile {watching.profile_id} on {tab.target.code}"
                     )
+                    # The click is what the page asks for; the code it shows is
+                    # then read and handed over even if the counter missed it.
+                    await asyncio.sleep(1.0)
+                    if await self._current(watching, tab) and not tab.settled:
+                        await self._copied(watching, tab)
                     return
-                # The page can show the code itself, with no button to press:
-                # hand over what it shows rather than wait for a press.
-                tab.auto_copied = True
-                logger.info(
-                    f"Code shown for profile {watching.profile_id} on {tab.target.code}; "
-                    "handing it over"
-                )
-                await self._copied(watching, tab)
-                return
             logger.info(
                 f"Copy code button not found in {AUTO_CLICK_WAIT:.0f}s "
                 f"for profile {watching.profile_id}"
