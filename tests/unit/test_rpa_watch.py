@@ -267,6 +267,21 @@ async def test_from_sign_in_to_onboarding_opens_the_link_in_the_same_browser(
     assert [method for method, _url, _key in remote.asked] == ["POST", "POST"]
 
 
+async def test_an_account_that_lands_on_new_after_sign_in_also_gets_its_link(
+    onboarding, manager, remote
+):
+    # An account that has been used skips onboarding; signed in, it can authorize all the same.
+    tab = Tab(LOGIN)
+    watching, _context = start(onboarding, tab)
+
+    tab.go("https://claude.ai/new")
+    await done(watching)
+
+    (number,) = remote.orders
+    assert manager.browser_sessions.opened == [("p18", remote.links[number])]
+    assert states(watching) == {"iwz": "opened"}
+
+
 async def test_the_sign_in_provider_in_between_does_not_break_the_passage(onboarding, remote):
     tab = Tab(LOGIN)
     watching, _context = start(onboarding, tab)
@@ -285,8 +300,8 @@ async def test_the_sign_in_provider_in_between_does_not_break_the_passage(onboar
         # Straight to onboarding, never on the sign-in page.
         [ONBOARDING],
         ["https://claude.ai/", ONBOARDING],
-        # Signed in, but an account that has been used: no onboarding.
-        [LOGIN, "https://claude.ai/new"],
+        # Straight to the home page, never on the sign-in page.
+        ["https://claude.ai/new"],
         # Only the sign-in page.
         [LOGIN],
     ],

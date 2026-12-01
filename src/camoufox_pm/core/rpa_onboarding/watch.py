@@ -480,7 +480,10 @@ class Onboarding:
 
     def _passage(self, watching: Watch) -> None:
         # A round still under way is not joined by another: one order a system at a time.
-        if not watching.running() and watching.targets:
+        # Nor is a retry that waits for its own /new: a sign-in on its way there
+        # passes /login → /new as well, and the retry begins the round itself.
+        retrying = watching.retry_task is not None and not watching.retry_task.done()
+        if not watching.running() and not retrying and watching.targets:
             self._begin(watching, list(watching.targets))
 
     def retry(self, watching: Watch) -> bool:
