@@ -203,3 +203,31 @@ async def test_the_sign_in_wait_ends_when_the_form_appears():
     field = LaterField()
 
     assert await bs._wait_for_sign_in(page, field, 1.0) is True
+
+
+class PrefilledPage(FakePage):
+    def __init__(self, email):
+        super().__init__("https://claude.ai/login")
+        self.email_field = FakeLocator(self, "email")
+        self.email_field.value = email
+
+    def locator(self, selector):
+        if selector == bs.EMAIL_FIELD:
+            return self.email_field
+        return super().locator(selector)
+
+
+async def test_an_autofilled_own_address_is_used_without_typing(fast, human_calls, monkeypatch):
+    async def fake_authentik(page, email, password):
+        return "signed in"
+
+    monkeypatch.setattr(bs, "_authentik_login", fake_authentik)
+    page = PrefilledPage("me@example.com")
+
+    outcome = await bs._sign_in_with_sso(
+        page, "https://claude.ai/login", "me@example.com", sso_password="secret"
+    )
+
+    assert "pressed" in outcome
+    assert [call for call in human_calls if call[0] == "type"] == []
+    assert ("click", "button") in human_calls

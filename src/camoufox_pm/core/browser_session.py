@@ -580,12 +580,14 @@ async def _sign_in_with_sso(
         return "no sign-in form appeared"  # signed in, a challenge, or it never loaded
     if _site(page.url) != site:
         return "the page went to another site; nothing entered"
-    if await field.input_value():
+    held = await field.input_value()
+    if held and not _same_address(held, email):
         return "the email field already held something; left alone"
-    if human is not None:
-        await human_type(page, field, email, human=human)
-    else:
-        await field.fill(email)
+    if not held:
+        if human is not None:
+            await human_type(page, field, email, human=human)
+        else:
+            await field.fill(email)
     button = (
         page.locator(SSO_BUTTON)
         .filter(has_text=_SSO_LABEL, has_not_text=_MAIL_LABEL, visible=True)
