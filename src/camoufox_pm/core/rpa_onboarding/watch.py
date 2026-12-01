@@ -760,6 +760,10 @@ class Onboarding:
     async def _await_copy(self, watching: Watch, tab: LinkTab) -> None:
         """Wait for presses of the page's Copy code button, for as long as the page is there."""
         page = tab.page
+        logger.info(
+            f"Code page reached for profile {watching.profile_id} on {tab.target.code} "
+            f"at {_address(getattr(page, 'url', ''))}"
+        )
         try:
             await page.evaluate(LISTEN)
             if not tab.auto_copied and automation_enabled(self.manager.storage):
@@ -888,6 +892,7 @@ class Onboarding:
         page = tab.page
         loop = asyncio.get_running_loop()
         deadline = loop.time() + AUTO_CLICK_WAIT
+        logger.info(f"Looking for Copy code for profile {watching.profile_id}")
         try:
             # The label may sit on a <button> or on a role=button element; the
             # accessible name is what both expose.
