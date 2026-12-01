@@ -135,3 +135,41 @@ export function firefoxErrorSaid(error: unknown): { text: string; known: boolean
   if (code && FIREFOX_ERRORS[code]) return { text: FIREFOX_ERRORS[code], known: true }
   return { text: String(error instanceof Error ? error.message : error), known: false }
 }
+
+/** One row of the auto-onboarding queue, as the server reports it. */
+export interface RpaAutoRow {
+  position: number
+  profile_id: string
+  email: string
+  /** queued / running / done / failed / timeout / interrupted / skipped. */
+  state: string
+  reason: string | null
+}
+
+/** The queue and how far it has come; `run` is null when none was ever started. */
+export interface RpaAuto {
+  /** idle / running / paused / done / cancelled. */
+  state: string
+  pause_reason: string | null
+  run: {
+    id: string
+    state: string
+    pause_reason: string | null
+    scope_group_id: string
+    created_at: string | null
+    started_at: string | null
+    finished_at: string | null
+    last_error: string | null
+  } | null
+  rows: RpaAutoRow[]
+}
+
+/** The auto-onboarding queue: the whole configuration scope, one row at a time. */
+export const rpaAutoAPI = {
+  read: () => apiRequest<RpaAuto>(`${PREFIX}/auto`),
+  /** Needs automation on and a connection the platform answers; 409 otherwise. */
+  start: () => apiRequest<RpaAuto>(`${PREFIX}/auto`, { method: 'POST' }),
+  pause: () => apiRequest<RpaAuto>(`${PREFIX}/auto/pause`, { method: 'POST' }),
+  resume: () => apiRequest<RpaAuto>(`${PREFIX}/auto/resume`, { method: 'POST' }),
+  stop: () => apiRequest<RpaAuto>(`${PREFIX}/auto/stop`, { method: 'POST' }),
+}

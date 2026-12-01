@@ -11,8 +11,9 @@ import { RecordsDrawer } from '@/components/rpa-onboarding/records-drawer'
 import { ScopeTable } from '@/components/rpa-onboarding/scope-table'
 import { SystemPanels } from '@/components/rpa-onboarding/system-panels'
 import { useToast } from '@/components/toast'
+import { systemAPI } from '@/lib/api'
 import { chosenSystems, defaultOpen, FIREFOX_WATCH_MS, PROGRESS_WATCH_MS, progressMoving, type FirefoxState, type ParamValues, type RowsProgress } from '@/lib/rpa-onboarding'
-import { connectionErrorSaid, firefoxErrorSaid, rpaOnboardingAPI, type RpaConnection, type RpaScope, type RpaSystem } from '@/lib/rpa-onboarding-api'
+import { connectionErrorSaid, firefoxErrorSaid, rpaAutoAPI, rpaOnboardingAPI, type RpaAuto, type RpaConnection, type RpaScope, type RpaSystem } from '@/lib/rpa-onboarding-api'
 
 /** The server's codes for a failure in which the platform, not the form, had the last word. */
 const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_response_invalid'])
@@ -69,6 +70,10 @@ export default function RpaOnboardingPage() {
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set())
   // How far the rows whose browser is watched have come with each system.
   const [progress, setProgress] = useState<RowsProgress>({})
+  // The whole-group queue: how far it has come, and whether automation is on.
+  const [auto, setAuto] = useState<RpaAuto | null>(null)
+  const [automation, setAutomation] = useState<boolean | null>(null)
+  const [autoActing, setAutoActing] = useState(false)
   // True while this page is itself opening or closing the browser: what is read meanwhile is not shown.
   const firefoxActing = useRef(false)
   // Each reading of the scope is numbered, so a slower answer to an earlier one is dropped.
@@ -76,6 +81,29 @@ export default function RpaOnboardingPage() {
   // What is filled in, as of now: a field's blur saves what was typed up to that moment.
   const valuesRef = useRef(values)
   useEffect(() => { valuesRef.current = values }, [values])
+
+  // Whether automation is on decides whether the auto-onboarding button may be pressed.
+  useEffect(() => {
+    let cancelled = false
+    systemAPI.config()
+      .then(config => { if (!cancelled) setAutomation(config.automation_enabled === true) })
+      .catch(() => { /* the switch is left unknown; the server still decides */ })
+    return () => { cancelled = true }
+  }, [])
+
+  // The queue is read while the page is open: another tab may have started it.
+  useEffect(() => {
+    let cancelled = false
+    const read = async () => {
+      try {
+        const answer = await rpaAutoAPI.read()
+        if (!cancelled) setAuto(answer)
+      } catch { /* the queue is left as it was */ }
+    }
+    void read()
+    const timer = window.setInterval(read, 2000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [])
 
   /** Read the platform's systems, with what is ticked and filled in for each. */
   const readSystems = useCallback(async () => {
@@ -332,6 +360,41 @@ export default function RpaOnboardingPage() {
   const rows = choosing === null ? scope.rows : []
   const listed = systems ?? []
   const chosen = chosenSystems(connection, listed, picked)
+  const autoRunning = auto?.state === 'running' || auto?.state === 'paused'
+  const currentAutoRow = auto?.rows.find(row => row.state === 'running') ?? null
+  const doneAutoRows = auto?.rows.filter(row => row.state === 'done').length ?? 0
+  const failedAutoRows = auto?.rows.filter(row => ['failed', 'timeout', 'interrupted'].includes(row.state)).length ?? 0
+  const finishedAutoRows = auto?.rows.filter(row => row.state !== 'queued').length ?? 0
+  const currentAutoIndex = currentAutoRow
+    ? currentAutoRow.position + 1
+    : Math.min(auto?.rows.length ?? 0, finishedAutoRows + 1)
+  const canStartAuto = automation === true && problem === null && systems !== null && rows.length > 0
+
+
+  /** Start, pause, resume or stop the whole-group queue; the server decides whether it may. */
+  async function actOnQueue(action: 'start' | 'pause' | 'resume' | 'stop') {
+    if (autoActing) return
+    setAutoActing(true)
+    try {
+      const answer = action === 'start'
+        ? await rpaAutoAPI.start()
+        : action === 'pause'
+          ? await rpaAutoAPI.pause()
+          : action === 'resume'
+            ? await rpaAutoAPI.resume()
+            : await rpaAutoAPI.stop()
+      setAuto(answer)
+    } catch (err) {
+      toast('error', t('Auto onboarding could not start'), err instanceof Error ? t(err.message) : String(err))
+      // The button is disabled while automation is off; the server is asked for the truth.
+      try {
+        const config = await systemAPI.config()
+        setAutomation(config.automation_enabled === true)
+      } catch { /* leave the switch as it was read */ }
+    } finally {
+      setAutoActing(false)
+    }
+  }
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
@@ -374,10 +437,45 @@ export default function RpaOnboardingPage() {
 
       <section aria-labelledby="rpa-block-scope">
         <BlockHead number={3} id="rpa-block-scope" title={t('Configuration scope')}>
+          {autoRunning ? (
+            <>
+              {auto?.state === 'paused' ? (
+                <button type="button" className="btn btn-default whitespace-nowrap" disabled={autoActing} onClick={() => actOnQueue('resume')} data-testid="rpa-auto-resume">
+                  {t('Resume')}
+                </button>
+              ) : (
+                <button type="button" className="btn btn-default whitespace-nowrap" disabled={autoActing} onClick={() => actOnQueue('pause')} data-testid="rpa-auto-pause">
+                  {t('Pause')}
+                </button>
+              )}
+              <button type="button" className="btn btn-default whitespace-nowrap" disabled={autoActing} onClick={() => actOnQueue('stop')} data-testid="rpa-auto-stop">
+                {t('Stop')}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-default whitespace-nowrap"
+              disabled={!canStartAuto || autoActing}
+              title={automation === false ? t('Turn automation on in Settings to use auto onboarding.') : undefined}
+              onClick={() => actOnQueue('start')}
+              data-testid="rpa-auto-start"
+            >
+              {t('Auto onboarding')}
+            </button>
+          )}
           <button type="button" className="btn btn-default ml-auto whitespace-nowrap" aria-haspopup="dialog" onClick={() => setRecords(true)}>
             {t('View onboarding records')}
           </button>
         </BlockHead>
+        {auto && auto.state !== 'idle' && (
+          <p className="mb-2 px-1 text-[12px] text-ink-dim" data-testid="rpa-auto-status">
+            {t('Row {index} of {total}', { index: currentAutoIndex, total: auto.rows.length })}
+            {currentAutoRow && ` · ${currentAutoRow.email} · ${t(currentAutoRow.state)}`}
+            {auto.state === 'paused' && ` · ${t('Paused')}`}
+            {auto.state === 'done' && ` · ${t('Auto onboarding finished: {done} done, {failed} failed.', { done: doneAutoRows, failed: failedAutoRows })}`}
+          </p>
+        )}
         <ScopeTable
           connection={connection}
           groups={scope.groups}
@@ -387,7 +485,7 @@ export default function RpaOnboardingPage() {
           values={values}
           unread={problem !== null || systems === null}
           loading={choosing !== null}
-          opening={opening}
+          opening={autoRunning ? new Set(rows.map(row => row.profile_id)) : opening}
           progress={progress}
           onGroup={choose}
           onOnboard={(row, _systems, retry) => onboard(row.profile_id, retry)}

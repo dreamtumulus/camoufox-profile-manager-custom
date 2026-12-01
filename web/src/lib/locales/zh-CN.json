@@ -1739,5 +1739,12 @@
   "Authentik password saved": "Authentik 密码已保存",
   "Used the next time a just-opened login page goes to Authentik.": "下次刚打开的登录页跳到 Authentik 时使用。",
   "Could not save the Authentik password": "无法保存 Authentik 密码",
-  "Set the Authentik password in Settings first": "先在设置里保存 Authentik 密码"
+  "Set the Authentik password in Settings first": "先在设置里保存 Authentik 密码",
+  "Turn automation on in Settings to use auto onboarding.": "请先在设置中开启自动化，才能使用自动上号。",
+  "Auto onboarding could not start": "无法开始自动上号",
+  "Row {index} of {total}": "第 {index} / {total} 行",
+  "Auto onboarding finished: {done} done, {failed} failed.": "自动上号结束：成功 {done}，失败 {failed}。",
+  "Paused": "已暂停",
+  "Timeout": "超时",
+  "Interrupted": "已中断"
 }

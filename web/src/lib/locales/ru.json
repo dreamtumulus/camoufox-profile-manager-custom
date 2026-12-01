@@ -1889,5 +1889,12 @@
   "Authentik password saved": "Пароль Authentik сохранён",
   "Used the next time a just-opened login page goes to Authentik.": "Используется, когда только что открытая страница входа переходит в Authentik.",
   "Could not save the Authentik password": "Не удалось сохранить пароль Authentik",
-  "Set the Authentik password in Settings first": "Сначала сохраните пароль Authentik в настройках."
+  "Set the Authentik password in Settings first": "Сначала сохраните пароль Authentik в настройках.",
+  "Turn automation on in Settings to use auto onboarding.": "Включите автоматизацию в настройках, чтобы использовать автопрохождение.",
+  "Auto onboarding could not start": "Не удалось запустить автопрохождение",
+  "Row {index} of {total}": "Строка {index} из {total}",
+  "Auto onboarding finished: {done} done, {failed} failed.": "Автопрохождение завершено: успешно {done}, ошибок {failed}.",
+  "Paused": "Приостановлено",
+  "Timeout": "Таймаут",
+  "Interrupted": "Прервано"
 }
