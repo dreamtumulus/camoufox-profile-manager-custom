@@ -27,7 +27,7 @@ import psutil
 from loguru import logger
 
 from ..config import get_settings
-from .human_input import HumanInput, human_click, human_for, human_type
+from .human_input import HumanInput, human_click, human_click_at, human_for, human_type
 from .proxy_chain import PipeRelay, front_dialer
 from .socks_relay import SocksRelay
 
@@ -293,6 +293,9 @@ _POLL = 0.25
 # Authentik's flow executor: the identity and password stages, and how long
 # each may take to appear after the SSO button was pressed.
 AUTHENTIK_IDENTITY = 'input[name="uidField"], input[name="username"]'
+#: The Cloudflare Turnstile widget on the sign-in page, and the field it fills.
+TURNSTILE = 'iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]'
+TURNSTILE_TOKEN = "input[name='cf-turnstile-response']"
 # The stage's own input, before the generic name: Authentik leaves earlier
 # stages' password inputs in the page, hidden, and they are not the one shown.
 AUTHENTIK_PASSWORD_ID = "input#ak-stage-password-input"
@@ -375,6 +378,49 @@ def _at_onboarding(page: Any) -> bool:
         return urlsplit(str(getattr(page, "url", ""))).path.rstrip("/") == "/onboarding"
     except ValueError:
         return False
+
+
+async def _turnstile_point(page: Any) -> tuple[float, float] | None:
+    """Where the Turnstile checkbox is drawn, when the widget is shown unsolved."""
+    try:
+        token = page.locator(TURNSTILE_TOKEN).first
+        if await token.count() and str(await token.input_value()):
+            return None  # already passed
+        frame = page.locator(TURNSTILE).first
+        if not await frame.is_visible():
+            return None
+        box = await frame.bounding_box()
+    except Exception:  # noqa: BLE001 - no widget is not a problem
+        return None
+    if not box or float(box.get("width") or 0) < 50 or float(box.get("height") or 0) < 30:
+        return None
+    # The checkbox is at the widget's left, vertically centred.
+    return float(box["x"]) + min(34.0, float(box["width"]) * 0.15), float(box["y"]) + float(
+        box["height"]
+    ) / 2
+
+
+async def _wait_for_sign_in(
+    page: Any, field: Any, human: HumanInput | None, seconds: float
+) -> bool:
+    """Wait for the address field, pressing a Turnstile checkbox once when one blocks it."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    pressed = False
+    while True:
+        try:
+            if await field.is_visible():
+                return True
+        except Exception:  # noqa: BLE001 - a page between scripts is asked again
+            pass
+        if human is not None and not pressed:
+            point = await _turnstile_point(page)
+            if point is not None:
+                await human_click_at(page, *point, human=human)
+                pressed = True
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(_POLL)
 
 
 async def _authentik_field(page: Any, selector: str) -> Any:
@@ -536,8 +582,8 @@ async def _sign_in_with_sso(
     elif human is None:
         human = HumanInput()
     field = page.locator(EMAIL_FIELD).first
-    if not await _visible_within(field, EMAIL_FIELD_WAIT):
-        return "no sign-in form appeared"  # signed in already, or it never loaded
+    if not await _wait_for_sign_in(page, field, human, EMAIL_FIELD_WAIT):
+        return "no sign-in form appeared"  # signed in, a challenge, or it never loaded
     if _site(page.url) != site:
         return "the page went to another site; nothing entered"
     if await field.input_value():

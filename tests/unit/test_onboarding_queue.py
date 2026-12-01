@@ -264,3 +264,22 @@ async def test_stopping_an_idle_queue_keeps_the_last_result(manager):
 
     assert done == "done"
     assert queue.status()["state"] == "done"
+
+
+async def test_an_in_page_turnstile_counts_as_a_challenge(manager):
+    from types import SimpleNamespace
+
+    class Page:
+        url = "https://claude.ai/login"
+
+        def is_closed(self):
+            return False
+
+        async def evaluate(self, script):
+            return "Performing security verification. Verify you are human"
+
+    manager.browser_sessions = SimpleNamespace(
+        active_sessions={"p1": SimpleNamespace(context=SimpleNamespace(pages=[Page()]))}
+    )
+
+    assert await oq.challenge_seen(manager, "p1") is True

@@ -90,7 +90,18 @@ async def challenge_seen(manager: Any, profile_id: str) -> bool:
     except Exception:  # noqa: BLE001 - a closed window is not a challenge
         return False
     words = ("challenge", "captcha", "turnstile", "arkose")
-    return any(any(word in str(page.url).lower() for word in words) for page in pages)
+    for page in pages:
+        if any(word in str(page.url).lower() for word in words):
+            return True
+        try:
+            text = str(
+                await page.evaluate("() => (document.body ? document.body.innerText : '')")
+            ).lower()
+        except Exception:  # noqa: BLE001 - a page between scripts says nothing
+            continue
+        if "verify you are human" in text or "performing security verification" in text:
+            return True
+    return False
 
 
 async def wait_for_result(
@@ -105,8 +116,13 @@ async def wait_for_result(
 
     store = RpaStore(manager.storage)
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + seconds
+    started = loop.time()
+    deadline = started + seconds
     while loop.time() < deadline:
+        if loop.time() - started >= 20 and await challenge_seen(manager, profile_id):
+            # A challenge that is still there after the click was tried is
+            # not something this run can pass by waiting.
+            return "challenge", "rpa_challenge"
         latest = store.latest_results([(profile_id, email)]).get(profile_id, {})
         if all(latest.get(code) in TERMINAL for code in codes):
             results = {code: latest.get(code) for code in codes}
