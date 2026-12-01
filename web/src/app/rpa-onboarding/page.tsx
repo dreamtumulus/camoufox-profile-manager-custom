@@ -162,6 +162,25 @@ export default function RpaOnboardingPage() {
     } catch { /* The rows keep saying what they said. */ }
   }, [])
 
+  /** Read the scope again: a queue, a retry or another tab may have changed a row. */
+  const refreshScope = useCallback(async () => {
+    try {
+      const asked = ++scopeAsked.current
+      const read = await rpaOnboardingAPI.scope()
+      if (asked === scopeAsked.current) setScope(read)
+    } catch { /* The rows keep saying what they said. */ }
+  }, [])
+
+  useEffect(() => {
+    // Whoever worked a row — this page, the queue, another tab — its result is
+    // in the scope. Reading it again is what makes the list move by itself.
+    const timer = window.setInterval(() => {
+      void refreshScope()
+      void readProgress()
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [refreshScope, readProgress])
+
   useEffect(() => {
     // A browser opened earlier, or by someone else, may be on its way already.
     // eslint-disable-next-line react-hooks/set-state-in-effect

@@ -409,36 +409,52 @@ async def _turnstile_point(page: Any) -> tuple[float, float] | None:
         if 150 <= width <= 600 and 30 <= height <= 140:
             # The checkbox is at the widget's left, vertically centred.
             return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
-    box = None
-    try:
-        host = page.locator(TURNSTILE_HOST).first
-        if await host.count():
-            box = await host.bounding_box()
-    except Exception:  # noqa: BLE001 - no host is not a problem
-        box = None
-    if box:
+
+    def widget_point(box: Any) -> tuple[float, float] | None:
+        if not box:
+            return None
         width, height = float(box.get("width") or 0), float(box.get("height") or 0)
         if 150 <= width <= 600 and 30 <= height <= 140:
+            # The checkbox is at the widget's left, vertically centred.
             return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
+        return None
+
+    # `:has()` matches every ancestor of the hidden input: the page's own
+    # containers as well as the widget's. The widget is the smallest of them.
+    try:
+        hosts = page.locator(TURNSTILE_HOST)
+        count = await hosts.count()
+    except Exception:  # noqa: BLE001 - no host is not a problem
+        count = 0
+    candidates = []
+    for index in range(count):
+        try:
+            box = await hosts.nth(index).bounding_box()
+        except Exception:  # noqa: BLE001 - an element between scripts is skipped
+            continue
+        point = widget_point(box)
+        if point is not None:
+            candidates.append((float(box["width"]) * float(box["height"]), point))
+    if candidates:
+        return min(candidates)[1]
     # The widget may live in a shadow root the page's CSS cannot reach, but its
     # frame is still one of the page's frames; the frame's own element has a box.
     try:
-        frames = list(page.frames)
+        frames = list(page.frames)[1:]
     except Exception:  # noqa: BLE001 - a page without frames is not a problem
         frames = []
+    candidates = []
     for frame in frames:
-        url = str(getattr(frame, "url", ""))
-        if "challenges.cloudflare.com" not in url and "turnstile" not in url:
-            continue
         try:
             element = await frame.frame_element()
             box = await element.bounding_box() if element is not None else None
         except Exception:  # noqa: BLE001 - a frame that will not say is skipped
             continue
-        if box:
-            width, height = float(box.get("width") or 0), float(box.get("height") or 0)
-            if 150 <= width <= 600 and 30 <= height <= 140:
-                return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
+        point = widget_point(box)
+        if point is not None:
+            candidates.append((float(box["width"]) * float(box["height"]), point))
+    if candidates:
+        return min(candidates)[1]
     return None
 
 

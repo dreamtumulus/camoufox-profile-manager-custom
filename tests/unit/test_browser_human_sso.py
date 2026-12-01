@@ -197,6 +197,9 @@ class TurnstileFrame:
     def first(self):
         return self
 
+    def nth(self, index):
+        return self
+
     async def count(self):
         return 1
 
