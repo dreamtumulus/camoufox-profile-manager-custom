@@ -933,3 +933,16 @@ def test_a_placeholder_from_the_platform_is_carried_to_the_field():
 
     assert supported is True
     assert fields[0]["placeholder"] == "自动归属（可留空）"
+
+
+def test_an_active_account_landing_on_new_after_sign_in_starts_the_round():
+    from camoufox_pm.core.rpa_onboarding import watch as module
+
+    seen = []
+    page = object()
+    watching = module.Watch("p1", "a@b.c", object(), [], None, lambda one: seen.append(one))
+
+    watching._note(page, "https://claude.ai/login")
+    watching._note(page, "https://claude.ai/new")
+
+    assert seen == [watching]
