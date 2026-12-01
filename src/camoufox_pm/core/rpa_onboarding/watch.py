@@ -923,7 +923,15 @@ class Onboarding:
                         f"Copy code pressed for profile {watching.profile_id} on {tab.target.code}"
                     )
                     return
-                await asyncio.sleep(AUTO_CLICK_POLL)
+                # The page can show the code itself, with no button to press:
+                # hand over what it shows rather than wait for a press.
+                tab.auto_copied = True
+                logger.info(
+                    f"Code shown for profile {watching.profile_id} on {tab.target.code}; "
+                    "handing it over"
+                )
+                await self._copied(watching, tab)
+                return
             logger.info(
                 f"Copy code button not found in {AUTO_CLICK_WAIT:.0f}s "
                 f"for profile {watching.profile_id}"
