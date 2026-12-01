@@ -56,6 +56,15 @@ CALLBACK = (
     ("platform.claude.com", "/oauth/code/callback"),
     ("console.anthropic.com", "/oauth/code/callback"),
 )
+#: Pages that end the onboarding instead of offering Authorize: the wording is
+#: the site's own, matched in the page's visible text, and each says why.
+PROBLEM_PAGES = (
+    ("don’t have a seat", "rpa_no_seat"),
+    ("don't have a seat", "rpa_no_seat"),
+    ("ask your admin for one", "rpa_no_seat"),
+    ("unable to access claude code", "rpa_claude_code_unavailable"),
+    ("issue accessing claude code", "rpa_claude_code_unavailable"),
+)
 #: While the platform says another order is ahead: how often to ask again, and for how long.
 RETRY_EVERY = 5.0
 QUEUE_FOR = 600.0
@@ -632,6 +641,49 @@ class Onboarding:
         except Exception as exc:  # noqa: BLE001 - a tab closed or gone elsewhere is not waited on
             logger.info(f"No longer waiting for Copy code: {type(exc).__name__}")
 
+    async def _page_problem(self, page: Any) -> str | None:
+        """Why this page ends the onboarding without Authorize, when it does."""
+        try:
+            text = str(
+                await page.evaluate("() => (document.body ? document.body.innerText : '')")
+            ).lower()
+        except Exception:  # noqa: BLE001 - a page that will not say is not read as a problem
+            return None
+        for phrase, reason in PROBLEM_PAGES:
+            if phrase in text:
+                return reason
+        return None
+
+    async def _refuse_link(self, watching: Watch, tab: LinkTab, reason: str) -> None:
+        """Record that this link ended on a page that offers no Authorize, and close it."""
+        store = self._store()
+        target = tab.target
+        progress = watching.progress.get(target.code)
+        if progress is not None:
+            progress.state, progress.reason, progress.message = "failed", reason, None
+        store.set_order_state(tab.order_id, "failed", reason)
+        store.add_record(
+            watching.profile_id,
+            watching.name,
+            watching.email,
+            target.code,
+            target.name,
+            "failed",
+            tab.order_no,
+            reason=reason,
+        )
+        tab.settled = True
+        watching.links.pop(target.code, None)
+        logger.info(
+            f"Authorize page ended the onboarding for profile {watching.profile_id} "
+            f"on {target.code}: {reason}"
+        )
+        try:
+            await tab.page.close()
+        except Exception as exc:  # noqa: BLE001 - a tab closed meanwhile is already closed
+            logger.info(f"The refused link's tab was not closed: {type(exc).__name__}")
+        await self._close_if_done(watching)
+
     async def _auto_authorize(self, watching: Watch, tab: LinkTab) -> None:
         """Press the authorize page's Authorize once, when automation is on.
 
@@ -650,6 +702,10 @@ class Onboarding:
                 # The link tab may have moved on while this waited; a same-named
                 # button on another page is not this order's consent.
                 if not at_any(str(getattr(page, "url", "")), AUTHORIZE):
+                    return
+                problem = await self._page_problem(page)
+                if problem is not None:
+                    await self._refuse_link(watching, tab, problem)
                     return
                 if await button.is_visible() and await button.is_enabled():
                     if not automation_enabled(self.manager.storage):

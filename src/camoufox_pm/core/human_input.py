@@ -162,10 +162,22 @@ async def human_type(
             await page.keyboard.press("Backspace")
             await _pause(0.05)
         for index, char in enumerate(text):
-            await page.keyboard.type(char)
+            # The element is focused for every key: a page that redraws its
+            # field after the first keystroke would otherwise take the rest.
+            await locator.press_sequentially(char)
             await _pause(rng.uniform(*human.iki_ms) / 1000)
             if human.pause_every > 0 and index and index % human.pause_every == 0:
                 await _pause(rng.uniform(*human.pause_ms) / 1000)
+        landed = None
+        try:
+            landed = await locator.input_value()
+        except Exception:  # noqa: BLE001 - a field that will not say keeps what was typed
+            landed = None
+        if landed is not None and landed != text:
+            # It looked typed but the page did not take it: the value matters
+            # more than the way it arrived.
+            await locator.fill(text)
+            return "fallback"
         return "human"
     except Exception as exc:  # noqa: BLE001 - a driver that fails is worked around
         logger.info(f"Human typing fell back: {type(exc).__name__}")

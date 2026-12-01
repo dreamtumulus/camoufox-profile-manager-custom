@@ -52,9 +52,12 @@ class FakeLocator:
         self.box = box
         self.clicks = 0
         self.fills: list[str] = []
+        self.typed: list[str] = []
+        self.value = ""
         self.scrolled = 0
         self.raise_on_move = False
         self.raise_on_box = False
+        self.raise_on_type = False
 
     async def scroll_into_view_if_needed(self, timeout=None):
         self.scrolled += 1
@@ -67,8 +70,18 @@ class FakeLocator:
     async def click(self, timeout=None):
         self.clicks += 1
 
+    async def press_sequentially(self, text, delay=None):
+        if self.raise_on_type:
+            raise RuntimeError("no type")
+        self.typed.append(text)
+        self.value += text
+
+    async def input_value(self):
+        return self.value
+
     async def fill(self, text):
         self.fills.append(text)
+        self.value = text
 
 
 @pytest.fixture
@@ -138,9 +151,8 @@ async def test_human_type_types_char_by_char(pauses):
 
     assert result == "human"
     assert locator.fills == []
-    assert page.keyboard.typed == "ab@c"
-    typed = [call for call in page.keyboard.calls if call[0] == "type"]
-    assert len(typed) == 4
+    assert locator.typed == ["a", "b", "@", "c"]
+    assert locator.value == "ab@c"
     assert any(call[0] == "down" for call in page.mouse.calls)
 
 
@@ -154,13 +166,7 @@ async def test_human_type_clears_with_keyboard(pauses):
 
 async def test_human_type_falls_back_on_error(pauses):
     page, locator = FakePage(), FakeLocator()
-    locator.raise_on_box = True
-
-    class BrokenKeyboard(FakeKeyboard):
-        async def type(self, text, delay=None):
-            raise RuntimeError("no keyboard")
-
-    page.keyboard = BrokenKeyboard()
+    locator.raise_on_type = True
 
     assert (
         await hu.human_type(page, locator, "me@example.com", human=hu.HumanInput(seed=1))
@@ -176,6 +182,23 @@ async def test_level_off_types_with_fill(pauses):
     )
     assert locator.fills == ["a@b.c"]
     assert page.keyboard.calls == []
+
+
+async def test_a_field_that_did_not_take_the_keys_is_filled(pauses):
+    page, locator = FakePage(), FakeLocator()
+
+    async def only_first(text, delay=None):
+        locator.typed.append(text)
+        if len(locator.typed) == 1:
+            locator.value += text
+
+    locator.press_sequentially = only_first
+
+    assert (
+        await hu.human_type(page, locator, "me@example.com", human=hu.HumanInput(seed=1))
+        == "fallback"
+    )
+    assert locator.fills == ["me@example.com"]
 
 
 def test_the_realistic_level_hovers_and_pauses_longer_than_basic():
