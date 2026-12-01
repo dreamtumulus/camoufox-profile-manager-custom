@@ -8,7 +8,9 @@ from camoufox_pm.core.app_settings import (
     AppSettings,
     automation_enabled,
     automation_locked,
+    human_level,
     set_automation_enabled,
+    set_human_level,
 )
 from camoufox_pm.core.database import StorageManager
 
@@ -140,3 +142,28 @@ async def test_the_shared_authentik_password_survives_a_restart(tmp_path, enviro
         assert app_settings.authentik_password(again) == "kept"
     finally:
         await again.close()
+
+
+@pytest.mark.asyncio
+async def test_the_human_level_defaults_to_basic_and_can_be_chosen(storage):
+    assert human_level(storage) == "basic"
+
+    set_human_level(storage, "realistic")
+    assert human_level(storage) == "realistic"
+
+    set_human_level(storage, "off")
+    assert human_level(storage) == "off"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_human_level_is_refused_and_never_saved(storage):
+    with pytest.raises(ValueError):
+        set_human_level(storage, "loud")
+
+    assert human_level(storage) == "basic"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_saved_human_level_reads_as_basic(storage):
+    AppSettings(storage).set(app_settings.HUMAN_LEVEL, "loud")
+    assert human_level(storage) == "basic"

@@ -22,6 +22,11 @@ AUTOMATION = "automation_enabled"
 # the installation is local, and the page asks for no encryption. It is never
 # returned by an API; only the Settings screen replaces it.
 AUTHENTIK_PASSWORD = "rpa_authentik_password"
+# How much the automation acts like a person inside the page: "off" keeps the
+# old fill/click, "basic" clicks and types one key at a time, "realistic" adds
+# the longer hover and pauses. Anything else reads as "basic".
+HUMAN_LEVEL = "human_level"
+HUMAN_LEVELS = ("off", "basic", "realistic")
 
 
 def initialize_tables(connection: sqlite3.Connection) -> None:
@@ -80,6 +85,18 @@ def set_automation_enabled(storage: "StorageManager", enabled: bool) -> None:
     if automation_locked():
         raise PermissionError("Automation is set by CPM_AUTOMATION_ENABLED")
     AppSettings(storage).set(AUTOMATION, "1" if enabled else "0")
+
+
+def human_level(storage: "StorageManager") -> str:
+    """How human-like the page input should be; "basic" unless chosen otherwise."""
+    value = AppSettings(storage).get(HUMAN_LEVEL)
+    return value if value in HUMAN_LEVELS else "basic"
+
+
+def set_human_level(storage: "StorageManager", level: str) -> None:
+    if level not in HUMAN_LEVELS:
+        raise ValueError(f"Unknown human level: {level}")
+    AppSettings(storage).set(HUMAN_LEVEL, level)
 
 
 def authentik_password(storage: "StorageManager") -> str | None:

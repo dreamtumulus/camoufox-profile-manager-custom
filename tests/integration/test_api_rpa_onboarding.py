@@ -1218,7 +1218,7 @@ async def test_the_address_is_entered_only_with_automation_on(
 
     entered = []
 
-    async def sign_in(page, url, email, sso_password=None):
+    async def sign_in(page, url, email, sso_password=None, human=None):
         entered.append((email, sso_password))
         return "entered"
 
@@ -1709,7 +1709,7 @@ async def test_automation_off_never_passes_the_authentik_password(
     set_authentik_password(storage, "shared-secret")
     seen = {}
 
-    def open_start_page(self, profile_id, url, email=None, sso_password=None):
+    def open_start_page(self, profile_id, url, email=None, sso_password=None, human_level="basic"):
         seen.update(email=email, sso_password=sso_password)
 
     monkeypatch.setattr(BrowserSessionManager, "open_start_page", open_start_page)
@@ -1744,7 +1744,7 @@ async def test_automation_on_passes_the_password_to_the_start_page(
     set_authentik_password(storage, "shared-secret")
     seen = {}
 
-    def open_start_page(self, profile_id, url, email=None, sso_password=None):
+    def open_start_page(self, profile_id, url, email=None, sso_password=None, human_level="basic"):
         seen.update(email=email, sso_password=sso_password)
 
     monkeypatch.setattr(BrowserSessionManager, "open_start_page", open_start_page)

@@ -61,7 +61,7 @@ from camoufox_pm.api.models.rpa_onboarding import (
     SystemsData,
 )
 from camoufox_pm.api.principal import Principal
-from camoufox_pm.core.app_settings import authentik_password, automation_enabled
+from camoufox_pm.core.app_settings import authentik_password, automation_enabled, human_level
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
 from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, watch
@@ -491,7 +491,13 @@ async def open_row(profile_id: str):
     # opened, and only then may the address be entered on it.
     if not retried and not (was_running and await sessions.show_site(profile_id, CLAUDE)):
         email = profile.email if automated else None
-        sessions.open_start_page(profile_id, CLAUDE, email=email, sso_password=sso_password)
+        sessions.open_start_page(
+            profile_id,
+            CLAUDE,
+            email=email,
+            sso_password=sso_password,
+            human_level=human_level(manager.storage),
+        )
     await record_audit("open_rpa_row", profile_id)
     return RowOpenData(
         profile_id=profile_id,

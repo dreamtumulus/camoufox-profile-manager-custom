@@ -17,6 +17,8 @@ from camoufox_pm.api.models.system import (
     AutomationData,
     AutomationRequest,
     DevicePreset,
+    HumanLevelData,
+    HumanLevelRequest,
     PresetListData,
     ProfileCleanupResponse,
     ProfileDiagnosticResponse,
@@ -32,8 +34,10 @@ from camoufox_pm.core.app_settings import (
     authentik_password,
     automation_enabled,
     automation_locked,
+    human_level,
     set_authentik_password,
     set_automation_enabled,
+    set_human_level,
 )
 from camoufox_pm.core.browser_install import installed_browser
 from camoufox_pm.core.cleanup import ProfileCleanupManager
@@ -238,6 +242,7 @@ async def get_system_config():
             automation_enabled=automation_enabled(storage),
             automation_locked=automation_locked(),
             rpa_authentik_password_saved=authentik_password(storage) is not None,
+            human_level=human_level(storage),
         ),
     )
 
@@ -265,6 +270,31 @@ async def set_automation(request: AutomationRequest):
         success=True,
         message="Automation is on" if request.enabled else "Automation is off",
         data=AutomationData(enabled=automation_enabled(storage), locked=False),
+    )
+
+
+@router.put(
+    "/system/human-level",
+    response_model=ApiResponse[HumanLevelData],
+    operation_id="set_human_level",
+    summary="Choose how human-like the automation acts inside a page.",
+    description=(
+        "off keeps the old fill/click, basic clicks and types one key at a time, "
+        "realistic adds the longer hover and pauses. Saved; applies to the next "
+        "sign-in or onboarding. The page still sees real trusted input either way."
+    ),
+)
+async def set_human_level_route(request: HumanLevelRequest):
+    storage = get_storage_manager()
+    try:
+        set_human_level(storage, request.level)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await record_audit("set_human_level", None)
+    return ApiResponse(
+        success=True,
+        message="Human level saved",
+        data=HumanLevelData(level=human_level(storage)),
     )
 
 

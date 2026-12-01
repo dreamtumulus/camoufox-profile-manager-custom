@@ -62,6 +62,7 @@ def a_watch(code="onedayapi"):
 @pytest.fixture
 def automated(monkeypatch):
     monkeypatch.setattr(watch, "automation_enabled", lambda storage: True)
+    monkeypatch.setattr(watch, "human_level", lambda storage: "basic")
     calls = []
 
     async def fake_click(page, button, **kwargs):

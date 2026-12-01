@@ -105,11 +105,22 @@ class SystemConfigData(BaseModel):
     # Whether the shared Authentik password is saved. The password itself is
     # never returned by any route.
     rpa_authentik_password_saved: bool = False
+    # off / basic / realistic; how the automation fills and presses inside a page.
+    human_level: str = "basic"
 
 
 class AutomationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
+
+
+class HumanLevelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    level: str
+
+
+class HumanLevelData(BaseModel):
+    level: str
 
 
 class AutomationData(BaseModel):

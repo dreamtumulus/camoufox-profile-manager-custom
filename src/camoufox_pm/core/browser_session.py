@@ -532,7 +532,11 @@ async def _authentik_login(
 
 
 async def _sign_in_with_sso(
-    page: Any, url: str, email: str, sso_password: str | None = None
+    page: Any,
+    url: str,
+    email: str,
+    sso_password: str | None = None,
+    human: HumanInput | None = None,
 ) -> str:
     """Enter the profile's address on the start page and press its SSO button, once.
 
@@ -545,7 +549,10 @@ async def _sign_in_with_sso(
     for the person. Returns what was done, in words fit for the log (no values).
     """
     site = _site(url)
-    human = HumanInput() if sso_password else None
+    if not sso_password:
+        human = None
+    elif human is None:
+        human = HumanInput()
     field = page.locator(EMAIL_FIELD).first
     if not await _visible_within(field, EMAIL_FIELD_WAIT):
         return "no sign-in form appeared"  # signed in already, or it never loaded
@@ -599,14 +606,16 @@ async def _open_start_page(
     email: str | None,
     profile_id: str,
     sso_password: str | None = None,
+    human_level: str = "basic",
 ) -> None:
     """The start page, and on it the profile's address when it has one."""
     page = await _show_start_page(context, url)
     if page is None or not email:
         return
     began = asyncio.get_running_loop().time()
+    human = HumanInput(level=human_level) if sso_password else None
     try:
-        outcome = await _sign_in_with_sso(page, url, email, sso_password)
+        outcome = await _sign_in_with_sso(page, url, email, sso_password, human=human)
     except Exception as exc:  # noqa: BLE001 - the window stays usable by hand
         # The type only: a driver error can quote the address it was typing.
         logger.info(
@@ -1028,6 +1037,7 @@ class BrowserSessionManager:
         url: str,
         email: str | None = None,
         sso_password: str | None = None,
+        human_level: str = "basic",
     ) -> None:
         """Show `url` in the browser just launched for this profile, in the background.
 
@@ -1054,7 +1064,7 @@ class BrowserSessionManager:
                 )
 
         task = asyncio.create_task(
-            _open_start_page(session.context, url, email, profile_id, sso_password)
+            _open_start_page(session.context, url, email, profile_id, sso_password, human_level)
         )
         task.add_done_callback(finished)
         session.start_page_task = task
