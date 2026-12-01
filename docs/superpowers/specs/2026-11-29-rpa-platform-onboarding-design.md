@@ -1727,3 +1727,7 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 每行：读出旧账号 → `account/differs` → 点「Log out」确认（约 4 秒）→ 用新邮箱 SSO + Authentik 登录（约 24 秒）→ 落在 `/onboarding` → 申请单号前再查一次账号 `account/matches` → 授权链接 → 授权页被带去 `/onboarding` 又回来后自动点 Authorize（11.13 的修复，正式环境首次生效）→ 自动 Copy code → 提交，平台返回 `succeeded`。
 
 退出要点确认框：`claude.ai/logout` 先弹「Log out of Claude?」，只有点「Log out」才真正退出（2026-12-02 你截图指出）。
+
+#### 页面被关掉不再记成登录超时（2026-12-02，已实现）
+
+重试等登录、等页面加载时，如果是页面被关掉了，原因如实写：整个浏览器关了 → `rpa_browser_gone`（「浏览器已经关闭」）；只是这个标签页关了、浏览器还开着 → `rpa_tab_closed`（新，「标签页已经关闭」）。以前这两种都记成 `rpa_login_timeout` 或 `rpa_page_not_ready`。页面上「操作记录」的原因表也补上了这几个原因（含 `rpa_wrong_account`），中文、俄文都有。

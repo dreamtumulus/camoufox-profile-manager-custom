@@ -74,6 +74,9 @@ class Tab(Listened):
         assert "Copy code" in selector
         return _Click(self, "copy")
 
+    def is_closed(self):
+        return self.closed
+
     def go(self, url):
         self.url = url
         # Another page: whatever was listening on the one before is gone with it.
@@ -1782,6 +1785,42 @@ async def test_a_retry_that_never_signs_in_is_failed_without_an_order(onboarding
         {"iwz": "failed"},
         "rpa_login_timeout",
     )
+
+
+async def test_a_retry_whose_tab_is_closed_while_signing_in_says_so(onboarding, manager, remote):
+    page = RetryPage(goto_to="https://claude.ai/login")
+    context = Context(page, Tab(watch.NEW_URL))
+    manager.browser_sessions.run("p18", context)
+    watching = onboarding.watch("p18", "user18@example.com", [GATEWAY], OPERATOR)
+
+    async def closed_meanwhile(*_args, **_kwargs):
+        page.closed = True
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    page.wait_for_url = closed_meanwhile
+    assert watching is not None and onboarding.retry_now(watching) is True
+    await watching.retry_task
+
+    # Not a sign-in that took too long: the tab went, while another tab is still open.
+    assert remote.orders == {}
+    assert watching.progress["iwz"].reason == "rpa_tab_closed"
+
+
+async def test_a_retry_whose_browser_is_closed_while_signing_in_says_so(
+    onboarding, manager, remote
+):
+    page = RetryPage(goto_to="https://claude.ai/login")
+
+    async def closed_meanwhile(*_args, **_kwargs):
+        page.closed = True
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    page.wait_for_url = closed_meanwhile
+    watching = await retrying(onboarding, manager, page)
+    await watching.retry_task
+
+    assert remote.orders == {}
+    assert watching.progress["iwz"].reason == "rpa_browser_gone"
 
 
 def test_a_link_tab_passing_sign_in_does_not_start_a_round():

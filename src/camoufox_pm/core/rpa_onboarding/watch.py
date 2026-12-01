@@ -792,6 +792,10 @@ class Onboarding:
                 except Exception:  # noqa: BLE001 - the wait timed out or the page went away
                     if signing_in is not None and not signing_in.done():
                         signing_in.cancel()
+                    # A page closed under the wait is not a sign-in that took too long.
+                    closed = _closed(watching, page)
+                    if closed is not None:
+                        raise closed from None
                     raise OnboardingError(
                         "Sign-in did not finish", 504, "rpa_login_timeout"
                     ) from None
@@ -813,6 +817,9 @@ class Onboarding:
             trail.log(who, "retry_page", "cancelled", ms=trail.ms_since(began))
             raise
         except OnboardingError as exc:
+            # A page that did not load because it was closed says so, not "not ready".
+            if exc.code == "rpa_page_not_ready":
+                exc = _closed(watching, page) or exc
             trail.log(
                 who,
                 "retry_page",
@@ -827,15 +834,10 @@ class Onboarding:
             logger.warning(
                 f"Retry page failed for profile {watching.profile_id}: {type(exc).__name__}"
             )
-            trail.error(
-                who,
-                "retry_page",
-                "failed",
-                exc,
-                ms=trail.ms_since(began),
-                reason="rpa_page_not_ready",
-            )
-            self._retry_failed(watching, "rpa_page_not_ready", None)
+            closed = _closed(watching, page)
+            code = closed.code if closed is not None else "rpa_page_not_ready"
+            trail.error(who, "retry_page", "failed", exc, ms=trail.ms_since(began), reason=code)
+            self._retry_failed(watching, code, None)
 
     async def _retry_page_ready(self, page: Any) -> str:
         """Wait until the retry's page has loaded: /new with its input shown, or /onboarding.
@@ -1799,6 +1801,23 @@ class Onboarding:
     async def shutdown(self) -> None:
         for profile_id in list(self.watches):
             self._drop(profile_id)
+
+
+def _closed(watching: Watch, page: Any) -> OnboardingError | None:
+    """Why a retry's page is gone, when it is: the whole browser, or just its tab. None while it is open."""
+    try:
+        gone = page is None or bool(page.is_closed())
+    except Exception:  # noqa: BLE001 - a page that cannot say is taken for open
+        return None
+    if not gone:
+        return None
+    try:
+        others = [one for one in getattr(watching.context, "pages", []) if not one.is_closed()]
+    except Exception:  # noqa: BLE001 - a browser that cannot list its tabs is gone
+        others = []
+    if not others:
+        return OnboardingError("The browser was closed", 409, "rpa_browser_gone")
+    return OnboardingError("The tab was closed", 409, "rpa_tab_closed")
 
 
 def _said(exc: OnboardingError) -> str | None:

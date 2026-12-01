@@ -1916,6 +1916,12 @@
   "The browser was closed": "Браузер закрыт",
   "The challenge was not passed": "Проверка не пройдена",
   "Timed out": "Тайм-аут",
+  "The tab was closed.": "Вкладка была закрыта.",
+  "The browser is signed in as another account.": "В браузере выполнен вход в другую учётную запись.",
+  "The tab was closed": "Вкладка закрыта",
+  "Sign-in did not finish": "Вход не завершён",
+  "The page did not load": "Страница не загрузилась",
+  "Signed in as another account": "Вход в другую учётную запись",
   "The platform could not be reached": "Платформа недоступна",
   "No connection is saved": "Подключение не сохранено",
   "The platform refused the key": "Платформа отклонила ключ"

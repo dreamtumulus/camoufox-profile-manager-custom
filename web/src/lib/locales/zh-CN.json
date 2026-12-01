@@ -1766,6 +1766,12 @@
   "The browser was closed": "浏览器已关闭",
   "The challenge was not passed": "挑战未通过",
   "Timed out": "超时",
+  "The tab was closed.": "标签页已经关闭。",
+  "The browser is signed in as another account.": "浏览器登录的是另一个账号。",
+  "The tab was closed": "标签页已关闭",
+  "Sign-in did not finish": "没有完成登录",
+  "The page did not load": "页面没有加载出来",
+  "Signed in as another account": "登录的是另一个账号",
   "The platform could not be reached": "平台无法连接",
   "No connection is saved": "未保存平台连接",
   "The platform refused the key": "平台拒绝了密钥"
