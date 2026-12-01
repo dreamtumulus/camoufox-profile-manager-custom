@@ -499,7 +499,19 @@ async def _wait_for_sign_in(
                 frames = [str(getattr(frame, "url", "")) for frame in page.frames][:4]
             except Exception:  # noqa: BLE001 - frames are only a diagnostic
                 frames = []
-            logger.info(f"Still waiting for the sign-in form (title={title!r}, frames={frames})")
+            host_count = 0
+            boxes: list = []
+            try:
+                hosts = page.locator(TURNSTILE_HOST)
+                host_count = await hosts.count()
+                for index in range(min(host_count, 6)):
+                    boxes.append(await hosts.nth(index).bounding_box())
+            except Exception as exc:  # noqa: BLE001 - diagnostics only
+                boxes = [type(exc).__name__]
+            logger.info(
+                f"Still waiting for the sign-in form (title={title!r}, frames={frames}, "
+                f"hosts={host_count}, boxes={boxes})"
+            )
         if loop.time() >= deadline:
             if pressed:
                 logger.info(f"Turnstile not passed after {pressed} click(s)")
