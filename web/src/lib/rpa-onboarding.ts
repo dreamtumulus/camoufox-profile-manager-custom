@@ -86,6 +86,8 @@ export interface ScopeRow {
   onboarded: string[]
   /** The newest record for each system, when there is one. */
   last_results?: Record<string, RecordResult>
+  /** Why that record says what it says, when it kept a reason. */
+  last_reasons?: Record<string, string>
 }
 
 export type RecordResult = 'done' | 'failed' | 'unknown'

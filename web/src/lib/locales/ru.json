@@ -1909,5 +1909,14 @@
   "Could not change the auto onboarding queue": "Не удалось изменить очередь автоподключения",
   "Auto onboarding is running": "Автоподключение выполняется",
   "Last attempt failed": "Прошлая попытка не удалась",
-  "Last attempt unclear": "Результат прошлой попытки неизвестен"
+  "Last attempt unclear": "Результат прошлой попытки неизвестен",
+  "No seat": "Нет места",
+  "The platform refused": "Платформа отказала",
+  "Claude Code unavailable": "Claude Code недоступен",
+  "The browser was closed": "Браузер закрыт",
+  "The challenge was not passed": "Проверка не пройдена",
+  "Timed out": "Тайм-аут",
+  "The platform could not be reached": "Платформа недоступна",
+  "No connection is saved": "Подключение не сохранено",
+  "The platform refused the key": "Платформа отклонила ключ"
 }

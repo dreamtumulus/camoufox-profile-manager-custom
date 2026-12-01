@@ -151,6 +151,7 @@ export function ScopeTable({
                         onboarded={row.onboarded.includes(system.code)}
                         progress={progress[row.profile_id]?.[system.code]}
                         last={row.last_results?.[system.code]}
+                        lastReason={row.last_reasons?.[system.code]}
                       />
                     </div>
                   ))}
@@ -177,21 +178,48 @@ export function ScopeTable({
 }
 
 /** Where a row stands with one system: onboarded, on its way since Onboard was pressed, or neither. */
+const LAST_REASONS: Record<string, string> = {
+  rpa_no_seat: 'No seat',
+  rpa_platform_refused: 'The platform refused',
+  rpa_claude_code_unavailable: 'Claude Code unavailable',
+  rpa_browser_closed: 'The browser was closed',
+  rpa_challenge: 'The challenge was not passed',
+  rpa_row_timeout: 'Timed out',
+  rpa_unavailable: 'The platform could not be reached',
+  rpa_connection_missing: 'No connection is saved',
+  rpa_key_refused: 'The platform refused the key',
+}
+
 function SystemState({
   onboarded,
   progress,
   last,
+  lastReason,
 }: {
   onboarded: boolean
   progress: RowsProgress[string][string] | undefined
   last?: 'done' | 'failed' | 'unknown'
+  lastReason?: string
 }) {
   const { t } = useI18n()
   if (onboarded) return <span className="text-ok">{t('Already onboarded')}</span>
   if (!progress) {
     // The browser is gone; what its last attempt came to is kept in the record.
-    if (last === 'failed') return <span className="text-danger" data-last="failed">{t('Last attempt failed')}</span>
-    if (last === 'unknown') return <span className="text-warn" data-last="unknown">{t('Last attempt unclear')}</span>
+    const said = lastReason ? t(LAST_REASONS[lastReason] ?? lastReason) : ''
+    if (last === 'failed') {
+      return (
+        <span className="min-w-0 text-danger [overflow-wrap:anywhere]" data-last="failed" title={lastReason}>
+          {said || t('Last attempt failed')}
+        </span>
+      )
+    }
+    if (last === 'unknown') {
+      return (
+        <span className="min-w-0 text-warn [overflow-wrap:anywhere]" data-last="unknown" title={lastReason}>
+          {said || t('Last attempt unclear')}
+        </span>
+      )
+    }
     return <span className="text-ink-dim">{t('Not onboarded yet')}</span>
   }
   if (progress.state === 'failed') {

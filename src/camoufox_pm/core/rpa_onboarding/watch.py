@@ -651,8 +651,12 @@ class Onboarding:
         message: str | None,
     ) -> None:
         progress.state, progress.reason, progress.message = "failed", reason, message
+        # The table's live progress keeps the code and the platform's own words;
+        # the order and the record keep the words, so they can be read after a
+        # reload without the platform log. Fall back to the code when there are none.
+        detail = message or reason
         if order_id is not None:
-            store.set_order_state(order_id, "failed", reason)
+            store.set_order_state(order_id, "failed", detail)
         store.add_record(
             watching.profile_id,
             watching.name,
@@ -661,7 +665,7 @@ class Onboarding:
             target.name,
             "failed",
             None,
-            reason=reason,
+            reason=detail,
         )
         logger.info(
             f"No authorize link for profile {watching.profile_id} on {target.code}: {reason}"

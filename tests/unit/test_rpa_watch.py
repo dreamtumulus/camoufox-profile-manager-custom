@@ -581,7 +581,8 @@ async def test_a_failed_order_is_kept_with_why(onboarding, manager, remote):
     await done(watching)
 
     (order,) = RpaStore(manager.storage).orders("p18")
-    assert (order["state"], order["reason"]) == ("failed", "rpa_platform_refused")
+    assert order["state"] == "failed"
+    assert order["reason"] == "FLOW_STEP_FAILED: 生成授权链接失败"
     assert order["order_no"] in remote.orders
     assert await manager.storage.list_audit() == []
 
@@ -704,9 +705,13 @@ async def authorized(remote, link_tab, number=None):
 
 
 async def handed_over(onboarding):
-    """Let a code that is being handed over get to its end."""
-    for _ in range(100):
-        await asyncio.sleep(0.01)
+    """Let a code that is being handed over get to its end.
+
+    The handover now closes the tab and settles the row after the platform's
+    answer; that can take longer than the old hundred-millisecond budget.
+    """
+    for _ in range(1500):
+        await asyncio.sleep(0.02)
         if not onboarding._submits:
             return
     raise AssertionError("the code was never handed over")

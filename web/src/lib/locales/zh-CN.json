@@ -1759,5 +1759,14 @@
   "Could not change the auto onboarding queue": "无法更改自动上号队列",
   "Auto onboarding is running": "自动上号进行中",
   "Last attempt failed": "上次失败",
-  "Last attempt unclear": "上次结果不明"
+  "Last attempt unclear": "上次结果不明",
+  "No seat": "无席位",
+  "The platform refused": "平台拒绝",
+  "Claude Code unavailable": "Claude Code 不可用",
+  "The browser was closed": "浏览器已关闭",
+  "The challenge was not passed": "挑战未通过",
+  "Timed out": "超时",
+  "The platform could not be reached": "平台无法连接",
+  "No connection is saved": "未保存平台连接",
+  "The platform refused the key": "平台拒绝了密钥"
 }

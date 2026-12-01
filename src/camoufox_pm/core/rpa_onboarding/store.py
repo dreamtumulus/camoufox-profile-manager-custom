@@ -600,3 +600,29 @@ class RpaStore:
             (run_id,),
         ).fetchone()
         return None if row is None else dict(row)
+
+    def latest_reasons(self, accounts: list[tuple[str, str]]) -> dict[str, dict[str, str]]:
+        """The newest record's reason for each system of these accounts, where one was kept."""
+        pairs = sorted(
+            {(str(profile_id), str(email or "").strip().lower()) for profile_id, email in accounts}
+        )
+        if not pairs:
+            return {}
+        where = " OR ".join("(profile_id = ? AND LOWER(email) = ?)" for _ in pairs)
+        values = [value for pair in pairs for value in pair]
+        rows = self.connection.execute(
+            "SELECT record.profile_id, record.system, record.reason "
+            "FROM rpa_onboarding_record AS record "
+            "JOIN (SELECT profile_id, LOWER(email) AS email, system, MAX(id) AS id "
+            "FROM rpa_onboarding_record "
+            f"WHERE {where} "
+            "GROUP BY profile_id, LOWER(email), system) AS newest ON record.id = newest.id",
+            values,
+        )
+        found: dict[str, dict[str, str]] = {}
+        for row in rows:
+            if row["reason"]:
+                found.setdefault(str(row["profile_id"]), {})[str(row["system"])] = str(
+                    row["reason"]
+                )
+        return found

@@ -133,6 +133,8 @@ class ScopeRow(BaseModel):
     #: The newest result for each system that has a record; "failed" or
     #: "unknown" with the system not onboarded is what a retry is offered for.
     last_results: dict[str, Literal["done", "failed", "unknown"]] = Field(default_factory=dict)
+    #: Why the newest record says what it says, by system, when it kept a reason.
+    last_reasons: dict[str, str] = Field(default_factory=dict)
 
 
 class ScopeData(BaseModel):

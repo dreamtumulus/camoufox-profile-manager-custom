@@ -259,8 +259,12 @@ async def _scope(store: RpaStore, groups: list[dict]) -> ScopeData:
     latest = (
         store.latest_results([(row["profile_id"], row["email"]) for row in rows]) if rows else {}
     )
+    reasons = (
+        store.latest_reasons([(row["profile_id"], row["email"]) for row in rows]) if rows else {}
+    )
     for row in rows:
         row["last_results"] = latest.get(row["profile_id"], {})
+        row["last_reasons"] = reasons.get(row["profile_id"], {})
     return ScopeData(
         groups=[ScopeGroup(**group) for group in groups],
         group=chosen,

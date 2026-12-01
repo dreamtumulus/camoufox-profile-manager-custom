@@ -560,6 +560,7 @@ async def test_every_group_with_an_address_is_offered_and_one_is_listed(client, 
             "exit_ip": None,
             "onboarded": [],
             "last_results": {},
+            "last_reasons": {},
         },
         {
             "profile_id": first["id"],
@@ -568,6 +569,7 @@ async def test_every_group_with_an_address_is_offered_and_one_is_listed(client, 
             "exit_ip": "203.0.113.17",
             "onboarded": [],
             "last_results": {},
+            "last_reasons": {},
         },
     ]
 
@@ -1451,6 +1453,9 @@ async def test_a_platform_that_refuses_is_said_in_its_own_words(client, remote, 
 
     assert said["reason"] == "rpa_platform_refused"
     assert said["message"] == "FLOW_STEP_FAILED: 生成授权链接失败: 等待 30 秒超时"
+    scope = await scope_of(client)
+    row = next(one for one in scope["rows"] if one["profile_id"] == profile["id"])
+    assert row["last_reasons"]["iwz"] == "FLOW_STEP_FAILED: 生成授权链接失败: 等待 30 秒超时"
     assert len(row_browser.tabs) == 1
 
 
