@@ -763,7 +763,9 @@ class Onboarding:
         try:
             await page.evaluate(LISTEN)
             if not tab.auto_copied and automation_enabled(self.manager.storage):
-                tab.auto_copied = True
+                # auto_copied is set only once the button was really pressed: a
+                # repeated callback navigation cancels this task and starts it
+                # again, and must not leave the copy undone.
                 await self._auto_copy(watching, tab)
             while self._current(watching, tab) and not tab.settled:
                 await page.wait_for_function(COPIED, timeout=0, polling=COPY_POLL_MS)
@@ -916,6 +918,7 @@ class Onboarding:
                     await human_click(
                         page, button, human=human_for(human_level(self.manager.storage))
                     )
+                    tab.auto_copied = True
                     logger.info(
                         f"Copy code pressed for profile {watching.profile_id} on {tab.target.code}"
                     )
