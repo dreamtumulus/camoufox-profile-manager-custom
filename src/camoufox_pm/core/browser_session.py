@@ -27,7 +27,7 @@ import psutil
 from loguru import logger
 
 from ..config import get_settings
-from .human_input import HumanInput, human_click, human_click_at, human_for, human_type
+from .human_input import HumanInput, human_click, human_for, human_type
 from .proxy_chain import PipeRelay, front_dialer
 from .socks_relay import SocksRelay
 
@@ -293,13 +293,7 @@ _POLL = 0.25
 # Authentik's flow executor: the identity and password stages, and how long
 # each may take to appear after the SSO button was pressed.
 AUTHENTIK_IDENTITY = 'input[name="uidField"], input[name="username"]'
-#: The field a solved Cloudflare Turnstile fills. The widget itself is looked
-#: for by size as well: a managed challenge may serve it from the site's own
-#: `/cdn-cgi/challenge-platform` path rather than from challenges.cloudflare.com.
-TURNSTILE_TOKEN = "input[name='cf-turnstile-response']"
-#: The widget's host. Its iframe can be inside a shadow root the page's CSS
-#: cannot reach, but the box this div occupies is where the widget is drawn.
-TURNSTILE_HOST = "div:has(input[name='cf-turnstile-response'])"
+
 # The stage's own input, before the generic name: Authentik leaves earlier
 # stages' password inputs in the page, hidden, and they are not the one shown.
 AUTHENTIK_PASSWORD_ID = "input#ak-stage-password-input"
@@ -384,138 +378,29 @@ def _at_onboarding(page: Any) -> bool:
         return False
 
 
-async def _turnstile_point(page: Any) -> tuple[float, float] | None:
-    """Where the Turnstile checkbox is drawn, when the widget is shown unsolved."""
-    try:
-        token = page.locator(TURNSTILE_TOKEN).first
-        if await token.count() and str(await token.input_value()):
-            return None  # already passed
-        frames = page.locator("iframe")
-        count = await frames.count()
-    except Exception:  # noqa: BLE001 - no widget is not a problem
-        return None
-    for index in range(count):
-        try:
-            frame = frames.nth(index)
-            if not await frame.is_visible():
-                continue
-            box = await frame.bounding_box()
-        except Exception:  # noqa: BLE001 - a frame between scripts is skipped
-            continue
-        if not box:
-            continue
-        width, height = float(box.get("width") or 0), float(box.get("height") or 0)
-        # The widget is a wide, short box; a page's other frames are not.
-        if 150 <= width <= 600 and 30 <= height <= 140:
-            # The checkbox is at the widget's left, vertically centred.
-            return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
-
-    def widget_point(box: Any) -> tuple[float, float] | None:
-        if not box:
-            return None
-        width, height = float(box.get("width") or 0), float(box.get("height") or 0)
-        # The widget's own host may span the content width (a managed challenge
-        # does); the checkbox still sits at its left, vertically centred.
-        if 150 <= width <= 1200 and 40 <= height <= 120:
-            return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
-        return None
-
-    # `:has()` matches every ancestor of the hidden input: the page's own
-    # containers as well as the widget's. The widget is the smallest of them.
-    try:
-        hosts = page.locator(TURNSTILE_HOST)
-        count = await hosts.count()
-    except Exception:  # noqa: BLE001 - no host is not a problem
-        count = 0
-    candidates = []
-    for index in range(count):
-        try:
-            box = await hosts.nth(index).bounding_box()
-        except Exception:  # noqa: BLE001 - an element between scripts is skipped
-            continue
-        point = widget_point(box)
-        if point is not None:
-            candidates.append((float(box["width"]) * float(box["height"]), point))
-    if candidates:
-        return min(candidates)[1]
-    # The widget may live in a shadow root the page's CSS cannot reach, but its
-    # frame is still one of the page's frames; the frame's own element has a box.
-    try:
-        frames = list(page.frames)[1:]
-    except Exception:  # noqa: BLE001 - a page without frames is not a problem
-        frames = []
-    candidates = []
-    for frame in frames:
-        try:
-            element = await frame.frame_element()
-            box = await element.bounding_box() if element is not None else None
-        except Exception:  # noqa: BLE001 - a frame that will not say is skipped
-            continue
-        point = widget_point(box)
-        if point is not None:
-            candidates.append((float(box["width"]) * float(box["height"]), point))
-    if candidates:
-        return min(candidates)[1]
-    return None
-
-
-async def _wait_for_sign_in(
-    page: Any, field: Any, human: HumanInput | None, seconds: float
-) -> bool:
-    """Wait for the address field, pressing a Turnstile checkbox when one blocks it."""
+async def _wait_for_sign_in(page: Any, field: Any, seconds: float) -> bool:
+    """Wait for the address field; a Cloudflare challenge is left for a person to press."""
     loop = asyncio.get_running_loop()
     started = loop.time()
     deadline = started + seconds
-    pressed = 0
-    last_click = 0.0
     said = False
     while True:
         try:
             if await field.is_visible():
-                if pressed:
-                    logger.info(f"Turnstile passed after {pressed} click(s)")
                 return True
         except Exception:  # noqa: BLE001 - a page between scripts is asked again
             pass
-        if human is not None and pressed < 2 and (pressed == 0 or loop.time() - last_click >= 4.0):
-            try:
-                point = await asyncio.wait_for(_turnstile_point(page), 3.0)
-            except asyncio.TimeoutError:
-                point = None
-            if point is not None:
-                logger.info(
-                    f"Turnstile shown at ({point[0]:.0f},{point[1]:.0f}); "
-                    f"pressing it (attempt {pressed + 1})"
-                )
-                await human_click_at(page, *point, human=human)
-                pressed += 1
-                last_click = loop.time()
         if not said and loop.time() - started >= 10:
             said = True
             try:
                 title = str(await page.title()).lower()
             except Exception:  # noqa: BLE001 - no title is not a finding
                 title = ""
-            try:
-                frames = [str(getattr(frame, "url", "")) for frame in page.frames][:4]
-            except Exception:  # noqa: BLE001 - frames are only a diagnostic
-                frames = []
-            host_count = 0
-            boxes: list = []
-            try:
-                hosts = page.locator(TURNSTILE_HOST)
-                host_count = await hosts.count()
-                for index in range(min(host_count, 6)):
-                    boxes.append(await hosts.nth(index).bounding_box())
-            except Exception as exc:  # noqa: BLE001 - diagnostics only
-                boxes = [type(exc).__name__]
-            logger.info(
-                f"Still waiting for the sign-in form (title={title!r}, frames={frames}, "
-                f"hosts={host_count}, boxes={boxes})"
-            )
+            if "just a moment" in title or "security verification" in title:
+                logger.info("Cloudflare challenge shown; press 'Verify you are human' by hand")
+            else:
+                logger.info(f"Still waiting for the sign-in form (title={title!r})")
         if loop.time() >= deadline:
-            if pressed:
-                logger.info(f"Turnstile not passed after {pressed} click(s)")
             return False
         await asyncio.sleep(_POLL)
 
@@ -681,7 +566,7 @@ async def _sign_in_with_sso(
     field = page.locator(EMAIL_FIELD).first
     try:
         ready = await asyncio.wait_for(
-            _wait_for_sign_in(page, field, human, EMAIL_FIELD_WAIT),
+            _wait_for_sign_in(page, field, EMAIL_FIELD_WAIT),
             EMAIL_FIELD_WAIT + 10,
         )
     except asyncio.TimeoutError:

@@ -128,32 +128,6 @@ async def human_click(page: Any, locator: Any, *, human: HumanInput | None = Non
         return "fallback"
 
 
-async def human_click_at(page: Any, x: float, y: float, *, human: HumanInput | None = None) -> str:
-    """Press a point the way a person would; for controls inside another frame.
-
-    A Turnstile checkbox sits in a cross-origin frame: its page cannot be
-    reached, but the pointer can be moved to where it is drawn.
-    """
-    human = human or HumanInput()
-    if human.level == "off":
-        return "fallback"
-    rng = random.Random(human.seed)
-    approach_x, approach_y = _approach(x, y, rng)
-    try:
-        await page.mouse.move(approach_x, approach_y)
-        await _pause(rng.uniform(*human.hover_ms) / 1000)
-        await page.mouse.move(x, y)
-        await _pause(rng.uniform(*human.hover_ms) / 1000)
-        await page.mouse.down()
-        await _pause(rng.uniform(*human.press_ms) / 1000)
-        await page.mouse.up()
-        await _pause(rng.uniform(0.05, 0.1))
-        return "human"
-    except Exception as exc:  # noqa: BLE001 - the caller decides what to do next
-        logger.info(f"Human point click failed: {type(exc).__name__}")
-        return "fallback"
-
-
 async def human_type(
     page: Any,
     locator: Any,

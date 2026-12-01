@@ -189,132 +189,17 @@ async def test_authentik_keeps_fill_after_the_identity_step(fast, human_calls, m
     assert human_calls == []
 
 
-class TurnstileFrame:
-    def __init__(self, box):
-        self.box = box
-
-    @property
-    def first(self):
-        return self
-
-    def nth(self, index):
-        return self
-
-    async def count(self):
-        return 1
+class LaterField:
+    def __init__(self):
+        self.calls = 0
 
     async def is_visible(self):
-        return True
-
-    async def bounding_box(self):
-        return dict(self.box)
+        self.calls += 1
+        return self.calls > 2
 
 
-class TurnstileToken:
-    def __init__(self, value=""):
-        self.value = value
+async def test_the_sign_in_wait_ends_when_the_form_appears():
+    page = FakePage("https://claude.ai/login")
+    field = LaterField()
 
-    @property
-    def first(self):
-        return self
-
-    async def count(self):
-        return 1
-
-    async def input_value(self):
-        return self.value
-
-
-class VisibleField(FakeLocator):
-    def __init__(self, page, visible):
-        super().__init__(page, "email")
-        self.visible = visible
-
-    async def is_visible(self):
-        return self.visible
-
-
-class FrameList:
-    def __init__(self, frames):
-        self.frames = frames
-
-    async def count(self):
-        return len(self.frames)
-
-    def nth(self, index):
-        return self.frames[index]
-
-
-class TurnstilePage(FakePage):
-    def __init__(self, visible=False):
-        super().__init__("https://claude.ai/login")
-        self.field = VisibleField(self, visible)
-        self.frame = TurnstileFrame({"x": 100, "y": 200, "width": 300, "height": 65})
-        self.token = TurnstileToken("")
-
-    def locator(self, selector):
-        if selector == bs.TURNSTILE_TOKEN:
-            return self.token
-        if selector == "iframe":
-            return FrameList([])
-        if selector == bs.TURNSTILE_HOST:
-            return self.frame
-        if selector == bs.EMAIL_FIELD:
-            return self.field
-        return super().locator(selector)
-
-
-async def test_a_turnstile_is_clicked_before_the_sign_in_form(monkeypatch):
-    page = TurnstilePage(visible=False)
-    monkeypatch.setattr(bs, "_POLL", 0.0)
-    clicked = []
-
-    async def fake_click_at(page, x, y, **kwargs):
-        clicked.append((x, y))
-        page.field.visible = True
-        return "human"
-
-    monkeypatch.setattr(bs, "human_click_at", fake_click_at)
-    field = page.locator(bs.EMAIL_FIELD).first
-
-    assert await bs._wait_for_sign_in(page, field, bs.HumanInput(), 1.0) is True
-    assert clicked == [(134.0, 232.5)]
-
-
-async def test_no_turnstile_click_once_the_form_is_there(monkeypatch):
-    page = TurnstilePage(visible=True)
-    clicked = []
-
-    async def fake_click_at(page, x, y, **kwargs):
-        clicked.append((x, y))
-        return "human"
-
-    monkeypatch.setattr(bs, "human_click_at", fake_click_at)
-    field = page.locator(bs.EMAIL_FIELD).first
-
-    assert await bs._wait_for_sign_in(page, field, bs.HumanInput(), 1.0) is True
-    assert clicked == []
-
-
-class EmptyThing:
-    @property
-    def first(self):
-        return self
-
-    async def count(self):
-        return 0
-
-    async def input_value(self):
-        return ""
-
-
-class NoWidgetPage(FakePage):
-    def locator(self, selector):
-        if selector in (bs.TURNSTILE_TOKEN, "iframe", bs.TURNSTILE_HOST):
-            return EmptyThing()
-        return super().locator(selector)
-
-
-async def test_a_challenge_page_without_a_widget_is_not_an_error():
-    page = NoWidgetPage("https://claude.ai/login")
-    assert await bs._turnstile_point(page) is None
+    assert await bs._wait_for_sign_in(page, field, 1.0) is True

@@ -24,6 +24,8 @@ from .rpa_onboarding.targets import targets_for
 
 #: How long one row may take, waiting for the authorize link and the code included.
 ROW_TIMEOUT = 300.0
+#: How long a standing challenge is given before the row is called one.
+CHALLENGE_GRACE = 120.0
 #: How often the queue and the watcher are asked whether anything moved.
 POLL = 0.5
 #: What a record's result can be when it is no longer going to change.
@@ -119,7 +121,7 @@ async def wait_for_result(
     started = loop.time()
     deadline = started + seconds
     while loop.time() < deadline:
-        if loop.time() - started >= 20 and await challenge_seen(manager, profile_id):
+        if loop.time() - started >= CHALLENGE_GRACE and await challenge_seen(manager, profile_id):
             # A challenge that is still there after the click was tried is
             # not something this run can pass by waiting.
             return "challenge", "rpa_challenge"
