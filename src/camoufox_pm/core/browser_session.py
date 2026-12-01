@@ -27,6 +27,7 @@ import psutil
 from loguru import logger
 
 from ..config import get_settings
+from .human_input import HumanInput, human_click, human_type
 from .proxy_chain import PipeRelay, front_dialer
 from .socks_relay import SocksRelay
 
@@ -437,16 +438,21 @@ async def _authentik_password_wait(page: Any, seconds: float) -> tuple[str, Any 
         await asyncio.sleep(_POLL)
 
 
-async def _press_visible_submit(page: Any) -> None:
+async def _press_visible_submit(page: Any, human: HumanInput | None = None) -> None:
     """Press the shown submit button, or press Enter when it is in a shadow root."""
     button = page.locator('button[type="submit"]').filter(visible=True).first
     if await _pressable_within(button, 2.0):
-        await button.click(timeout=5000)
+        if human is not None:
+            await human_click(page, button, human=human)
+        else:
+            await button.click(timeout=5000)
     else:
         await page.keyboard.press("Enter")
 
 
-async def _fill_authentik_password(page: Any, password: str) -> bool:
+async def _fill_authentik_password(
+    page: Any, password: str, human: HumanInput | None = None
+) -> bool:
     """Fill and submit the password stage the person actually sees.
 
     The stage's input is tried by its id first. If that cannot be seen (it can
@@ -461,14 +467,17 @@ async def _fill_authentik_password(page: Any, password: str) -> bool:
             return True
         field = await _authentik_field(page, AUTHENTIK_PASSWORD_ID)
         if await field.is_visible():
-            await field.fill(password)
+            if human is not None:
+                await human_type(page, field, password, human=human)
+            else:
+                await field.fill(password)
             form = field.locator("xpath=ancestor::form[1]")
-            await _press_authentik(form, field)
+            await _press_authentik(page, form, field, human=human)
             return True
         try:
             if await page.evaluate(FOCUS_PASSWORD):
                 await page.keyboard.insert_text(password)
-                await _press_visible_submit(page)
+                await _press_visible_submit(page, human=human)
                 return True
         except Exception:  # noqa: BLE001 - the page may be between stages
             pass
@@ -477,16 +486,23 @@ async def _fill_authentik_password(page: Any, password: str) -> bool:
         await asyncio.sleep(_POLL)
 
 
-async def _press_authentik(form: Any, field: Any) -> None:
+async def _press_authentik(
+    page: Any, form: Any, field: Any, human: HumanInput | None = None
+) -> None:
     """Press the visible submit button of the field's form; Enter is the fallback."""
     button = form.locator('button[type="submit"]').filter(visible=True).first
     if await _pressable_within(button, 5.0):
-        await button.click(timeout=5000)
+        if human is not None:
+            await human_click(page, button, human=human)
+        else:
+            await button.click(timeout=5000)
     else:
         await field.press("Enter")
 
 
-async def _authentik_login(page: Any, email: str, password: str) -> str:
+async def _authentik_login(
+    page: Any, email: str, password: str, human: HumanInput | None = None
+) -> str:
     """Enter the identity and password on Authentik after Claude's SSO button.
 
     The identity field is this profile's address; it is written even when the
@@ -501,13 +517,16 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
     if kind == "none":
         return "no Authentik sign-in form appeared"
     if kind == "identity":
-        await field.fill(email)
+        if human is not None:
+            await human_type(page, field, email, human=human)
+        else:
+            await field.fill(email)
         form = field.locator("xpath=ancestor::form[1]")
-        await _press_authentik(form, field)
-        if not await _fill_authentik_password(page, password):
+        await _press_authentik(page, form, field, human=human)
+        if not await _fill_authentik_password(page, password, human=human):
             return "identity entered; no password form appeared"
         return "identity entered; password entered and submitted"
-    if not await _fill_authentik_password(page, password):
+    if not await _fill_authentik_password(page, password, human=human):
         return "no Authentik password form appeared"
     return "password entered and submitted"
 
@@ -526,6 +545,7 @@ async def _sign_in_with_sso(
     for the person. Returns what was done, in words fit for the log (no values).
     """
     site = _site(url)
+    human = HumanInput() if sso_password else None
     field = page.locator(EMAIL_FIELD).first
     if not await _visible_within(field, EMAIL_FIELD_WAIT):
         return "no sign-in form appeared"  # signed in already, or it never loaded
@@ -533,7 +553,10 @@ async def _sign_in_with_sso(
         return "the page went to another site; nothing entered"
     if await field.input_value():
         return "the email field already held something; left alone"
-    await field.fill(email)
+    if human is not None:
+        await human_type(page, field, email, human=human)
+    else:
+        await field.fill(email)
     button = (
         page.locator(SSO_BUTTON)
         .filter(has_text=_SSO_LABEL, has_not_text=_MAIL_LABEL, visible=True)
@@ -545,8 +568,11 @@ async def _sign_in_with_sso(
         # seen none, so give it the keys before concluding there is no SSO.
         if _site(page.url) != site or not _same_address(await field.input_value(), email):
             return f"{how}; the page or the field changed, nothing pressed"
-        await field.fill("")
-        await field.press_sequentially(email)
+        if human is not None:
+            await human_type(page, field, email, human=human)
+        else:
+            await field.fill("")
+            await field.press_sequentially(email)
         how = "address entered, then typed again as keys"
         if not await _pressable_within(button, SSO_WAIT_AFTER_TYPING):
             return f"{how}; no SSO button was offered, nothing pressed"
@@ -556,10 +582,13 @@ async def _sign_in_with_sso(
     label = " ".join((await button.inner_text()).split())
     if not _SSO_LABEL.search(label) or _MAIL_LABEL.search(label):
         return f"{how}; the SSO button changed, nothing pressed"
-    await button.click(timeout=10000)
+    if human is not None:
+        await human_click(page, button, human=human)
+    else:
+        await button.click(timeout=10000)
     shown = label[:40] if "@" not in label else "the SSO button"
     if sso_password:
-        done = await _authentik_login(page, email, sso_password)
+        done = await _authentik_login(page, email, sso_password, human=human)
         return f'{how}; pressed "{shown}"; {done}'
     return f'{how}; pressed "{shown}"'
 
