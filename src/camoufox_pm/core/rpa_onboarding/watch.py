@@ -171,6 +171,14 @@ def at_any(url: str, places: tuple[tuple[str, str], ...]) -> bool:
     return any(at(url, host, path) for host, path in places)
 
 
+def _address(url: str) -> str:
+    """An address safe to log: scheme, host and path, never the query or fragment."""
+    parts = urlsplit(str(url or ""))
+    if not parts.scheme:
+        return str(url or "")
+    return f"{parts.scheme}://{parts.netloc}{parts.path}"
+
+
 def place(url: str) -> Literal["login", "onboarding"] | None:
     """Whether an address is the site's sign-in page, its onboarding page, or neither."""
     if at(url, SITE, LOGIN):
@@ -273,6 +281,7 @@ class Watch:
         # Where it is now counts as having been there: a tab already on the
         # sign-in page when the watching starts has been on it.
         self._note(page, getattr(page, "url", ""), started=True)
+        logger.info(f"Tab for profile {self.profile_id} is at {_address(getattr(page, 'url', ''))}")
         page.on("framenavigated", lambda frame: self._navigated(page, frame))
         page.on("close", lambda *_: self._forget(page))
 
@@ -283,7 +292,9 @@ class Watch:
     def _navigated(self, page: Any, frame: Any) -> None:
         # The address bar is the top frame's; a frame inside the page has its own.
         if getattr(frame, "parent_frame", None) is None:
-            self._note(page, getattr(frame, "url", ""))
+            url = str(getattr(frame, "url", ""))
+            logger.info(f"Tab for profile {self.profile_id} went to {_address(url)}")
+            self._note(page, url)
 
     def _note(self, page: Any, url: str, started: bool = False) -> None:
         # A link tab may pass through claude.ai/login on its way to the
