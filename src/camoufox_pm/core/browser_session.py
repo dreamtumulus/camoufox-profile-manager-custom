@@ -297,6 +297,9 @@ AUTHENTIK_IDENTITY = 'input[name="uidField"], input[name="username"]'
 #: for by size as well: a managed challenge may serve it from the site's own
 #: `/cdn-cgi/challenge-platform` path rather than from challenges.cloudflare.com.
 TURNSTILE_TOKEN = "input[name='cf-turnstile-response']"
+#: The widget's host. Its iframe can be inside a shadow root the page's CSS
+#: cannot reach, but the box this div occupies is where the widget is drawn.
+TURNSTILE_HOST = "div:has(input[name='cf-turnstile-response'])"
 # The stage's own input, before the generic name: Authentik leaves earlier
 # stages' password inputs in the page, hidden, and they are not the one shown.
 AUTHENTIK_PASSWORD_ID = "input#ak-stage-password-input"
@@ -405,6 +408,16 @@ async def _turnstile_point(page: Any) -> tuple[float, float] | None:
         # The widget is a wide, short box; a page's other frames are not.
         if 150 <= width <= 600 and 30 <= height <= 140:
             # The checkbox is at the widget's left, vertically centred.
+            return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
+    try:
+        host = page.locator(TURNSTILE_HOST).first
+        if await host.count():
+            box = await host.bounding_box()
+    except Exception:  # noqa: BLE001 - no host is not a problem
+        box = None
+    if box:
+        width, height = float(box.get("width") or 0), float(box.get("height") or 0)
+        if 150 <= width <= 600 and 30 <= height <= 140:
             return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
     return None
 

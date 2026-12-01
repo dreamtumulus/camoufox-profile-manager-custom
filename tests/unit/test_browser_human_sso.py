@@ -197,6 +197,9 @@ class TurnstileFrame:
     def first(self):
         return self
 
+    async def count(self):
+        return 1
+
     async def is_visible(self):
         return True
 
@@ -250,7 +253,9 @@ class TurnstilePage(FakePage):
         if selector == bs.TURNSTILE_TOKEN:
             return self.token
         if selector == "iframe":
-            return FrameList([self.frame])
+            return FrameList([])
+        if selector == bs.TURNSTILE_HOST:
+            return self.frame
         if selector == bs.EMAIL_FIELD:
             return self.field
         return super().locator(selector)
