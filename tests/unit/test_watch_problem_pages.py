@@ -94,3 +94,31 @@ async def test_an_unavailable_claude_code_page_fails_the_link(manager):
 
     assert tab.settled is True
     assert (progress.state, progress.reason) == ("failed", "rpa_claude_code_unavailable")
+
+
+async def test_a_no_seat_new_page_ends_the_whole_row(manager):
+    class NewPage:
+        async def evaluate(self, script):
+            return "New session. No seat assigned. You don't have a seat on Xuyan."
+
+    target = watch.Target("onedayapi", "OneDay", "1", None, {})
+    progress = watch.Progress()
+    watching = watch.Watch(
+        "p2",
+        "other@example.com",
+        SimpleNamespace(),
+        [target],
+        None,
+        lambda _watching: None,
+        "Row two",
+    )
+    watching.progress["onedayapi"] = progress
+    onboarding = watch.Onboarding(manager)
+    onboarding.watches["p2"] = watching
+
+    await onboarding._check_visit(watching, NewPage())
+
+    assert (progress.state, progress.reason) == ("failed", "rpa_no_seat")
+    results = RpaStore(manager.storage).latest_results([("p2", "other@example.com")])
+    assert results["p2"]["onedayapi"] == "failed"
+    assert watching.checking is False

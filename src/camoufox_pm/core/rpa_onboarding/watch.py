@@ -232,6 +232,10 @@ class Watch:
     on_passage: Callable[["Watch"], None]
     #: What the profile is called, for the record.
     name: str = ""
+    #: Asked of every page that reaches /new or /onboarding: it may say why the account cannot go on.
+    on_visit: Callable[["Watch", Any], None] | None = None
+    #: One check at a time per row.
+    checking: bool = False
     progress: dict[str, Progress] = field(default_factory=dict)
     round: asyncio.Task[None] | None = None
     #: The page work of a retry, before its round begins.
@@ -280,6 +284,8 @@ class Watch:
             # One passage: it has to be on the sign-in page again to count again.
             self._from_login.discard(page)
             self.on_passage(self)
+        if self.on_visit is not None and (at_new(url) or where == "onboarding"):
+            self.on_visit(self, page)
 
     def on_onboarding(self) -> bool:
         """Whether a tab of the browser is on the onboarding page just now."""
@@ -340,12 +346,80 @@ class Onboarding:
             return current
         if current is not None:
             self._drop(profile_id)
-        watching = Watch(profile_id, email, context, targets, actor, self._passage, name)
+        watching = Watch(
+            profile_id,
+            email,
+            context,
+            targets,
+            actor,
+            self._passage,
+            name,
+            on_visit=self._visit,
+        )
         watching.retarget(targets, actor, name)
         self.watches[profile_id] = watching
         watching.attach()
         context.on("close", lambda *_: self._drop(profile_id, context))
         return watching
+
+    def _visit(self, watching: Watch, page: Any) -> None:
+        """Look at a page that reached /new or /onboarding; it may say the account cannot go on."""
+        if watching.checking:
+            return
+        watching.checking = True
+        task = asyncio.create_task(self._check_visit(watching, page))
+        self._submits.add(task)
+        task.add_done_callback(self._submits.discard)
+
+    async def _check_visit(self, watching: Watch, page: Any) -> None:
+        try:
+            for _ in range(20):
+                try:
+                    text = str(
+                        await page.evaluate("() => (document.body ? document.body.innerText : '')")
+                    ).lower()
+                except Exception:  # noqa: BLE001 - a page between scripts is asked again
+                    await asyncio.sleep(0.5)
+                    continue
+                reason = None
+                if "no seat" in text or "don't have a seat" in text or "don’t have a seat" in text:
+                    reason = "rpa_no_seat"
+                elif (
+                    "unable to access claude code" in text or "issue accessing claude code" in text
+                ):
+                    reason = "rpa_claude_code_unavailable"
+                if reason is not None:
+                    await self._refuse_watching(watching, reason)
+                    return
+                await asyncio.sleep(0.5)
+        finally:
+            watching.checking = False
+
+    async def _refuse_watching(self, watching: Watch, reason: str) -> None:
+        """Every system of this row that has not settled cannot go on; record why and close."""
+        store = self._store()
+        for target in watching.targets:
+            progress = watching.progress.get(target.code)
+            if progress is not None and progress.state in ("onboarded", "failed", "unknown"):
+                continue
+            if progress is not None:
+                progress.state, progress.reason = "failed", reason
+            store.add_record(
+                watching.profile_id,
+                watching.name,
+                watching.email,
+                target.code,
+                target.name,
+                "failed",
+                None,
+                reason=reason,
+            )
+        logger.info(f"Onboarding of profile {watching.profile_id} cannot go on: {reason}")
+        try:
+            await self.manager.browser_sessions.close_and_release(watching.profile_id)
+        except Exception as exc:  # noqa: BLE001 - the record is written; a stuck close is not one
+            logger.info(f"Browser not closed after {reason}: {type(exc).__name__}")
+        self._drop(watching.profile_id)
 
     def _drop(self, profile_id: str, context: Any = None) -> None:
         watching = self.watches.get(profile_id)
