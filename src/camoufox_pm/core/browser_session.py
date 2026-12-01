@@ -518,30 +518,49 @@ async def _press_authentik(form: Any, field: Any) -> None:
         await field.press("Enter")
 
 
+def _said(done: list[str], extra: str) -> str:
+    parts = list(done)
+    if extra:
+        parts.append(extra)
+    return "; ".join(parts) or "nothing entered"
+
+
 async def _authentik_login(page: Any, email: str, password: str) -> str:
     """Enter the identity and password on Authentik after Claude's SSO button.
 
     The identity field is this profile's address; it is written even when the
-    page already holds one. The password is the shared one from Settings. Each
-    stage waits at most AUTHENTIK_STEP_WAIT; a page that never shows a form, an
-    identity error, or a password error is left as it is, and nothing is tried
-    again. Returns what was done, in words fit for the log (no values).
+    page already holds one. The password is the shared one from Settings. A
+    SAML flow can come back to the identity stage after a submit; then the two
+    stages are entered again, at most twice, so a restart does not leave an
+    empty form. Returns what was done, in words fit for the log (no values).
     """
-    kind, field = await _authentik_wait(page, AUTHENTIK_STEP_WAIT)
-    if kind == "onboarding":
-        return "already at onboarding"
-    if kind == "none":
-        return "no Authentik sign-in form appeared"
-    if kind == "identity":
-        await field.fill(email)
-        form = field.locator("xpath=ancestor::form[1]")
-        await _press_authentik(form, field)
+    done: list[str] = []
+    for _ in range(3):
+        kind, field = await _authentik_wait(page, AUTHENTIK_STEP_WAIT)
+        if kind == "onboarding":
+            return _said(done, "already at onboarding")
+        if kind == "none":
+            return _said(done, "no Authentik sign-in form appeared")
+        if kind == "identity":
+            await field.fill(email)
+            await _press_authentik(field.locator("xpath=ancestor::form[1]"), field)
+            if "identity entered" not in done:
+                done.append("identity entered")
+            # Let the stage change before looking again; the identity form can
+            # linger for a moment while the password stage is being built.
+            await asyncio.sleep(1.0)
+            continue
         if not await _fill_authentik_password(page, password):
-            return "identity entered; no password form appeared"
-        return "identity entered; password entered and submitted"
-    if not await _fill_authentik_password(page, password):
-        return "no Authentik password form appeared"
-    return "password entered and submitted"
+            return _said(done, "no Authentik password form appeared")
+        if "password entered and submitted" not in done:
+            done.append("password entered and submitted")
+        # The flow may have gone back to the identity stage (SAML restart) or
+        # moved on to Claude; a short look tells which.
+        kind, _ = await _authentik_wait(page, 15.0)
+        if kind == "identity":
+            continue
+        return _said(done, "")
+    return _said(done, "left on the sign-in page")
 
 
 async def _sign_in_with_sso(

@@ -160,8 +160,16 @@ async def test_manual_sign_in_keeps_fill_and_click(fast, human_calls):
 async def test_authentik_fills_and_clicks_without_human_input(fast, human_calls, monkeypatch):
     page = FakePage("https://auth.example.com/if/flow/")
 
+    answers = iter(
+        [
+            ("identity", FakeLocator(page, "identity")),
+            ("password", FakeLocator(page, "password")),
+            ("onboarding", None),
+        ]
+    )
+
     async def fake_wait(page, seconds):
-        return "identity", FakeLocator(page, "identity")
+        return next(answers)
 
     monkeypatch.setattr(bs, "_authentik_wait", fake_wait)
 
@@ -177,8 +185,16 @@ async def test_authentik_fills_and_clicks_without_human_input(fast, human_calls,
 async def test_authentik_keeps_fill_after_the_identity_step(fast, human_calls, monkeypatch):
     page = FakePage("https://auth.example.com/if/flow/")
 
+    answers = iter(
+        [
+            ("identity", FakeLocator(page, "identity")),
+            ("password", FakeLocator(page, "password")),
+            ("onboarding", None),
+        ]
+    )
+
     async def fake_wait(page, seconds):
-        return "identity", FakeLocator(page, "identity")
+        return next(answers)
 
     monkeypatch.setattr(bs, "_authentik_wait", fake_wait)
 
