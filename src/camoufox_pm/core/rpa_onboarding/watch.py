@@ -99,6 +99,8 @@ COPY_POLL_MS = 200
 #: How often an automatic Authorize/Copy code button is looked for, in seconds,
 #: and how long the page has to offer it.
 AUTO_CLICK_POLL = 0.25
+#: Let the authorize page finish painting before its button is pressed.
+AUTHORIZE_SETTLE = 1.0
 AUTO_CLICK_WAIT = 30.0
 
 State = Literal[
@@ -831,6 +833,19 @@ class Onboarding:
                 if await button.is_visible() and await button.is_enabled():
                     if not automation_enabled(self.manager.storage):
                         return
+                    # The button can be there while the page is still loading; let
+                    # the load settle, then look again before pressing it.
+                    try:
+                        await page.wait_for_load_state("load", timeout=10000)
+                    except Exception:  # noqa: BLE001 - the button is there all the same
+                        pass
+                    await asyncio.sleep(AUTHORIZE_SETTLE)
+                    if not self._current(watching, tab) or tab.settled:
+                        return
+                    if not at_any(str(getattr(page, "url", "")), AUTHORIZE):
+                        return
+                    if not await button.is_visible() or not await button.is_enabled():
+                        continue
                     await human_click(
                         page, button, human=human_for(human_level(self.manager.storage))
                     )
@@ -872,6 +887,19 @@ class Onboarding:
                 if await button.is_visible() and await button.is_enabled():
                     if not automation_enabled(self.manager.storage):
                         return
+                    # The button can be there while the page is still loading; let
+                    # the load settle, then look again before pressing it.
+                    try:
+                        await page.wait_for_load_state("load", timeout=10000)
+                    except Exception:  # noqa: BLE001 - the button is there all the same
+                        pass
+                    await asyncio.sleep(AUTHORIZE_SETTLE)
+                    if not self._current(watching, tab) or tab.settled:
+                        return
+                    if not at_any(str(getattr(page, "url", "")), AUTHORIZE):
+                        return
+                    if not await button.is_visible() or not await button.is_enabled():
+                        continue
                     await human_click(
                         page, button, human=human_for(human_level(self.manager.storage))
                     )
