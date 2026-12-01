@@ -136,9 +136,7 @@ class SocksRelay:
                 # Never resolve destination hostnames here. The upstream server
                 # receives the client's address type and original hostname bytes.
                 request = header + address + destination_port
-                upstream_reader, upstream_writer = await self._connect(
-                    self._host, self._port
-                )
+                upstream_reader, upstream_writer = await self._connect(self._host, self._port)
                 if self._version == 4:
                     if header[3] == 4:
                         raise ConnectionError("SOCKS4 cannot connect to an IPv6 destination")

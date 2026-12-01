@@ -32,7 +32,9 @@ router = APIRouter()
 def _public_result(value: Any) -> Any:
     if isinstance(value, dict):
         return {
-            key: "[已隐藏]" if key.lower() in {"sk", "sessionkey", "session_key", "token", "authorization"} else _public_result(item)
+            key: "[已隐藏]"
+            if key.lower() in {"sk", "sessionkey", "session_key", "token", "authorization"}
+            else _public_result(item)
             for key, item in value.items()
         }
     if isinstance(value, list):
@@ -122,10 +124,14 @@ async def _launch_for_session(manager, remote: RemoteClient, session, proxy_conf
         )
         profile_id = profile.id
         session = await remote.update_session(session_id, profile_id=profile_id, status="launching")
-        launched = await manager.launch_browser(profile_id, headless=False, geoip=True, humanize=True)
+        launched = await manager.launch_browser(
+            profile_id, headless=False, geoip=True, humanize=True
+        )
         browser = manager.browser_sessions.active_sessions[profile_id]
         prefill_error = await _open_claude_login(browser, account["email"])
-        session = await remote.update_session(session_id, status="browser_open", error=prefill_error)
+        session = await remote.update_session(
+            session_id, status="browser_open", error=prefill_error
+        )
         return {"session": session, "profile_id": profile_id, "launch_status": launched["status"]}
     except Exception as exc:
         message = str(exc)
@@ -137,7 +143,9 @@ async def _launch_for_session(manager, remote: RemoteClient, session, proxy_conf
         await remote.update_session(session_id, status="error", error=message)
         if isinstance(exc, OnboardingError):
             raise
-        raise OnboardingError(f"创建或启动浏览器失败：{message}", 500, "browser_launch_failed") from exc
+        raise OnboardingError(
+            f"创建或启动浏览器失败：{message}", 500, "browser_launch_failed"
+        ) from exc
 
 
 @router.post("/onboarding/operator/tasks/{account_id}/start")
@@ -295,9 +303,7 @@ async def onboarding_create_session(request: SessionInput):
     manager = get_profile_manager()
     proxies = await ProxyInventory(manager).list()
     local_proxy = matching_proxy(proxies, request.selection.exit_ip)
-    session = await remote.create_session(
-        account["id"], account["email"], request.selection
-    )
+    session = await remote.create_session(account["id"], account["email"], request.selection)
     session_id = session["id"]
     profile_id = None
     try:
@@ -312,10 +318,14 @@ async def onboarding_create_session(request: SessionInput):
         )
         profile_id = profile.id
         session = await remote.update_session(session_id, profile_id=profile_id, status="launching")
-        launched = await manager.launch_browser(profile_id, headless=False, geoip=True, humanize=True)
+        launched = await manager.launch_browser(
+            profile_id, headless=False, geoip=True, humanize=True
+        )
         browser = manager.browser_sessions.active_sessions[profile_id]
         prefill_error = await _open_claude_login(browser, account["email"])
-        session = await remote.update_session(session_id, status="browser_open", error=prefill_error)
+        session = await remote.update_session(
+            session_id, status="browser_open", error=prefill_error
+        )
         return {"session": session, "profile_id": profile_id, "launch_status": launched["status"]}
     except Exception as exc:
         message = str(exc)
@@ -327,7 +337,9 @@ async def onboarding_create_session(request: SessionInput):
         session = await remote.update_session(session_id, status="error", error=message)
         if isinstance(exc, OnboardingError):
             raise
-        raise OnboardingError(f"创建或启动浏览器失败：{message}", 500, "browser_launch_failed") from exc
+        raise OnboardingError(
+            f"创建或启动浏览器失败：{message}", 500, "browser_launch_failed"
+        ) from exc
 
 
 @router.post("/onboarding/sessions/{session_id}/extract")
@@ -340,9 +352,7 @@ async def onboarding_extract_sk(session_id: str, optional: bool = False):
     browser = manager.browser_sessions.active_sessions.get(profile_id) if profile_id else None
     if browser is None:
         raise OnboardingError("浏览器窗口未运行，无法提取 SK", 409, "browser_not_running")
-    cookies = await browser.context.cookies(
-        ["https://claude.ai", "https://www.claude.ai"]
-    )
+    cookies = await browser.context.cookies(["https://claude.ai", "https://www.claude.ai"])
     keys = [
         cookie["value"]
         for cookie in cookies
@@ -360,7 +370,9 @@ async def onboarding_extract_sk(session_id: str, optional: bool = False):
             "未提取到 SK，请确认已在当前窗口完成 Claude 登录", 409, "sk_not_found"
         )
     if len(keys) > 1:
-        raise OnboardingError("检测到多个 Claude sessionKey，请先清理当前配置的登录状态", 409, "sk_ambiguous")
+        raise OnboardingError(
+            "检测到多个 Claude sessionKey，请先清理当前配置的登录状态", 409, "sk_ambiguous"
+        )
     sk = keys[0]
     if not sk.startswith("sk-ant-"):
         raise OnboardingError("提取到的 sessionKey 格式不正确", 409, "sk_invalid")
@@ -381,7 +393,11 @@ async def onboarding_submit_sk(session_id: str):
         raise OnboardingError("该 SK 已提交，请使用“刷新返回结果”查看", 409, "sk_already_submitted")
     if remote.is_operator:
         session = await remote.submit_session(session_id)
-        return {"message": "SK 已提交，返回结果如下", "session": session, "result": session.get("result")}
+        return {
+            "message": "SK 已提交，返回结果如下",
+            "session": session,
+            "result": session.get("result"),
+        }
     await remote.update_session(session_id, status="submitting", error=None)
     try:
         sk = await remote.session_secret(session_id)
@@ -405,7 +421,11 @@ async def onboarding_submit_sk(session_id: str):
             result=_public_result(result),
             error=None,
         )
-        return {"message": "SK 已提交，返回结果如下", "session": session, "result": _public_result(result)}
+        return {
+            "message": "SK 已提交，返回结果如下",
+            "session": session,
+            "result": _public_result(result),
+        }
     except Exception as exc:
         message = str(exc)
         session = await remote.update_session(session_id, status="error", error=message)
@@ -428,7 +448,13 @@ async def onboarding_result(session_id: str):
     try:
         client = await oneday_client(remote)
         result = await client.job(job_id)
-        status = "completed" if result.get("status") == "done" else "failed" if result.get("status") == "failed" else "submitted"
+        status = (
+            "completed"
+            if result.get("status") == "done"
+            else "failed"
+            if result.get("status") == "failed"
+            else "submitted"
+        )
         session = await remote.update_session(
             session_id,
             status=status,
@@ -477,6 +503,10 @@ async def onboarding_close_browser(session_id: str):
     if not profile_id:
         raise OnboardingError("该记录没有本地浏览器窗口", 409, "browser_missing")
     result = await get_profile_manager().close_browser(profile_id)
-    status = session["status"] if session.get("job_id") or session["status"] in {"submitted", "completed", "failed"} else "closed"
+    status = (
+        session["status"]
+        if session.get("job_id") or session["status"] in {"submitted", "completed", "failed"}
+        else "closed"
+    )
     session = await remote.update_session(session_id, status=status)
     return {"session": session, "browser": result}

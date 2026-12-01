@@ -110,6 +110,9 @@ async def lifespan(app: FastAPI):
                     f"({freed / 1024 / 1024:.0f} MB freed)"
                 )
 
+            from camoufox_pm.core.onboarding_queue import of as onboarding_queue_of
+
+            await onboarding_queue_of(profile_manager).recover()
             scheduler = TaskScheduler(storage_manager, profile_manager)
             scheduler.maintenance_gate = maintenance_gate
             await scheduler.start()
@@ -161,6 +164,9 @@ async def lifespan(app: FastAPI):
                 from camoufox_pm.core.rpa_onboarding import watch as onboarding_watch
 
                 await onboarding_watch.shutdown()
+                from camoufox_pm.core.onboarding_queue import of as onboarding_queue_of
+
+                await onboarding_queue_of(profile_manager).shutdown()
                 # Stop renewal before releasing any of this instance's leases.
                 await profile_manager.browser_sessions.stop_heartbeat()
                 try:
@@ -198,7 +204,10 @@ install_error_handlers(app)
 async def _onboarding_error(_request, exc: OnboardingError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": {"code": exc.code, "message": str(exc), "details": None}, "detail": str(exc)},
+        content={
+            "error": {"code": exc.code, "message": str(exc), "details": None},
+            "detail": str(exc),
+        },
     )
 
 

@@ -104,6 +104,40 @@ def initialize_tables(connection: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS rpa_onboarding_order_profile "
         "ON rpa_onboarding_order (profile_id, id)"
     )
+    # The auto-onboarding queue: one run and its rows, kept so that a restart
+    # continues where it stopped instead of losing the list. The run names the
+    # group it was started from; the rows are the accounts, in list order.
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS rpa_onboarding_queue_run (
+            id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            pause_reason TEXT,
+            scope_group_id TEXT NOT NULL DEFAULT '',
+            owner_instance TEXT,
+            heartbeat_at TIMESTAMP,
+            created_at TIMESTAMP NOT NULL,
+            started_at TIMESTAMP,
+            finished_at TIMESTAMP,
+            last_error TEXT
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS rpa_onboarding_queue_row (
+            run_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            profile_id TEXT NOT NULL,
+            email TEXT NOT NULL,
+            state TEXT NOT NULL,
+            reason TEXT,
+            started_at TIMESTAMP,
+            finished_at TIMESTAMP,
+            PRIMARY KEY (run_id, position)
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS rpa_onboarding_queue_row_state "
+        "ON rpa_onboarding_queue_row (run_id, state)"
+    )
 
 
 _ORDERS = """
@@ -472,3 +506,97 @@ class RpaStore:
                 (profile_id,),
             )
         ]
+
+    # --- the auto-onboarding queue ---------------------------------------------------
+
+    def save_run(self, run_id: str, group_id: str, rows: list[tuple[str, str]]) -> None:
+        """Keep a run and its accounts, in the order the list had them."""
+        now = _now()
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO rpa_onboarding_queue_run "
+                "(id, state, scope_group_id, created_at, started_at) "
+                "VALUES (?, 'running', ?, ?, ?)",
+                (run_id, group_id, now, now),
+            )
+            self.connection.executemany(
+                "INSERT INTO rpa_onboarding_queue_row "
+                "(run_id, position, profile_id, email, state) VALUES (?, ?, ?, ?, 'queued')",
+                [
+                    (run_id, position, profile_id, email)
+                    for position, (profile_id, email) in enumerate(rows)
+                ],
+            )
+
+    def latest_run(self) -> dict[str, Any] | None:
+        """The newest run with its rows, or None when no queue was ever started."""
+        row = self.connection.execute(
+            "SELECT id, state, pause_reason, scope_group_id, owner_instance, heartbeat_at, "
+            "created_at, started_at, finished_at, last_error "
+            "FROM rpa_onboarding_queue_run ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        run = dict(row)
+        run["rows"] = self.rows(run["id"])
+        return run
+
+    def rows(self, run_id: str) -> list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in self.connection.execute(
+                "SELECT run_id, position, profile_id, email, state, reason, started_at, "
+                "finished_at FROM rpa_onboarding_queue_row WHERE run_id = ? ORDER BY position",
+                (run_id,),
+            )
+        ]
+
+    def set_run(self, run_id: str, **fields: Any) -> None:
+        """Change named columns of a run; the clock is set for finished or heartbeat."""
+        allowed = {
+            "state",
+            "pause_reason",
+            "owner_instance",
+            "heartbeat_at",
+            "started_at",
+            "finished_at",
+            "last_error",
+        }
+        chosen = {key: value for key, value in fields.items() if key in allowed}
+        if not chosen:
+            return
+        assignments = ", ".join(f"{key} = ?" for key in chosen)
+        with self.connection:
+            self.connection.execute(
+                f"UPDATE rpa_onboarding_queue_run SET {assignments} WHERE id = ?",
+                (*chosen.values(), run_id),
+            )
+
+    def set_row(self, run_id: str, position: int, **fields: Any) -> None:
+        allowed = {"state", "reason", "started_at", "finished_at"}
+        chosen = {key: value for key, value in fields.items() if key in allowed}
+        if not chosen:
+            return
+        assignments = ", ".join(f"{key} = ?" for key in chosen)
+        with self.connection:
+            self.connection.execute(
+                f"UPDATE rpa_onboarding_queue_row SET {assignments} "
+                "WHERE run_id = ? AND position = ?",
+                (*chosen.values(), run_id, position),
+            )
+
+    def next_queued(self, run_id: str) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            "SELECT run_id, position, profile_id, email, state FROM rpa_onboarding_queue_row "
+            "WHERE run_id = ? AND state = 'queued' ORDER BY position LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        return None if row is None else dict(row)
+
+    def running_row(self, run_id: str) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            "SELECT run_id, position, profile_id, email, state FROM rpa_onboarding_queue_row "
+            "WHERE run_id = ? AND state = 'running' ORDER BY position LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        return None if row is None else dict(row)

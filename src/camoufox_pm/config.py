@@ -82,9 +82,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _configured_admin_is_all_or_nothing(self):
         if (self.admin_username is None) != (self.admin_password is None):
-            raise ValueError(
-                "CPM_ADMIN_USERNAME and CPM_ADMIN_PASSWORD must be set together"
-            )
+            raise ValueError("CPM_ADMIN_USERNAME and CPM_ADMIN_PASSWORD must be set together")
         if self.admin_username is not None:
             self.admin_username = self.admin_username.strip()
             if not self.admin_username:

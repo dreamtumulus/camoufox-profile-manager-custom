@@ -139,6 +139,38 @@ class ScopeData(BaseModel):
     rows: list[ScopeRow]
 
 
+class AutoRowData(BaseModel):
+    """One row of the auto-onboarding queue, as the screen shows it."""
+
+    position: int
+    profile_id: str
+    email: str
+    #: queued / running / done / failed / timeout / interrupted / skipped.
+    state: str
+    reason: str | None = None
+
+
+class AutoRunData(BaseModel):
+    """The run itself: which group it came from and how it ended."""
+
+    id: str
+    state: str
+    pause_reason: str | None = None
+    scope_group_id: str = ""
+    created_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    last_error: str | None = None
+
+
+class AutoData(BaseModel):
+    #: idle / running / paused / done / cancelled.
+    state: str
+    pause_reason: str | None = None
+    run: AutoRunData | None = None
+    rows: list[AutoRowData] = Field(default_factory=list)
+
+
 class ScopeRequest(BaseModel):
     group: str = Field(..., min_length=1, max_length=120)
 

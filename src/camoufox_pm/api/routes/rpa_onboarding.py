@@ -40,6 +40,7 @@ from camoufox_pm.api.access import (
 )
 from camoufox_pm.api.dependencies import get_profile_manager, get_storage_manager
 from camoufox_pm.api.models.rpa_onboarding import (
+    AutoData,
     ConnectionData,
     ConnectionRequest,
     ConnectionSavedData,
@@ -61,11 +62,13 @@ from camoufox_pm.api.models.rpa_onboarding import (
     SystemsData,
 )
 from camoufox_pm.api.principal import Principal
+from camoufox_pm.core import onboarding_queue
 from camoufox_pm.core.app_settings import authentik_password, automation_enabled, human_level
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
 from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, watch
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
+from camoufox_pm.core.rpa_onboarding.targets import targets_for
 
 # A system's code as the platform's system management holds it to.
 SystemCode = Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
@@ -562,40 +565,8 @@ async def retry_row(profile_id: str):
 
 
 async def _targets(profile) -> list[watch.Target]:
-    """The systems to onboard this row to now, as the platform has them at this moment.
-
-    Ticked here, open on the platform, with everything they ask for filled in,
-    and not ones the account is on already. None at all when no connection is
-    saved or the platform cannot be read: the browser is opened all the same.
-    """
-    store = _store()
-    credentials = store.credentials()
-    if credentials is None:
-        return []
-    try:
-        found = await platform.read_systems(*credentials)
-    except platform.KeyRefused:
-        store.refused()
-        return []
-    except OnboardingError:
-        return []
-    picked, values = store.picked(), store.values()
-    on = store.onboarded().get(scope.account_of(profile.id, profile.email), set())
-    targets = []
-    for item in found:
-        params = platform.params_for(item, values.get(item["code"], {}))
-        if (
-            item["code"] in picked
-            and item["open"]
-            and item["code"] not in on
-            and params is not None
-        ):
-            targets.append(
-                watch.Target(
-                    item["code"], item["name"], item["version"], item["order_apply"], params
-                )
-            )
-    return targets
+    """The systems to onboard this row to now, as the platform has them at this moment."""
+    return await targets_for(get_profile_manager(), profile)
 
 
 @router.get(
@@ -631,3 +602,108 @@ async def read_progress():
             if allowed is None or profile_id in allowed
         }
     )
+
+
+@router.post(
+    "/rpa-onboarding/auto",
+    response_model=AutoData,
+    operation_id="start_rpa_auto_onboarding",
+    summary="Onboard the group's rows one after another.",
+    description=(
+        "Starts the auto-onboarding queue for the profiles of the chosen scope: one row "
+        "at a time, its own browser, human-like sign-in, then the authorize link and code. "
+        "A failed row is skipped; pausing takes effect between rows; stopping closes the "
+        "row that is running. Needs automation on (409 `rpa_automation_off`), a saved "
+        "connection the platform answers (409 `rpa_connection_missing`/`rpa_key_refused`/"
+        "`rpa_systems_unreadable`), no queue already running (409 `rpa_auto_busy`), and at "
+        "least one row (409 `rpa_no_rows`)."
+    ),
+)
+async def start_auto():
+    await require_onboarding()
+    manager = get_profile_manager()
+    store = _store()
+    if not automation_enabled(manager.storage):
+        raise OnboardingError("Automation is off", 409, "rpa_automation_off")
+    credentials = store.credentials()
+    if credentials is None:
+        raise OnboardingError("No connection is saved", 409, "rpa_connection_missing")
+    try:
+        await platform.read_systems(*credentials)
+    except platform.KeyRefused as exc:
+        raise OnboardingError("The platform refused the key", 409, "rpa_key_refused") from exc
+    except OnboardingError as exc:
+        raise OnboardingError(
+            "The systems could not be read", 409, "rpa_systems_unreadable"
+        ) from exc
+    groups = await scope.list_groups(manager, await visible_profile_ids())
+    data = await _scope(store, groups)
+    rows = [(row.profile_id, row.email) for row in data.rows]
+    try:
+        started = await onboarding_queue.of(manager).start(rows, data.group or "")
+    except onboarding_queue.QueueError as exc:
+        raise OnboardingError(str(exc), exc.status, exc.code) from exc
+    await record_audit("start_rpa_auto", None)
+    return AutoData(**started)
+
+
+@router.get(
+    "/rpa-onboarding/auto",
+    response_model=AutoData,
+    operation_id="read_rpa_auto_onboarding",
+    summary="How far the auto-onboarding queue has come.",
+    description=(
+        "The run, its rows and where each one is: `queued`, `running`, `done`, `failed`, "
+        "`timeout`, `interrupted` or `skipped`. A run that was going when the service "
+        "restarted is marked `interrupted` and continued from the next row."
+    ),
+)
+async def read_auto():
+    await require_onboarding()
+    return AutoData(**onboarding_queue.of(get_profile_manager()).status())
+
+
+@router.post(
+    "/rpa-onboarding/auto/pause",
+    response_model=AutoData,
+    operation_id="pause_rpa_auto_onboarding",
+    summary="Pause the auto-onboarding queue between rows.",
+)
+async def pause_auto():
+    await require_onboarding()
+    try:
+        paused = await onboarding_queue.of(get_profile_manager()).pause()
+    except onboarding_queue.QueueError as exc:
+        raise OnboardingError(str(exc), exc.status, exc.code) from exc
+    await record_audit("pause_rpa_auto", None)
+    return AutoData(**paused)
+
+
+@router.post(
+    "/rpa-onboarding/auto/resume",
+    response_model=AutoData,
+    operation_id="resume_rpa_auto_onboarding",
+    summary="Continue a paused auto-onboarding queue.",
+    description="Refused with 409 `rpa_automation_off` while automation is off.",
+)
+async def resume_auto():
+    await require_onboarding()
+    try:
+        resumed = await onboarding_queue.of(get_profile_manager()).resume()
+    except onboarding_queue.QueueError as exc:
+        raise OnboardingError(str(exc), exc.status, exc.code) from exc
+    await record_audit("resume_rpa_auto", None)
+    return AutoData(**resumed)
+
+
+@router.post(
+    "/rpa-onboarding/auto/stop",
+    response_model=AutoData,
+    operation_id="stop_rpa_auto_onboarding",
+    summary="Stop the auto-onboarding queue and close the row that is running.",
+)
+async def stop_auto():
+    await require_onboarding()
+    stopped = await onboarding_queue.of(get_profile_manager()).stop()
+    await record_audit("stop_rpa_auto", None)
+    return AutoData(**stopped)

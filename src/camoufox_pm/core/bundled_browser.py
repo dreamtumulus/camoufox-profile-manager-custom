@@ -181,7 +181,9 @@ def provision_bundled_browser() -> None:
                 if not target.exists():
                     temporary = target.parent / f".{target.name}.installing"
                     if temporary.exists():
-                        raise RuntimeError("A previous bundled-browser copy needs manual inspection")
+                        raise RuntimeError(
+                            "A previous bundled-browser copy needs manual inspection"
+                        )
                     target.parent.mkdir(parents=True, exist_ok=True)
                     browser_members = [
                         member for member in members if member.name.startswith(relative_name + "/")
@@ -190,7 +192,9 @@ def provision_bundled_browser() -> None:
                     (temporary / relative).rename(target)
                     shutil.rmtree(temporary)
                 if not (target / "version.json").is_file():
-                    raise RuntimeError("The existing Camoufox cache is incomplete; repair it in Settings")
+                    raise RuntimeError(
+                        "The existing Camoufox cache is incomplete; repair it in Settings"
+                    )
                 existing["active_version"] = relative_name
                 multiversion.save_config(existing)
                 multiversion.COMPAT_FLAG.touch()

@@ -39,7 +39,11 @@ class PipeRelay:
         max_connections: int = 256,
     ) -> None:
         parsed = urlsplit(server)
-        if parsed.scheme not in {"http", "https", "socks5"} or not parsed.hostname or not parsed.port:
+        if (
+            parsed.scheme not in {"http", "https", "socks5"}
+            or not parsed.hostname
+            or not parsed.port
+        ):
             raise ValueError("Proxy requires a scheme, host and port")
         self._host = parsed.hostname
         self._upstream_port = parsed.port

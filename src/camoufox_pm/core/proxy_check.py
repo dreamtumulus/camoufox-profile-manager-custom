@@ -413,9 +413,7 @@ async def resolve_exit_ip(
                 ) from None
         chained = {"connect": dial} if dial else {}
         if proxy and proxy.type == ProxyType.SOCKS4:
-            relay = SocksRelay(
-                f"socks4://{proxy.server}", negotiation_timeout=timeout, **chained
-            )
+            relay = SocksRelay(f"socks4://{proxy.server}", negotiation_timeout=timeout, **chained)
             stack.push_async_callback(relay.close)
             await relay.start()
             url = relay.browser_proxy["server"]
