@@ -923,7 +923,8 @@ PUT /api/v1/rpa-onboarding/scope    {"group": "<group id>"}: choose the group
       "name": "UK 18",
       "email": "user18@example.com",
       "exit_ip": "203.0.113.18",
-      "onboarded": ["iwz"]
+      "onboarded": ["iwz"],
+      "last_results": {"ccmax": "failed"}
     }
   ]
 }
@@ -936,6 +937,7 @@ PUT /api/v1/rpa-onboarding/scope    {"group": "<group id>"}: choose the group
 | `rows` | The group's profiles that have an address, newest first and not paginated. |
 | `exit_ip` | Where the profile's own proxy came out when last checked; `null` when it was never checked or the check failed. |
 | `onboarded` | The codes of the systems this profile's account is on. An account is told by profile and address together, without regard to case. |
+| `last_results` | The newest record's result for each system that has one: `done`, `failed`, `unknown`. A chosen system that is not in `onboarded` and whose last result is `failed` or `unknown` is what the row's Retry button is for. |
 
 A profile without an address, and one outside every group, is neither listed
 nor counted. Only profiles the caller may see count, so an operator is offered
@@ -1005,8 +1007,9 @@ row. The first is a call; the other two the server does by itself while the
 row's browser is open, as the person signs in and authorizes in it.
 
 ```http
-POST /api/v1/rpa-onboarding/rows/{profile_id}/open   step one: open the row's browser on claude.ai, and have it watched
-GET  /api/v1/rpa-onboarding/progress                 steps two and three: how far the watched rows have come
+POST /api/v1/rpa-onboarding/rows/{profile_id}/open    step one: open the row's browser on claude.ai, and have it watched
+POST /api/v1/rpa-onboarding/rows/{profile_id}/retry   after a failed result: load claude.ai/new, then take new orders
+GET  /api/v1/rpa-onboarding/progress                  steps two and three: how far the watched rows have come
 ```
 
 ### Step one: the row's browser on claude.ai
@@ -1042,6 +1045,46 @@ The caller needs the right to launch the profile.
 
 Each call that opened or showed the browser is recorded in the audit log as
 `open_rpa_row`.
+
+### Retry after a failed result
+
+```json
+{"profile_id": "p18", "browser": "launched", "url": "https://claude.ai/new", "systems": ["iwz"]}
+```
+
+For a row whose newest record says a chosen system failed or gave no clear
+result, this opens the row's own browser (or uses the one that is open) and
+has the page **it navigates** go to `https://claude.ai/new`. It waits for that
+page to load: the address is `/new`, `load` has completed, and the main input
+is there, within 120 seconds. If the page goes to `/login`, the person is
+given up to 10 minutes to sign in; the wait then continues on the same page.
+
+**Only this retry's own page counts.** A page the person typed `/new` into,
+another tab that happened to be there, a page that was already on `/new`
+without this navigation, a page that does not reach `/new` in time, and a
+sign-in that does not finish are not accepted. Nothing is asked of the
+platform before the page has loaded; a rejected page takes **no order and no
+link**.
+
+Once the page is accepted, a new order and the authorize link are taken for
+the systems whose last record was `failed` or `unknown` and which are still
+chosen, open and not onboarded. They are handed over as in step two, and the
+link is opened in a new tab; a successful result closes the browser as usual.
+The row's `last_results` says which systems are eligible; the answer's
+`systems` are the ones this call started.
+
+| Answer | Code | Meaning |
+| --- | --- | --- |
+| `409` | `rpa_retry_not_available` | No chosen system of the row has a `failed` or `unknown` last record. |
+| `409` | `rpa_retry_busy` | A round or another retry is under way for the row. |
+| `409` | `rpa_row_unavailable` | The profile is in no group, has no email address, or is gone. |
+| `409` | `rpa_browser_locked` | Another instance has the profile open. |
+| `500` | `rpa_browser_failed` | The browser did not start. |
+
+The call is recorded in the audit log as `retry_rpa_row`. The page work is a
+task: this answer comes at once, and `GET /rpa-onboarding/progress` says how
+it goes. A page that is not accepted ends as `failed` with
+`rpa_page_not_ready` or `rpa_login_timeout`; the row keeps its Retry button.
 
 ### Step two: from sign-in to onboarding, the authorize link
 
@@ -1136,6 +1179,8 @@ from when the link was handed out.
 | `state` | Meaning |
 | --- | --- |
 | `waiting` | The browser has not gone from the sign-in page to onboarding yet. |
+| `waiting_page` | A retry is waiting for its own `claude.ai/new` to load. |
+| `waiting_login` | A retry was sent to `/login`; the person is signing in, for up to 10 minutes. |
 | `applying` | An order number is being asked for. |
 | `fetching` | The authorize link is being asked for. |
 | `queued` | Another order is ahead on the platform; it is asked again every 5 seconds. |
@@ -1156,6 +1201,8 @@ from when the link was handed out.
 | `rpa_unavailable`, `rpa_response_invalid` | The platform could not be reached, or did not answer like itself. |
 | `rpa_connection_missing` | The connection was removed meanwhile. |
 | `rpa_order_settled` | The platform says the order already has its final result. |
+| `rpa_page_not_ready` | A retry's page did not reach `claude.ai/new` and load in time; no order was taken. |
+| `rpa_login_timeout` | A retry went to `/login` and the person did not finish signing in within 10 minutes; no order was taken. |
 | `rpa_link_invalid` | What the platform handed out is not an HTTPS address; it is not opened. |
 | `rpa_browser_gone` | The browser was closed before the link could be opened. |
 

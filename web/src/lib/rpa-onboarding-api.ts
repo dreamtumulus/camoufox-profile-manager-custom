@@ -89,6 +89,14 @@ export const rpaOnboardingAPI = {
     apiRequest<{ profile_id: string; browser: 'launched' | 'already_running'; url: string; systems: string[] }>(
       `${PREFIX}/rows/${encodeURIComponent(profileId)}/open`, { method: 'POST' }),
   /**
+   * After a failed result: open the row's own browser, have it load
+   * claude.ai/new, then take a new order and link for the failed systems.
+   * Answers once the page work has started; progress says how it goes.
+   */
+  retryRow: (profileId: string) =>
+    apiRequest<{ profile_id: string; browser: 'launched' | 'already_running'; url: string; systems: string[] }>(
+      `${PREFIX}/rows/${encodeURIComponent(profileId)}/retry`, { method: 'POST' }),
+  /**
    * How far the rows being onboarded have come: step two, in which a row's
    * browser going from the sign-in page to onboarding has an authorize link
    * opened for each system.

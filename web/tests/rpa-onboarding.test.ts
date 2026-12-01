@@ -195,7 +195,7 @@ test('the Firefox button says what a press would do, and waits while the browser
 })
 
 test('a row says how far it has come with a system, and why it stopped', () => {
-  assert.deepEqual(Object.keys(PROGRESS), ['waiting', 'applying', 'fetching', 'queued', 'opened', 'awaiting_copy', 'submitting', 'onboarded', 'unknown'])
+  assert.deepEqual(Object.keys(PROGRESS), ['waiting', 'waiting_page', 'waiting_login', 'applying', 'fetching', 'queued', 'opened', 'awaiting_copy', 'submitting', 'onboarded', 'unknown'])
   // An account created reads as one that was onboarded all along; one to be verified is a warning, not an error.
   assert.equal(PROGRESS.onboarded.text, 'Already onboarded')
   assert.deepEqual(PROGRESS.unknown, { text: RESULTS.unknown.text, tone: 'warn' })
@@ -208,6 +208,8 @@ test('a row says how far it has come with a system, and why it stopped', () => {
   // The platform's own words are shown as given; this app's are translated.
   assert.deepEqual(failureSaid({ reason: 'rpa_platform_refused', message: 'SESSION_NOT_READY: 会话未启动' }), { text: 'SESSION_NOT_READY: 会话未启动', own: false })
   assert.deepEqual(failureSaid({ reason: 'rpa_queue_timeout', message: null }), { text: 'Still queued after 10 minutes.', own: true })
+  assert.deepEqual(failureSaid({ reason: 'rpa_page_not_ready', message: null }), { text: 'The page did not load claude.ai/new.', own: true })
+  assert.deepEqual(failureSaid({ reason: 'rpa_login_timeout', message: null }), { text: 'Sign-in did not finish in 10 minutes.', own: true })
   assert.deepEqual(failureSaid({ reason: 'rpa_platform_refused', message: null }), { text: 'The authorize link was not opened.', own: true })
   assert.deepEqual(failureSaid({ reason: 'something_new', message: null }), { text: 'The authorize link was not opened.', own: true })
 })
@@ -217,7 +219,7 @@ test('progress is asked for only while something is on its way', () => {
   assert.equal(progressMoving({}), false)
   for (const state of ['onboarded', 'unknown', 'failed'] as const) assert.equal(progressMoving({ p1: { iwz: at(state) }, p2: { iwz: at('failed') } }), false, state)
   // A link that is open is on its way too: its code is still to be handed over.
-  for (const state of ['waiting', 'applying', 'fetching', 'queued', 'opened', 'awaiting_copy', 'submitting'] as const) assert.equal(progressMoving({ p1: { iwz: at('onboarded'), crm: at(state) } }), true, state)
+  for (const state of ['waiting', 'waiting_page', 'waiting_login', 'applying', 'fetching', 'queued', 'opened', 'awaiting_copy', 'submitting'] as const) assert.equal(progressMoving({ p1: { iwz: at('onboarded'), crm: at(state) } }), true, state)
 })
 
 test('every message this page takes from its rules is in every catalog', () => {

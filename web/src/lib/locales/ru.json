@@ -1869,5 +1869,12 @@
   "Submitting the code…": "Отправка кода…",
   "The page shows no code for this link.": "На странице нет кода для этой ссылки.",
   "The account was not created.": "Аккаунт не был создан.",
-  "Reason": "Причина"
+  "Reason": "Причина",
+  "Retrying…": "Повторная попытка…",
+  "Will retry: {systems}": "Повторить для: {systems}",
+  "Could not retry": "Не удалось повторить",
+  "Waiting for claude.ai/new to load…": "Ожидание загрузки claude.ai/new…",
+  "Waiting for you to sign in (up to 10 minutes)…": "Ожидание входа (до 10 минут)…",
+  "The page did not load claude.ai/new.": "Страница claude.ai/new не загрузилась.",
+  "Sign-in did not finish in 10 minutes.": "Вход не завершился за 10 минут."
 }

@@ -315,6 +315,28 @@ class RpaStore:
             )
         return found
 
+    def latest_results(self, profile_ids: list[str]) -> dict[str, dict[str, str]]:
+        """The newest record's result for each system of these profiles.
+
+        A row whose account has not been tried has no entry. The result is the
+        one a retry is offered after: "failed" or "unknown" while the system is
+        still not onboarded.
+        """
+        if not profile_ids:
+            return {}
+        rows = self.connection.execute(
+            "SELECT record.profile_id, record.system, record.result "
+            "FROM rpa_onboarding_record AS record "
+            "JOIN (SELECT profile_id, system, MAX(id) AS id FROM rpa_onboarding_record "
+            "WHERE profile_id IN (SELECT value FROM json_each(?)) "
+            "GROUP BY profile_id, system) AS newest ON record.id = newest.id",
+            (json.dumps(sorted(set(profile_ids))),),
+        )
+        found: dict[str, dict[str, str]] = {}
+        for row in rows:
+            found.setdefault(str(row["profile_id"]), {})[str(row["system"])] = str(row["result"])
+        return found
+
     def record_onboarded(
         self, profile_id: str, email: str, system: str, order_no: str | None = None
     ) -> None:

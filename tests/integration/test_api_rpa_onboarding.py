@@ -557,6 +557,7 @@ async def test_every_group_with_an_address_is_offered_and_one_is_listed(client, 
             "email": "user18@example.com",
             "exit_ip": None,
             "onboarded": [],
+            "last_results": {},
         },
         {
             "profile_id": first["id"],
@@ -564,6 +565,7 @@ async def test_every_group_with_an_address_is_offered_and_one_is_listed(client, 
             "email": "User17@Example.com",
             "exit_ip": "203.0.113.17",
             "onboarded": [],
+            "last_results": {},
         },
     ]
 
@@ -996,6 +998,8 @@ class Tab:
         self.listening = False
         self.presses = 0
         self.pressed = asyncio.Event()
+        # What the app's goto lands on; None means the address it was given.
+        self.goto_to: str | None = None
 
     def is_closed(self):
         return self.closed
@@ -1008,7 +1012,13 @@ class Tab:
 
     async def goto(self, url, **_options):
         self.went.append(url)
-        self.moves(url)
+        self.moves(self.goto_to or url)
+
+    async def wait_for_load_state(self, *_args, **_kwargs):
+        return None
+
+    async def wait_for_selector(self, *_args, **_kwargs):
+        return None
 
     def moves(self, url):
         """Its address changes, by the page's own doing or the person's."""
@@ -1651,6 +1661,50 @@ async def test_a_code_the_platform_refuses_leaves_the_tab_and_writes_no_record(
     tab.press()
     await onboarded(client, profile)
     assert all(each.closed for each in row_browser.tabs)
+
+
+async def test_a_failed_row_can_retry_after_its_own_new_page_loads(
+    client, remote, row_browser, fast
+):
+    await ready(client)
+    profile = await a_row(client)
+    record(profile, result="failed", order="IWZ-ACC-20261130-000001")
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["systems"] == ["iwz"]
+    assert response.json()["url"] == "https://claude.ai/new"
+    # It is the app's page that goes to /new, before an order is asked for.
+    assert row_browser.tabs[0].went == ["https://claude.ai/new"]
+    await settled(client, profile, "opened")
+    assert len(remote.orders) == 1
+    assert audited("retry_rpa_row") == [("retry_rpa_row", profile["id"])]
+
+
+async def test_a_retry_that_does_not_load_new_takes_no_order(client, remote, row_browser, fast):
+    await ready(client)
+    profile = await a_row(client)
+    record(profile, result="failed", order="IWZ-ACC-20261130-000001")
+    row_browser.tabs[0].goto_to = "https://claude.ai/other"
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
+
+    assert response.status_code == 200, response.text
+    said = await settled(client, profile, "failed")
+    assert said["reason"] == "rpa_page_not_ready"
+    assert remote.orders == {}
+
+
+async def test_a_retry_without_a_failed_record_is_refused(client, remote, row_browser, fast):
+    await ready(client)
+    profile = await a_row(client)
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_retry_not_available"
+    assert row_browser.started == []
 
 
 # --- who may ---------------------------------------------------------------------

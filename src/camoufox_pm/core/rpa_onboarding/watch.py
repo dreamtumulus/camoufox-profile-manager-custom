@@ -57,6 +57,14 @@ CALLBACK = (
 #: While the platform says another order is ahead: how often to ask again, and for how long.
 RETRY_EVERY = 5.0
 QUEUE_FOR = 600.0
+#: A retry waits for the row's own signed-in home page before it asks for an order.
+NEW_PATH = "/new"
+NEW_URL = f"https://{SITE}{NEW_PATH}"
+#: The page's main input: what is there once it has really loaded.
+NEW_READY = "div[contenteditable='true'], textarea, [role='textbox']"
+#: How long /new may take to load, and how long a sign-in may take first.
+PAGE_LOAD_MS = 120_000
+LOGIN_WAIT_MS = 600_000
 
 # Run in the watched tab, apart from the page's own scripts, which see none of
 # it. LISTEN counts presses of the button that reads "Copy code"; it listens on
@@ -79,6 +87,8 @@ COPY_POLL_MS = 200
 
 State = Literal[
     "waiting",
+    "waiting_page",
+    "waiting_login",
     "applying",
     "fetching",
     "queued",
@@ -142,6 +152,18 @@ def place(url: str) -> Literal["login", "onboarding"] | None:
     return "onboarding" if at(url, SITE, ONBOARDING) else None
 
 
+def at_new(url: str) -> bool:
+    """Whether an address is the signed-in home page a retry waits for."""
+    try:
+        parts = urlsplit(url)
+        named = parts.hostname or ""
+    except ValueError:
+        return False
+    if parts.scheme != "https" or (named[4:] if named.startswith("www.") else named) != SITE:
+        return False
+    return parts.path.rstrip("/") == NEW_PATH
+
+
 def state_of(link: str) -> str | None:
     """The `state` an authorize link carries: what its code will end with."""
     try:
@@ -194,6 +216,8 @@ class Watch:
     name: str = ""
     progress: dict[str, Progress] = field(default_factory=dict)
     round: asyncio.Task[None] | None = None
+    #: The page work of a retry, before its round begins.
+    retry_task: asyncio.Task[None] | None = None
     #: The tab of each system's current link. A later link takes an earlier one's place.
     links: dict[str, LinkTab] = field(default_factory=dict)
     # The tabs that have been on the sign-in page and not yet come to onboarding.
@@ -311,6 +335,8 @@ class Onboarding:
         # A round that closes the browser itself is not cancelled under its own feet.
         if watching.round is not None and watching.round is not asyncio.current_task():
             watching.round.cancel()
+        if watching.retry_task is not None and watching.retry_task is not asyncio.current_task():
+            watching.retry_task.cancel()
         watching.unlink()
 
     def progress(self) -> dict[str, dict[str, Progress]]:
@@ -347,6 +373,82 @@ class Onboarding:
 
     def _begin(self, watching: Watch, targets: list[Target]) -> None:
         watching.round = asyncio.get_running_loop().create_task(self._round(watching, targets))
+
+    # --- retry after a failed result: the page, then a new order and link ---------
+
+    def retry_now(self, watching: Watch) -> bool:
+        """Start a retry that waits for the row's own claude.ai/new, then takes new orders.
+
+        The page work is a task, so the caller can answer at once and the page
+        watches the progress. False when a round or another retry is already
+        under way.
+        """
+        if self.watches.get(watching.profile_id) is not watching:
+            return False
+        if watching.running() or (
+            watching.retry_task is not None and not watching.retry_task.done()
+        ):
+            return False
+        for progress in watching.progress.values():
+            progress.state, progress.reason, progress.message = "waiting_page", None, None
+        watching.retry_task = asyncio.get_running_loop().create_task(self._retry(watching))
+        return True
+
+    async def _retry(self, watching: Watch) -> None:
+        """Wait for this retry's own /new page, then take the new orders and links.
+
+        The page is the one this call navigates, not any tab that happens to be
+        on /new: a manual visit, another tab, a page that was already there, or
+        one that does not reach /new in time is not accepted. Nothing is asked
+        of the platform before the page has loaded.
+        """
+        targets = list(watching.targets)
+        try:
+            context = watching.context
+            pages = list(getattr(context, "pages", []))
+            page = pages[0] if pages else await context.new_page()
+            try:
+                await page.goto(NEW_URL, wait_until="load", timeout=PAGE_LOAD_MS)
+            except Exception:  # noqa: BLE001 - the address may still be usable
+                current = str(getattr(page, "url", ""))
+                if not at_new(current) and place(current) != "login":
+                    raise OnboardingError(
+                        "claude.ai/new did not load", 502, "rpa_page_not_ready"
+                    ) from None
+            if not at_new(str(getattr(page, "url", ""))):
+                if place(str(getattr(page, "url", ""))) != "login":
+                    raise OnboardingError("claude.ai/new did not load", 502, "rpa_page_not_ready")
+                self._retry_state(watching, "waiting_login")
+                try:
+                    # Signed out: the person signs in, then this page comes back to /new.
+                    await page.wait_for_url(f"**{NEW_PATH}", timeout=LOGIN_WAIT_MS)
+                except Exception:  # noqa: BLE001 - the wait timed out or the page went away
+                    raise OnboardingError(
+                        "Sign-in did not finish", 504, "rpa_login_timeout"
+                    ) from None
+            await page.wait_for_load_state("load", timeout=PAGE_LOAD_MS)
+            await page.wait_for_selector(NEW_READY, timeout=PAGE_LOAD_MS)
+            if not at_new(str(getattr(page, "url", ""))):
+                raise OnboardingError("claude.ai/new did not load", 502, "rpa_page_not_ready")
+            self._begin(watching, targets)
+        except asyncio.CancelledError:
+            raise
+        except OnboardingError as exc:
+            self._retry_failed(watching, exc.code, _said(exc))
+        except Exception as exc:  # noqa: BLE001 - the type only; a page may quote things
+            logger.warning(
+                f"Retry page failed for profile {watching.profile_id}: {type(exc).__name__}"
+            )
+            self._retry_failed(watching, "rpa_page_not_ready", None)
+
+    def _retry_state(self, watching: Watch, state: State) -> None:
+        for progress in watching.progress.values():
+            progress.state, progress.reason, progress.message = state, None, None
+
+    def _retry_failed(self, watching: Watch, code: str, message: str | None) -> None:
+        for progress in watching.progress.values():
+            progress.state, progress.reason, progress.message = "failed", code, message
+        logger.info(f"Retry not started for profile {watching.profile_id}: {code}")
 
     async def _round(self, watching: Watch, targets: list[Target]) -> None:
         for target in targets:

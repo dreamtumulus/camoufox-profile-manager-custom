@@ -1278,6 +1278,107 @@ async def test_there_is_one_for_an_installation_and_it_stops_with_the_applicatio
     assert onboarding.watches == {} and watching.round.done()
 
 
+class RetryPage(Tab):
+    """The row's page as a retry drives it: where the app sends it, and what it waits on."""
+
+    def __init__(self, url="about:blank", goto_to=watch.NEW_URL, after_login=watch.NEW_URL):
+        super().__init__(url)
+        self.goto_to, self.after_login = goto_to, after_login
+        self.goto_calls: list[str] = []
+        self.wait_urls: list[str] = []
+        self.selector_waits = 0
+        self.login_gate: asyncio.Event | None = None
+
+    async def goto(self, url, **_options):
+        self.goto_calls.append(url)
+        self.go(self.goto_to)
+
+    async def wait_for_url(self, pattern, **_options):
+        self.wait_urls.append(pattern)
+        if self.login_gate is not None:
+            await self.login_gate.wait()
+        self.go(self.after_login)
+
+    async def wait_for_load_state(self, *_args, **_kwargs):
+        return None
+
+    async def wait_for_selector(self, *_args, **_kwargs):
+        self.selector_waits += 1
+
+
+async def retrying(onboarding, manager, page) -> watch.Watch:
+    context = Context(page)
+    manager.browser_sessions.run("p18", context)
+    watching = onboarding.watch("p18", "user18@example.com", [GATEWAY], OPERATOR)
+    assert watching is not None
+    assert onboarding.retry_now(watching) is True
+    return watching
+
+
+async def test_a_retry_waits_for_its_own_new_page_then_takes_orders(onboarding, manager, remote):
+    page = RetryPage()
+    watching = await retrying(onboarding, manager, page)
+
+    # The attempt starts in memory before the page has been opened.
+    assert states(watching) == {"iwz": "waiting_page"}
+    await watching.retry_task
+    await done(watching)
+
+    assert page.goto_calls == [watch.NEW_URL]
+    assert page.selector_waits == 1
+    assert len(remote.orders) == 1
+    assert states(watching) == {"iwz": "opened"}
+
+
+async def test_a_retry_does_not_take_another_tab_already_on_new(onboarding, manager, remote):
+    page = RetryPage(goto_to="https://claude.ai/other")
+    context = Context(page, Tab(watch.NEW_URL))
+    manager.browser_sessions.run("p18", context)
+    watching = onboarding.watch("p18", "user18@example.com", [GATEWAY], OPERATOR)
+    assert watching is not None and onboarding.retry_now(watching) is True
+
+    await watching.retry_task
+
+    assert remote.orders == {}
+    assert (states(watching), watching.progress["iwz"].reason) == (
+        {"iwz": "failed"},
+        "rpa_page_not_ready",
+    )
+
+
+async def test_a_retry_waits_for_sign_in_then_takes_orders(onboarding, manager, remote):
+    page = RetryPage(goto_to="https://claude.ai/login")
+    page.login_gate = asyncio.Event()
+    watching = await retrying(onboarding, manager, page)
+    await asyncio.sleep(0.01)
+
+    assert states(watching) == {"iwz": "waiting_login"}
+    assert page.wait_urls == ["**/new"]
+    page.login_gate.set()
+
+    await watching.retry_task
+    await done(watching)
+    assert states(watching) == {"iwz": "opened"}
+    assert len(remote.orders) == 1
+
+
+async def test_a_retry_that_never_signs_in_is_failed_without_an_order(onboarding, manager, remote):
+    page = RetryPage(goto_to="https://claude.ai/login")
+
+    async def timeout(*_args, **_kwargs):
+        raise asyncio.TimeoutError
+
+    page.wait_for_url = timeout
+    watching = await retrying(onboarding, manager, page)
+    await watching.retry_task
+
+    assert remote.orders == {}
+    assert (states(watching), watching.progress["iwz"].reason) == (
+        {"iwz": "failed"},
+        "rpa_login_timeout",
+    )
+
+
 def test_a_link_tab_passing_sign_in_does_not_start_a_round():
     """The auth link's own tab may go through /login; that is not a new passage."""
 

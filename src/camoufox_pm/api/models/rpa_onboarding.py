@@ -127,6 +127,9 @@ class ScopeRow(BaseModel):
     exit_ip: str | None = None
     #: The codes of the systems this profile's account is on already.
     onboarded: list[str]
+    #: The newest result for each system that has a record; "failed" or
+    #: "unknown" with the system not onboarded is what a retry is offered for.
+    last_results: dict[str, Literal["done", "failed", "unknown"]] = Field(default_factory=dict)
 
 
 class ScopeData(BaseModel):
@@ -184,13 +187,17 @@ class RowOpenData(BaseModel):
 
 
 class SystemProgress(BaseModel):
-    #: "waiting" for the browser to go from sign-in to onboarding; "applying"
+    #: "waiting" for the browser to go from sign-in to onboarding;
+    #: "waiting_page"/"waiting_login" while a retry loads its own
+    #: claude.ai/new (or waits for sign-in first); "applying"
     #: for an order number; "fetching" the link; "queued" behind another order;
     #: "opened" once the link is open in a tab; "awaiting_copy" once that tab
     #: shows the code and its Copy code button is waited for; "submitting" the
     #: code; then "onboarded", "unknown" for a result to be verified, or "failed".
     state: Literal[
         "waiting",
+        "waiting_page",
+        "waiting_login",
         "applying",
         "fetching",
         "queued",

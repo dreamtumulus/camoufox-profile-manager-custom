@@ -833,6 +833,16 @@ async def test_records_made_before_their_reason_was_kept_are_carried_over(tmp_pa
     connection.close()
 
 
+def test_latest_results_keep_the_newest_record_for_each_system(store):
+    store.add_record("p18", "UK 18", "u@example.com", "iwz", "ClaudeGateway", "failed", "IWZ-1")
+    store.add_record("p18", "UK 18", "u@example.com", "iwz", "ClaudeGateway", "done", "IWZ-2")
+    store.add_record("p18", "UK 18", "u@example.com", "ccmax", "S1", "unknown", "CCMAX-1")
+
+    assert store.latest_results(["p18"]) == {"p18": {"iwz": "done", "ccmax": "unknown"}}
+    assert store.latest_results(["p99"]) == {}
+    assert store.latest_results([]) == {}
+
+
 def test_a_record_keeps_the_platforms_reason(store):
     store.add_record(
         "p18",

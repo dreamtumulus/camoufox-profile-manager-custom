@@ -238,6 +238,16 @@ class RpaOnboardingUI(DesktopUI):
             self.progress[profile] = {code: known.get(code, at("waiting")) for code in sorted(self.picked)}
             return route.fulfill(json={"profile_id": profile, "browser": "already_running" if was else "launched",
                                        "url": "https://claude.ai", "systems": sorted(self.picked)})
+        if path.startswith(f"{OPEN_ROW}/") and path.endswith("/retry") and request.method == "POST":
+            profile = path.split("/")[3]
+            if self.launch_problem:
+                status, code, message = self.launch_problem
+                return route.fulfill(status=status, json={"error": {"code": code, "message": message}})
+            was = profile in self.running
+            self.running.add(profile)
+            self.progress[profile] = {code: at("waiting_page") for code in sorted(self.picked)}
+            return route.fulfill(json={"profile_id": profile, "browser": "already_running" if was else "launched",
+                                       "url": "https://claude.ai/new", "systems": sorted(self.picked)})
         if path == PROGRESS and request.method == "GET":
             return route.fulfill(json={"rows": self.progress})
         if path == SCOPE and request.method == "GET":
@@ -930,6 +940,22 @@ class RpaOnboardingUI(DesktopUI):
         self.system("oneday").get_by_label("Exit node").select_option("worker-01")
         expect(self.onboard("017")).to_have_attribute("title", "Will onboard to: ClaudeGateway, 1DayAPI")
         expect(self.onboard("019")).to_have_attribute("title", "Will onboard to: 1DayAPI")
+
+    def test_a_failed_row_offers_retry_and_it_waits_for_new(self):
+        self.rows["de9"][1]["last_results"] = {"iwz": "failed"}
+        self.open()
+        button = self.row("018").get_by_role("button")
+        expect(button).to_have_text("Retry")
+        with self.page.expect_response(lambda response: response.url.endswith("/retry")):
+            button.click()
+        self.assertIn(("POST", f"{OPEN_ROW}/sample-018/retry"), self.asked())
+        expect(self.state_of("018")).to_have_text("Waiting for claude.ai/new to load…", timeout=6000)
+        expect(button).to_be_disabled()
+        # The page never loaded: the row says so, and the button is Retry again.
+        self.progress = {"sample-018": {"iwz": at("failed", "rpa_page_not_ready")}}
+        expect(self.state_of("018")).to_have_text("The page did not load claude.ai/new.", timeout=6000)
+        expect(button).to_be_enabled()
+        expect(button).to_have_text("Retry")
 
     def test_onboard_opens_the_rows_browser_and_its_button_waits_meanwhile(self):
         self.open()

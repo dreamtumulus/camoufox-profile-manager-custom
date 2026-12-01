@@ -57,7 +57,7 @@ export function ScopeTable({
   /** How far the rows whose browser is watched have come with each system. */
   progress: RowsProgress
   onGroup: (group: string) => void
-  onOnboard: (row: ScopeRow, systems: RpaSystem[]) => void
+  onOnboard: (row: ScopeRow, systems: RpaSystem[], retry: boolean) => void
 }) {
   const { t } = useI18n()
   const none = groups.length === 0
@@ -107,11 +107,23 @@ export function ScopeTable({
           )}
           {rows.map(row => {
             const action = rowAction(row, connection, chosen, values, unread)
-            const busy = opening.has(row.profile_id)
+            const rowProgress = Object.values(progress[row.profile_id] ?? {})
+            const retrying = action.enabled && action.retry && rowProgress.some(
+              item => item.state !== 'onboarded' && item.state !== 'unknown' && item.state !== 'failed'
+            )
+            const busy = opening.has(row.profile_id) || retrying
+            const retryNamed = action.enabled
+              ? action.systems.filter(system => {
+                  const last = row.last_results?.[system.code]
+                  return last === 'failed' || last === 'unknown'
+                })
+              : []
             const why = busy
-              ? t('Opening this profile’s browser')
+              ? t(retrying ? 'Retrying…' : 'Opening this profile’s browser')
               : action.enabled
-              ? t('Will onboard to: {systems}', { systems: action.systems.map(system => system.name).join(', ') })
+              ? action.retry
+                ? t('Will retry: {systems}', { systems: retryNamed.map(system => system.name).join(', ') })
+                : t('Will onboard to: {systems}', { systems: action.systems.map(system => system.name).join(', ') })
               : action.reason === 'params_missing'
                 ? t('Fill in the parameters of {system} first', { system: action.system.name })
                 : t(ROW_REASONS[action.reason])
@@ -141,9 +153,9 @@ export function ScopeTable({
                     title={why}
                     disabled={!action.enabled || busy}
                     data-opening={busy || undefined}
-                    onClick={() => action.enabled && !busy && onOnboard(row, action.systems)}
+                    onClick={() => action.enabled && !busy && onOnboard(row, action.systems, action.retry)}
                   >
-                    {busy ? t('Opening…') : t('Onboard')}
+                    {busy ? t(retrying ? 'Retrying…' : 'Opening…') : action.enabled && action.retry ? t('Retry') : t('Onboard')}
                   </button>
                 </td>
               </tr>

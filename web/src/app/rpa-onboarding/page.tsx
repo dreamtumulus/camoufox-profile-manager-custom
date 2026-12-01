@@ -220,17 +220,18 @@ export default function RpaOnboardingPage() {
     }
   }
 
-  /** Onboarding, step one: open the row's own browser on claude.ai. */
-  async function onboard(profileId: string) {
+  /** Onboarding, step one, or a retry of the systems that failed. */
+  async function onboard(profileId: string, retry = false) {
     if (opening.has(profileId)) return
     setOpening(current => new Set(current).add(profileId))
     try {
-      await rpaOnboardingAPI.openRow(profileId)
+      if (retry) await rpaOnboardingAPI.retryRow(profileId)
+      else await rpaOnboardingAPI.openRow(profileId)
       // The browser is watched from now on: show where the row stands at once.
       await readProgress()
     } catch (err) {
       // What stood in the way is the launch's own sentence, as on the profiles page.
-      toast('error', t('Could not launch browser'), err instanceof Error ? t(err.message) : String(err))
+      toast('error', t(retry ? 'Could not retry' : 'Could not launch browser'), err instanceof Error ? t(err.message) : String(err))
     } finally {
       setOpening(current => {
         const next = new Set(current)
@@ -387,7 +388,7 @@ export default function RpaOnboardingPage() {
           opening={opening}
           progress={progress}
           onGroup={choose}
-          onOnboard={row => onboard(row.profile_id)}
+          onOnboard={(row, _systems, retry) => onboard(row.profile_id, retry)}
         />
       </section>
 

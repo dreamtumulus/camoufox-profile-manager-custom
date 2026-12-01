@@ -1467,3 +1467,38 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 - ClaudeGateway 的失败/未知分支：这次它成功了；这两种由单元和接口测试覆盖，没有在真实平台上强制制造。
 - 链接过期、手动关浏览器、应用重启：还没有在真实链路上走。自动关浏览器这次已经走到。
 - Windows、Linux、打包后的安装版。
+
+### 11.8 失败后重试：先等本次重试的 claude.ai/new 加载（2026-12-01，已实现）
+
+#### 做了什么
+
+- **失败/未知后按钮变「重试」。** 范围每行多 `last_results`（每个系统最新一条记录的结果）；有选中系统最新为 `failed` / `unknown`、且仍未上号时，行上的「上号」变成「重试」。没有失败记录仍是「上号」，首次流程不变。
+- **失败后仍然关闭浏览器。** 成功/失败/未知三种结果后都关整个浏览器；重试时再打开，不长期占资源。
+- **`POST /rows/{id}/retry`。** 从最新记录找出失败/未知且仍未上号的系统；打开（或复用）这一行的浏览器，由应用自己把页面导航/刷新到 `https://claude.ai/new`；等**这一次重试的页面**加载好：URL 到 `/new`、`load` 完成、主输入框可见，最多 120 秒；如果被跳到 `/login`，等你登录最多 10 分钟，登录后再等 `/new` 120 秒。符合要求后才申请新单号、取新链接；旧单保留。
+- **手动输入 `/new` 不算。** 没有全局 `/new` 监听；等待只在 retry attempt 里。必须是点了「重试」、是这个 attempt 的页面、由应用自己导航/刷新、在本次加载之后完成；别的标签页、页面早就停在 `/new`、跳到登录/超时都不取单。
+- **没加载好不取单。** 失败写 `rpa_page_not_ready` / `rpa_login_timeout`，行上仍是「重试」；不浪费单号和 3 分钟链接。
+- **接口立即返回，进度看 `/progress`。** 重试的页面等待是后台任务；进度新增 `waiting_page`、`waiting_login`；页面在等待/登录期间按钮显示「正在重试…」并禁用。
+
+#### 和 11.7 不同的地方
+
+- 11.7 说失败后浏览器保留（没取到链接的）或关（平台已给结果的）；现在**重试按钮适用的是平台已给 `failed` / `unknown` 结果、浏览器已关的行**。连链接都没取到的失败仍走原来的 `open` 重试路径，不在这个按钮里。
+- 这次没有改「成功/失败/未知后关浏览器」；只加了一条明确的重试入口和 `/new` 加载门槛。
+
+#### 文件
+
+| 位置 | 内容 |
+| --- | --- |
+| `src/camoufox_pm/core/rpa_onboarding/store.py` | `latest_results()`：每个系统最新一条结果 |
+| `src/camoufox_pm/api/models/rpa_onboarding.py` | `ScopeRow.last_results`；进度加 `waiting_page` / `waiting_login` |
+| `src/camoufox_pm/api/routes/rpa_onboarding.py` | `scope` 带 `last_results`；`_launch_row`；`POST /rows/{id}/retry` |
+| `src/camoufox_pm/core/rpa_onboarding/watch.py` | `retry_now()`、`_retry()`、`at_new()`、`NEW_URL`、页面加载/登录等待 |
+| `web/src/lib/rpa-onboarding.ts`、`rpa-onboarding-api.ts`、`scope-table.tsx`、`page.tsx`、两份文案 | 「重试」按钮、`retryRow`、`waiting_page` / `waiting_login`、失败文案 |
+| `tests/unit/test_rpa_onboarding.py`、`test_rpa_watch.py`、`tests/integration/test_api_rpa_onboarding.py`、`web/tests/rpa-onboarding.test.ts`、`web/tests/rpa_onboarding_ui.py` | 最新结果、重试页面/登录等待/没加载好不取单、接口 409/成功、按钮与进度 |
+| `docs/api.md` | 重试接口、`last_results`、进度状态与原因 |
+
+#### 验证
+
+- 后端 RPA 相关 **354 项**通过（单元与接口）。
+- 前端 `tsc`、`eslint`、单测 **97 项**通过；页面测试含「失败行显示重试、点重试后等待 /new、没加载好不取单」。
+- 应用重启后，真实页面这一行显示「重试」；点击后进度 `waiting_page → applying → fetching → opened`，新单号 `ODAY-ACC-20261201-000005`，新授权链接已在浏览器新标签页打开。`/new` 加载门槛和「新单号 + 新链接」在真实链路走通；授权/回填/平台结果由原有第三步完成，当前等待在打开的浏览器里授权。
+- 真实「团队已改对 → 重试 → 上号成功」还差最后的授权；如果这次仍报团队不对，改组织后再点重试。

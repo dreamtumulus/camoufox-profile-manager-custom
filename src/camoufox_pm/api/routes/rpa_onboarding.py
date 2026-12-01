@@ -15,8 +15,10 @@ Onboarding a row is built a step at a time. Its first step opens the row's own
 browser, as Run on the profiles page opens it, on claude.ai. Its second watches
 that browser: when a tab goes from the sign-in page to onboarding, an order
 number and the authorize link are asked of the platform for each chosen
-system, and the link is opened in a new tab. The steps after that are not
-built, so the records, which are read here, are still to be written.
+system, and the link is opened in a new tab. The third hands the code back and
+writes a record. A failed or unknown result can be retried after the page the
+retry itself opens has loaded `claude.ai/new`; a manual visit to that address
+does not start it.
 
 The page also opens and closes a browser for casual use: the bundled one, as
 this computer is, on the system's own proxy settings, with nothing kept. It
@@ -251,6 +253,9 @@ async def _scope(store: RpaStore, groups: list[dict]) -> ScopeData:
         if chosen
         else []
     )
+    latest = store.latest_results([row["profile_id"] for row in rows]) if rows else {}
+    for row in rows:
+        row["last_results"] = latest.get(row["profile_id"], {})
     return ScopeData(
         groups=[ScopeGroup(**group) for group in groups],
         group=chosen,
@@ -394,6 +399,33 @@ async def close_firefox():
 CLAUDE = "https://claude.ai"
 
 
+async def _launch_row(profile_id: str) -> bool:
+    """Make sure the row's browser runs; True when this call launched it.
+
+    What stood in the way is said as a launch says it: to an administrator in
+    the manager's own words, to anyone else without the details.
+    """
+    manager = get_profile_manager()
+    if manager.browser_sessions.is_running(profile_id):
+        return False
+    try:
+        await manager.launch_browser(profile_id, headless=False)
+    except ProfileLocked as exc:
+        raise OnboardingError(
+            str(exc) if is_admin() else "Profile operation failed", 409, "rpa_browser_locked"
+        ) from exc
+    except ValueError as exc:
+        raise OnboardingError(
+            str(exc) if is_admin() else "Profile operation failed", 404, "rpa_row_unavailable"
+        ) from exc
+    except Exception as exc:
+        logger.error(f"Failed to open the browser to onboard profile {profile_id}: {exc}")
+        raise OnboardingError(
+            str(exc) if is_admin() else "Profile operation failed", 500, "rpa_browser_failed"
+        ) from exc
+    return True
+
+
 @router.post(
     "/rpa-onboarding/rows/{profile_id}/open",
     response_model=RowOpenData,
@@ -430,26 +462,9 @@ async def open_row(profile_id: str):
     # The systems are settled now, at the press, so that the moment the browser
     # comes to onboarding nothing stands between it and the link but the two calls.
     targets = await _targets(profile)
+    launched = await _launch_row(profile_id)
+    was_running = not launched
     sessions = manager.browser_sessions
-    was_running = sessions.is_running(profile_id)
-    if not was_running:
-        # What stood in the way is said as a launch says it: to an administrator
-        # in the manager's own words, to anyone else without the details.
-        try:
-            await manager.launch_browser(profile_id, headless=False)
-        except ProfileLocked as exc:
-            raise OnboardingError(
-                str(exc) if is_admin() else "Profile operation failed", 409, "rpa_browser_locked"
-            ) from exc
-        except ValueError as exc:
-            raise OnboardingError(
-                str(exc) if is_admin() else "Profile operation failed", 404, "rpa_row_unavailable"
-            ) from exc
-        except Exception as exc:
-            logger.error(f"Failed to open the browser to onboard profile {profile_id}: {exc}")
-            raise OnboardingError(
-                str(exc) if is_admin() else "Profile operation failed", 500, "rpa_browser_failed"
-            ) from exc
     # Watched before the page is opened, so that no address it passes is missed.
     onboarding = watch.of(manager)
     watching = (
@@ -471,6 +486,60 @@ async def open_row(profile_id: str):
         browser="already_running" if was_running else "launched",
         url=CLAUDE,
         systems=[target.code for target in targets],
+    )
+
+
+@router.post(
+    "/rpa-onboarding/rows/{profile_id}/retry",
+    response_model=RowOpenData,
+    operation_id="retry_rpa_onboarding_row",
+    summary="Retry the systems of a failed row: load claude.ai/new, then take new orders.",
+    description=(
+        "For a row whose newest record says a chosen system failed or gave no clear result, "
+        "opens the row's own browser on claude.ai/new and waits for that page to load. "
+        "Only that page, navigated by this call, counts: a manual visit, another tab or a "
+        "page that was already there is not accepted; neither is a page that does not "
+        "reach claude.ai/new in time. A sign-in redirect is waited on for up to ten "
+        "minutes. Nothing is asked of the platform before the page has loaded; then a new "
+        "order and authorize link are taken for the failed systems and opened in a new tab. "
+        "`GET /rpa-onboarding/progress` says how far that has come. Needs the right to "
+        "launch the profile. 409 `rpa_retry_not_available` when no chosen system has a "
+        "failed or unknown record, 409 `rpa_retry_busy` while another round is under way, "
+        "and the launch errors of step one."
+    ),
+)
+async def retry_row(profile_id: str):
+    await require_profile_access(profile_id, "launch")
+    manager = get_profile_manager()
+    profile = await manager.get_profile(profile_id)
+    if profile is None or profile.deleted_at is not None or not profile.email or not profile.group:
+        raise OnboardingError(
+            "Only a profile in a group with an email address can be onboarded",
+            409,
+            "rpa_row_unavailable",
+        )
+    targets = await _targets(profile)
+    latest = _store().latest_results([profile_id]).get(profile_id, {})
+    failed = [target for target in targets if latest.get(target.code) in ("failed", "unknown")]
+    if not failed:
+        raise OnboardingError(
+            "This row has no failed or unknown system to retry", 409, "rpa_retry_not_available"
+        )
+    launched = await _launch_row(profile_id)
+    onboarding = watch.of(manager)
+    watching = onboarding.watch(
+        profile_id, profile.email, failed, current_principal(), profile.name
+    )
+    if watching is None:
+        raise OnboardingError("The browser is gone", 409, "rpa_browser_gone")
+    if not onboarding.retry_now(watching):
+        raise OnboardingError("This row is already being retried", 409, "rpa_retry_busy")
+    await record_audit("retry_rpa_row", profile_id)
+    return RowOpenData(
+        profile_id=profile_id,
+        browser="launched" if launched else "already_running",
+        url=watch.NEW_URL,
+        systems=[target.code for target in failed],
     )
 
 

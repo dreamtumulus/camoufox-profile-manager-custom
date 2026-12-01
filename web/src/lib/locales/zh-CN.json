@@ -1719,5 +1719,12 @@
   "Submitting the code…": "正在提交授权码…",
   "The page shows no code for this link.": "页面上没有这条链接的授权码。",
   "The account was not created.": "账号没有创建成功。",
-  "Reason": "原因"
+  "Reason": "原因",
+  "Retrying…": "正在重试…",
+  "Will retry: {systems}": "将重试：{systems}",
+  "Could not retry": "无法重试",
+  "Waiting for claude.ai/new to load…": "正在等待 claude.ai/new 加载…",
+  "Waiting for you to sign in (up to 10 minutes)…": "等待登录（最多 10 分钟）…",
+  "The page did not load claude.ai/new.": "页面没有加载 claude.ai/new。",
+  "Sign-in did not finish in 10 minutes.": "10 分钟内没有完成登录。"
 }

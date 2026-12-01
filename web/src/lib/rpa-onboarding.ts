@@ -82,6 +82,8 @@ export interface ScopeRow {
   exit_ip: string | null
   /** The systems this profile's account is on already. */
   onboarded: string[]
+  /** The newest record for each system, when there is one. */
+  last_results?: Record<string, RecordResult>
 }
 
 export type RecordResult = 'done' | 'failed' | 'unknown'
@@ -189,7 +191,7 @@ export function defaultOpen(systems: Pick<RpaSystem, 'code' | 'open'>[]): string
 
 /** Why a row's Onboard button is what it is, said on hover: nothing is written under the button. */
 export type RowAction<S extends RpaSystem = RpaSystem> =
-  | { enabled: true; systems: S[] }
+  | { enabled: true; systems: S[]; retry: boolean }
   | { enabled: false; reason: 'not_connected' | 'key_refused' | 'systems_unread' | 'none_chosen' | 'onboarded' }
   | { enabled: false; reason: 'params_missing'; system: S }
 
@@ -208,7 +210,11 @@ export function rowAction<S extends RpaSystem>(row: ScopeRow, connection: RpaCon
   if (!todo.length) return { enabled: false, reason: 'onboarded' }
   const lacking = todo.find(system => missingParams(system, values) > 0)
   if (lacking) return { enabled: false, reason: 'params_missing', system: lacking }
-  return { enabled: true, systems: todo }
+  const retry = todo.some(system => {
+    const last = row.last_results?.[system.code]
+    return last === 'failed' || last === 'unknown'
+  })
+  return { enabled: true, systems: todo, retry }
 }
 
 export const ROW_REASONS: Record<'not_connected' | 'key_refused' | 'systems_unread' | 'none_chosen' | 'onboarded', string> = {
@@ -239,7 +245,7 @@ export function nextRecords(left: number): number {
 
 /** How far one row has come with one system since Onboard was pressed on it. */
 export interface SystemProgress {
-  state: 'waiting' | 'applying' | 'fetching' | 'queued' | 'opened' | 'awaiting_copy' | 'submitting' | 'onboarded' | 'unknown' | 'failed'
+  state: 'waiting' | 'waiting_page' | 'waiting_login' | 'applying' | 'fetching' | 'queued' | 'opened' | 'awaiting_copy' | 'submitting' | 'onboarded' | 'unknown' | 'failed'
   /** Why it failed, by the server's code. */
   reason: string | null
   /** The platform's own words: its code and message when it refused, or why the system did not create the account. */
@@ -253,6 +259,8 @@ export type RowsProgress = Record<string, Record<string, SystemProgress>>
 /** What the row says of a system while it is on its way: the words, and their tone. */
 export const PROGRESS: Record<Exclude<SystemProgress['state'], 'failed'>, { text: string; tone: 'dim' | 'ok' | 'warn' }> = {
   waiting: { text: 'Waiting for sign-in…', tone: 'dim' },
+  waiting_page: { text: 'Waiting for claude.ai/new to load…', tone: 'dim' },
+  waiting_login: { text: 'Waiting for you to sign in (up to 10 minutes)…', tone: 'dim' },
   applying: { text: 'Getting the authorize link…', tone: 'dim' },
   fetching: { text: 'Getting the authorize link…', tone: 'dim' },
   queued: { text: 'Queued…', tone: 'dim' },
@@ -276,6 +284,8 @@ export const PROGRESS_FAILURES: Record<string, string> = {
   rpa_browser_gone: 'The browser was closed.',
   rpa_code_not_found: 'The page shows no code for this link.',
   rpa_create_failed: 'The account was not created.',
+  rpa_page_not_ready: 'The page did not load claude.ai/new.',
+  rpa_login_timeout: 'Sign-in did not finish in 10 minutes.',
 }
 
 /**
