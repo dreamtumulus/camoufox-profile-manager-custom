@@ -420,6 +420,25 @@ async def _turnstile_point(page: Any) -> tuple[float, float] | None:
         width, height = float(box.get("width") or 0), float(box.get("height") or 0)
         if 150 <= width <= 600 and 30 <= height <= 140:
             return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
+    # The widget may live in a shadow root the page's CSS cannot reach, but its
+    # frame is still one of the page's frames; the frame's own element has a box.
+    try:
+        frames = list(page.frames)
+    except Exception:  # noqa: BLE001 - a page without frames is not a problem
+        frames = []
+    for frame in frames:
+        url = str(getattr(frame, "url", ""))
+        if "challenges.cloudflare.com" not in url and "turnstile" not in url:
+            continue
+        try:
+            element = await frame.frame_element()
+            box = await element.bounding_box() if element is not None else None
+        except Exception:  # noqa: BLE001 - a frame that will not say is skipped
+            continue
+        if box:
+            width, height = float(box.get("width") or 0), float(box.get("height") or 0)
+            if 150 <= width <= 600 and 30 <= height <= 140:
+                return float(box["x"]) + min(34.0, width * 0.15), float(box["y"]) + height / 2
     return None
 
 
@@ -460,7 +479,11 @@ async def _wait_for_sign_in(
                 title = str(await page.title()).lower()
             except Exception:  # noqa: BLE001 - no title is not a finding
                 title = ""
-            logger.info(f"Still waiting for the sign-in form (title={title!r})")
+            try:
+                frames = [str(getattr(frame, "url", "")) for frame in page.frames][:4]
+            except Exception:  # noqa: BLE001 - frames are only a diagnostic
+                frames = []
+            logger.info(f"Still waiting for the sign-in form (title={title!r}, frames={frames})")
         if loop.time() >= deadline:
             if pressed:
                 logger.info(f"Turnstile not passed after {pressed} click(s)")
