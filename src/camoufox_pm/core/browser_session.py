@@ -604,7 +604,16 @@ async def _sign_in_with_sso(
     elif human is None:
         human = HumanInput()
     field = page.locator(EMAIL_FIELD).first
-    if not await _wait_for_sign_in(page, field, human, EMAIL_FIELD_WAIT):
+    try:
+        ready = await asyncio.wait_for(
+            _wait_for_sign_in(page, field, human, EMAIL_FIELD_WAIT),
+            EMAIL_FIELD_WAIT + 10,
+        )
+    except asyncio.TimeoutError:
+        # A challenge page can leave a Playwright call waiting; the row must not wait with it.
+        logger.info("Waiting for the sign-in form timed out")
+        ready = False
+    if not ready:
         return "no sign-in form appeared"  # signed in, a challenge, or it never loaded
     if _site(page.url) != site:
         return "the page went to another site; nothing entered"
