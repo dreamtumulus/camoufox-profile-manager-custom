@@ -31,8 +31,13 @@ class FakeLocator:
 
 
 class FakePage:
-    def __init__(self, button):
+    def __init__(self, button, url="", code=""):
         self.button = button
+        self.url = url
+        self.code = code
+
+    async def evaluate(self, *args, **kwargs):
+        return self.code
 
     def get_by_role(self, *args, **kwargs):
         return self.button
@@ -48,12 +53,13 @@ def make(watching, tab):
     return onboarding
 
 
-def a_watch(code="onedayapi"):
+def a_watch(code="onedayapi", url="", code_text="", state=None):
     watching = SimpleNamespace(profile_id="p1", links={})
     tab = SimpleNamespace(
-        page=FakePage(FakeButton()),
+        page=FakePage(FakeButton(), url=url, code=code_text),
         target=SimpleNamespace(code=code),
         settled=False,
+        state=state,
     )
     watching.links[code] = tab
     return watching, tab
@@ -87,7 +93,7 @@ def manual(monkeypatch):
 
 
 async def test_authorize_is_pressed_with_human_input(automated):
-    watching, tab = a_watch()
+    watching, tab = a_watch(url="https://claude.ai/oauth/authorize?state=St4te")
     onboarding = make(watching, tab)
 
     await onboarding._auto_authorize(watching, tab)
@@ -97,7 +103,11 @@ async def test_authorize_is_pressed_with_human_input(automated):
 
 
 async def test_copy_code_is_pressed_with_human_input(automated):
-    watching, tab = a_watch()
+    watching, tab = a_watch(
+        url="https://platform.claude.com/oauth/code/callback",
+        code_text="c0de#St4te",
+        state="St4te",
+    )
     onboarding = make(watching, tab)
 
     await onboarding._auto_copy(watching, tab)
@@ -107,7 +117,7 @@ async def test_copy_code_is_pressed_with_human_input(automated):
 
 
 async def test_authorize_is_left_alone_when_automation_is_off(manual):
-    watching, tab = a_watch()
+    watching, tab = a_watch(url="https://claude.ai/oauth/authorize?state=St4te")
     onboarding = make(watching, tab)
 
     await onboarding._auto_authorize(watching, tab)
@@ -117,7 +127,11 @@ async def test_authorize_is_left_alone_when_automation_is_off(manual):
 
 
 async def test_copy_code_is_left_alone_when_automation_is_off(manual):
-    watching, tab = a_watch()
+    watching, tab = a_watch(
+        url="https://platform.claude.com/oauth/code/callback",
+        code_text="c0de#St4te",
+        state="St4te",
+    )
     onboarding = make(watching, tab)
 
     await onboarding._auto_copy(watching, tab)

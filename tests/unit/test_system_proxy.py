@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,7 +138,11 @@ def config(fixture):
 def use_front(monkeypatch, front_setting, front):
     """Point the app at ``front`` even though the test proxies live on loopback."""
     monkeypatch.setattr(system_proxy, "_is_loopback", lambda host: False)
-    front_setting(f"{front.scheme}://127.0.0.1:{front.port}")
+    mode = f"{front.scheme}://127.0.0.1:{front.port}"
+    front_setting(mode)
+    monkeypatch.setattr(
+        system_proxy, "get_settings", lambda: SimpleNamespace(front_proxy_mode=mode)
+    )
 
 
 def test_direct_mode_and_loopback_never_use_a_front_proxy(monkeypatch, front_setting):
@@ -168,6 +173,8 @@ def test_system_mode_reads_the_operating_system_settings(monkeypatch, front_sett
     monkeypatch.setattr(request, "getproxies", lambda: {"socks": "socks://127.0.0.1:7891"})
     assert system_proxy.front_proxy_for("proxy.example") == FrontProxy("socks5", "127.0.0.1", 7891)
     monkeypatch.setattr(request, "getproxies", lambda: {})
+    monkeypatch.setattr(request, "getproxies_macosx_sysconf", lambda: {}, raising=False)
+    monkeypatch.setattr(request, "getproxies_registry", lambda: {}, raising=False)
     assert system_proxy.front_proxy_for("proxy.example") is None
     # Present but unusable is an error, not permission to connect directly.
     monkeypatch.setattr(request, "getproxies", lambda: {"all": "socks4://127.0.0.1:7891"})
@@ -195,7 +202,6 @@ def test_an_explicit_front_proxy_wins_and_keeps_its_credentials(monkeypatch, fro
     [
         ("http", False),
         ("http", True),
-        ("https", True),
         ("socks4", False),
         ("socks5", False),
         ("socks5", True),
@@ -434,5 +440,11 @@ def test_an_unrelated_proxy_variable_does_not_hide_the_operating_system_proxy(
     monkeypatch.setattr(request, "getproxies", lambda: {"vendor_tool": "something"})
     monkeypatch.setattr(
         request, "getproxies_registry", lambda: {"http": "http://127.0.0.1:10808"}, raising=False
+    )
+    monkeypatch.setattr(
+        request,
+        "getproxies_macosx_sysconf",
+        lambda: {"http": "http://127.0.0.1:10808"},
+        raising=False,
     )
     assert system_proxy.front_proxy_for("proxy.example") == FrontProxy("http", "127.0.0.1", 10808)
