@@ -315,22 +315,30 @@ class RpaStore:
             )
         return found
 
-    def latest_results(self, profile_ids: list[str]) -> dict[str, dict[str, str]]:
-        """The newest record's result for each system of these profiles.
+    def latest_results(self, accounts: list[tuple[str, str]]) -> dict[str, dict[str, str]]:
+        """The newest record's result for each system of these accounts.
 
-        A row whose account has not been tried has no entry. The result is the
-        one a retry is offered after: "failed" or "unknown" while the system is
-        still not onboarded.
+        An account is its profile and its address together: a profile given a
+        new address is another account, and the old address's records are not
+        its results. A system that has not been tried for this address has no
+        entry. "failed" or "unknown" while still not onboarded is what a retry
+        is offered after.
         """
-        if not profile_ids:
+        pairs = sorted(
+            {(str(profile_id), str(email or "").strip().lower()) for profile_id, email in accounts}
+        )
+        if not pairs:
             return {}
+        where = " OR ".join("(profile_id = ? AND LOWER(email) = ?)" for _ in pairs)
+        values = [value for pair in pairs for value in pair]
         rows = self.connection.execute(
             "SELECT record.profile_id, record.system, record.result "
             "FROM rpa_onboarding_record AS record "
-            "JOIN (SELECT profile_id, system, MAX(id) AS id FROM rpa_onboarding_record "
-            "WHERE profile_id IN (SELECT value FROM json_each(?)) "
-            "GROUP BY profile_id, system) AS newest ON record.id = newest.id",
-            (json.dumps(sorted(set(profile_ids))),),
+            "JOIN (SELECT profile_id, LOWER(email) AS email, system, MAX(id) AS id "
+            "FROM rpa_onboarding_record "
+            f"WHERE {where} "
+            "GROUP BY profile_id, LOWER(email), system) AS newest ON record.id = newest.id",
+            values,
         )
         found: dict[str, dict[str, str]] = {}
         for row in rows:

@@ -837,9 +837,14 @@ def test_latest_results_keep_the_newest_record_for_each_system(store):
     store.add_record("p18", "UK 18", "u@example.com", "iwz", "ClaudeGateway", "failed", "IWZ-1")
     store.add_record("p18", "UK 18", "u@example.com", "iwz", "ClaudeGateway", "done", "IWZ-2")
     store.add_record("p18", "UK 18", "u@example.com", "ccmax", "S1", "unknown", "CCMAX-1")
+    # A new address on the same profile is another account: these are not its results.
+    store.add_record("p18", "UK 18", "other@example.com", "iwz", "ClaudeGateway", "failed", "IWZ-3")
 
-    assert store.latest_results(["p18"]) == {"p18": {"iwz": "done", "ccmax": "unknown"}}
-    assert store.latest_results(["p99"]) == {}
+    assert store.latest_results([("p18", "u@example.com")]) == {
+        "p18": {"iwz": "done", "ccmax": "unknown"}
+    }
+    assert store.latest_results([("p18", "other@example.com")]) == {"p18": {"iwz": "failed"}}
+    assert store.latest_results([("p99", "none@example.com")]) == {}
     assert store.latest_results([]) == {}
 
 

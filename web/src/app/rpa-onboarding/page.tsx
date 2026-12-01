@@ -141,7 +141,9 @@ export default function RpaOnboardingPage() {
   }, [readProgress])
 
   // What changes with a result is read again when one comes: the row's systems and the counts.
-  const settledNow = Object.values(progress).flatMap(systems => Object.values(systems)).filter(item => item.state === 'onboarded').length
+  const settledNow = Object.values(progress).flatMap(systems => Object.values(systems)).filter(
+    item => item.state === 'onboarded' || item.state === 'failed' || item.state === 'unknown'
+  ).length
   const settledBefore = useRef(0)
   useEffect(() => {
     if (settledNow === settledBefore.current) return

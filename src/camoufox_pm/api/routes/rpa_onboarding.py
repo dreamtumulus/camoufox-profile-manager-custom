@@ -253,7 +253,9 @@ async def _scope(store: RpaStore, groups: list[dict]) -> ScopeData:
         if chosen
         else []
     )
-    latest = store.latest_results([row["profile_id"] for row in rows]) if rows else {}
+    latest = (
+        store.latest_results([(row["profile_id"], row["email"]) for row in rows]) if rows else {}
+    )
     for row in rows:
         row["last_results"] = latest.get(row["profile_id"], {})
     return ScopeData(
@@ -529,7 +531,7 @@ async def retry_row(profile_id: str):
             "rpa_row_unavailable",
         )
     targets = await _targets(profile)
-    latest = _store().latest_results([profile_id]).get(profile_id, {})
+    latest = _store().latest_results([(profile.id, profile.email)]).get(profile.id, {})
     failed = [target for target in targets if latest.get(target.code) in ("failed", "unknown")]
     if not failed:
         raise OnboardingError(

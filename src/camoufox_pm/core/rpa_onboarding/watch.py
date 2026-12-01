@@ -38,6 +38,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from loguru import logger
 
+from ..app_settings import automation_enabled
 from ..onboarding import OnboardingError
 from . import platform
 from .scope import account_of
@@ -84,6 +85,8 @@ TAKEN = "() => { window.__cpmCopies = 0 }"
 READ = "() => document.body ? document.body.innerText : ''"
 #: How often the tab is asked whether the button was pressed, in milliseconds.
 COPY_POLL_MS = 200
+#: How often an automatic Authorize/Copy code button is looked for, in seconds.
+AUTO_CLICK_POLL = 0.25
 
 State = Literal[
     "waiting",
@@ -199,6 +202,9 @@ class LinkTab:
     submitting: bool = False
     settled: bool = False
     waiter: asyncio.Task[None] | None = None
+    #: The one automatic click on this link's Authorize, and on its Copy code.
+    auto_authorized: bool = False
+    auto_copied: bool = False
 
 
 @dataclass
@@ -218,6 +224,8 @@ class Watch:
     round: asyncio.Task[None] | None = None
     #: The page work of a retry, before its round begins.
     retry_task: asyncio.Task[None] | None = None
+    #: The automatic clicks this row has scheduled (one per link page).
+    auto_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     #: The tab of each system's current link. A later link takes an earlier one's place.
     links: dict[str, LinkTab] = field(default_factory=dict)
     # The tabs that have been on the sign-in page and not yet come to onboarding.
@@ -337,6 +345,8 @@ class Onboarding:
             watching.round.cancel()
         if watching.retry_task is not None and watching.retry_task is not asyncio.current_task():
             watching.retry_task.cancel()
+        for task in list(watching.auto_tasks):
+            task.cancel()
         watching.unlink()
 
     def progress(self) -> dict[str, dict[str, Progress]]:
@@ -583,6 +593,11 @@ class Onboarding:
             return
         if at_any(url, AUTHORIZE):
             tab.authorized = True
+            if not tab.auto_authorized and automation_enabled(self.manager.storage):
+                tab.auto_authorized = True
+                task = asyncio.get_running_loop().create_task(self._auto_authorize(watching, tab))
+                watching.auto_tasks.add(task)
+                task.add_done_callback(watching.auto_tasks.discard)
         elif at_any(url, CALLBACK) and tab.authorized:
             progress = watching.progress.get(tab.target.code)
             if progress is None:
@@ -599,6 +614,9 @@ class Onboarding:
         page = tab.page
         try:
             await page.evaluate(LISTEN)
+            if not tab.auto_copied and automation_enabled(self.manager.storage):
+                tab.auto_copied = True
+                await self._auto_copy(watching, tab)
             while self._current(watching, tab) and not tab.settled:
                 await page.wait_for_function(COPIED, timeout=0, polling=COPY_POLL_MS)
                 await page.evaluate(TAKEN)
@@ -610,6 +628,64 @@ class Onboarding:
             raise
         except Exception as exc:  # noqa: BLE001 - a tab closed or gone elsewhere is not waited on
             logger.info(f"No longer waiting for Copy code: {type(exc).__name__}")
+
+    async def _auto_authorize(self, watching: Watch, tab: LinkTab) -> None:
+        """Press the authorize page's Authorize once, when automation is on.
+
+        Only that button, never Decline, and only for this link's tab. If it
+        never appears or cannot be pressed, the page is left for the person;
+        nothing is tried again.
+        """
+        page = tab.page
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 30.0
+        try:
+            button = page.get_by_role("button", name="Authorize", exact=True)
+            while loop.time() < deadline:
+                if not self._current(watching, tab) or tab.settled:
+                    return
+                if await button.is_visible() and await button.is_enabled():
+                    if not automation_enabled(self.manager.storage):
+                        return
+                    await button.click(timeout=5000)
+                    logger.info(
+                        f"Authorize pressed for profile {watching.profile_id} on {tab.target.code}"
+                    )
+                    return
+                await asyncio.sleep(AUTO_CLICK_POLL)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the page stays for the person
+            logger.info(f"Authorize not pressed for {watching.profile_id}: {type(exc).__name__}")
+
+    async def _auto_copy(self, watching: Watch, tab: LinkTab) -> None:
+        """Press the code page's Copy code once, when automation is on.
+
+        The existing listener then counts the press and the code is handed
+        over. If the button never appears or cannot be pressed, the person's
+        own press is still waited for; nothing is tried again.
+        """
+        page = tab.page
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 30.0
+        try:
+            button = page.locator('button:has-text("Copy code")').first
+            while loop.time() < deadline:
+                if not self._current(watching, tab) or tab.settled:
+                    return
+                if await button.is_visible() and await button.is_enabled():
+                    if not automation_enabled(self.manager.storage):
+                        return
+                    await button.click(timeout=5000)
+                    logger.info(
+                        f"Copy code pressed for profile {watching.profile_id} on {tab.target.code}"
+                    )
+                    return
+                await asyncio.sleep(AUTO_CLICK_POLL)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the page stays for the person
+            logger.info(f"Copy code not pressed for {watching.profile_id}: {type(exc).__name__}")
 
     async def _copied(self, watching: Watch, tab: LinkTab) -> None:
         """Copy code was pressed: hand the code the page shows to the platform, once."""

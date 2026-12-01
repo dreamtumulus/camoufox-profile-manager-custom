@@ -1672,7 +1672,7 @@ async def test_a_failed_row_can_retry_after_its_own_new_page_loads(
 ):
     await ready(client)
     profile = await a_row(client)
-    record(profile, result="failed", order="IWZ-ACC-20261130-000001")
+    record(profile, result="failed", order="IWZ-ACC-20261130-000001", email="user17@example.com")
 
     response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
 
@@ -1689,7 +1689,7 @@ async def test_a_failed_row_can_retry_after_its_own_new_page_loads(
 async def test_a_retry_that_does_not_load_new_takes_no_order(client, remote, row_browser, fast):
     await ready(client)
     profile = await a_row(client)
-    record(profile, result="failed", order="IWZ-ACC-20261130-000001")
+    record(profile, result="failed", order="IWZ-ACC-20261130-000001", email="user17@example.com")
     row_browser.tabs[0].goto_to = "https://claude.ai/other"
 
     response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
