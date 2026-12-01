@@ -32,6 +32,8 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null)
   const [key, setKey] = useState('')
   const [switching, setSwitching] = useState(false)
+  const [authentikPassword, setAuthentikPassword] = useState('')
+  const [savingAuthentik, setSavingAuthentik] = useState(false)
   const toast = useToast()
 
   useEffect(() => {
@@ -58,6 +60,22 @@ export default function SettingsPage() {
       key.trim() ? t('API key saved') : t('API key cleared'),
       t('Stored in this browser only, and sent as X-API-Key.'),
     )
+  }
+
+  async function saveAuthentikPassword(event: React.FormEvent) {
+    event.preventDefault()
+    if (savingAuthentik || !authentikPassword) return
+    setSavingAuthentik(true)
+    try {
+      const saved = await systemAPI.setRpaAuthentikPassword(authentikPassword)
+      setConfig((current) => current && { ...current, rpa_authentik_password_saved: saved.saved })
+      setAuthentikPassword('')
+      toast('ok', t('Authentik password saved'), t('Used the next time a just-opened login page goes to Authentik.'))
+    } catch (err) {
+      toast('error', t('Could not save the Authentik password'), err instanceof Error ? t(err.message) : String(err))
+    } finally {
+      setSavingAuthentik(false)
+    }
   }
 
   async function switchAutomation(enabled: boolean) {
@@ -119,6 +137,33 @@ export default function SettingsPage() {
                 </span>
               </span>
             </div>
+          </Group>
+
+          <Group
+            title={t('RPA automatic onboarding')}
+            note={t('The shared Authentik password used after Claude’s SSO button when automation is on.')}
+          >
+            <form onSubmit={saveAuthentikPassword} className="flex flex-col gap-2 px-4 py-2.5" data-testid="authentik-password-form">
+              <label htmlFor="authentik-password" className="text-ink-dim">{t('Authentik password')}</label>
+              <span className="flex flex-1 gap-2">
+                <input
+                  id="authentik-password"
+                  type="password"
+                  className="field"
+                  value={authentikPassword}
+                  onChange={(event) => setAuthentikPassword(event.target.value)}
+                  placeholder={config.rpa_authentik_password_saved ? t('Saved; enter a new one to replace it') : t('Not saved yet')}
+                  autoComplete="new-password"
+                />
+                <button type="submit" className="btn btn-default shrink-0" disabled={savingAuthentik || !authentikPassword}>
+                  {t('Save password')}
+                </button>
+              </span>
+              <span className="text-[11px] text-ink-faint" data-testid="authentik-password-status">
+                {config.rpa_authentik_password_saved ? t('Saved') : t('Not saved')} ·{' '}
+                {t('Kept in this installation’s settings, not encrypted, and never returned by the API.')}
+              </span>
+            </form>
           </Group>
 
           {/* Security first: these two decide whether this instance is safe to expose. */}

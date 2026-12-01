@@ -1726,5 +1726,18 @@
   "Waiting for claude.ai/new to load…": "正在等待 claude.ai/new 加载…",
   "Waiting for you to sign in (up to 10 minutes)…": "等待登录（最多 10 分钟）…",
   "The page did not load claude.ai/new.": "页面没有加载 claude.ai/new。",
-  "Sign-in did not finish in 10 minutes.": "10 分钟内没有完成登录。"
+  "Sign-in did not finish in 10 minutes.": "10 分钟内没有完成登录。",
+  "RPA automatic onboarding": "RPA 自动上号",
+  "The shared Authentik password used after Claude’s SSO button when automation is on.": "自动化开启后，在 Claude 的 SSO 按钮之后使用的共享 Authentik 密码。",
+  "Authentik password": "Authentik 密码",
+  "Saved; enter a new one to replace it": "已保存；输入新密码替换",
+  "Not saved yet": "尚未保存",
+  "Save password": "保存密码",
+  "Saved": "已保存",
+  "Not saved": "未保存",
+  "Kept in this installation’s settings, not encrypted, and never returned by the API.": "保存在本机设置中，不加密，接口不会回显。",
+  "Authentik password saved": "Authentik 密码已保存",
+  "Used the next time a just-opened login page goes to Authentik.": "下次刚打开的登录页跳到 Authentik 时使用。",
+  "Could not save the Authentik password": "无法保存 Authentik 密码",
+  "Set the Authentik password in Settings first": "先在设置里保存 Authentik 密码"
 }

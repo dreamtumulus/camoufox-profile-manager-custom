@@ -1502,3 +1502,41 @@ POST /api/v1/rpa-onboarding/firefox/close   关闭并删除数据
 - 前端 `tsc`、`eslint`、单测 **97 项**通过；页面测试含「失败行显示重试、点重试后等待 /new、没加载好不取单」。
 - 应用重启后，真实页面这一行显示「重试」；点击后进度 `waiting_page → applying → fetching → opened`，新单号 `ODAY-ACC-20261201-000005`，新授权链接在浏览器新标签页打开。随后授权、Copy code、回填完成，平台返回 `done`，记录 `ODAY-ACC-20261201-000005`（`reason` 为 NULL）；范围行显示 **1DayAPI 已上号**，`onboarded` 含 `onedayapi`，`/progress` 已空（结果后浏览器自动关闭）。
 - 旧失败记录 `ODAY-ACC-20261201-000004`（团队选错了）保留；这次用的组织是 `NGO team 04`，分组 `任意分组`。真实「改对组织 → 重试 → 新单号/新链接 → 上号成功」已走通。
+
+### 11.9 SSO 之后自动过 Authentik（2026-12-01，已实现）
+
+#### 需求（你的回答）
+
+- Claude 登录页填邮箱、点 SSO 之后，同一标签页到 `https://auth.xuyan.cyou/if/flow/default-authentication-flow/`（Authentik）。
+- 先出现「邮箱或用户名」：填**配置的邮箱**，无条件覆盖；提交。
+- 再出现密码：填**所有账号共用的 Authentik 密码**；提交；回到 `claude.ai/onboarding`。
+- 每步最多等 60 秒；没出现输入框、密码错误、出现 MFA/consent、没回 onboarding：**立即停下，把页面留给人，不自动重试**。
+- 自动化只在 `automation_enabled` 开启时做；关闭时连邮箱/SSO 也不做。
+- 密码在设置页「RPA 自动上号」区块，**明文保存在本机设置**，接口不回显，只显示「已保存/可替换」。自动化开着但没存密码：点「上号」返回 409 `rpa_sso_password_missing`，不打开浏览器。
+- 重试的 `/new` 已经登录，不会跳 Authentik，所以重试不涉及这条自动化。
+
+#### 做了什么
+
+| 位置 | 内容 |
+| --- | --- |
+| `core/app_settings.py` | `AUTHENTIK_PASSWORD`、`authentik_password()`、`set_authentik_password()`，明文 |
+| `api/models/system.py`、`api/routes/system.py` | `rpa_authentik_password_saved`；`PUT /system/rpa-authentik-password`；审计 |
+| `core/browser_session.py` | `_authentik_login()`：等 `uidField`/`username`、`password` 或 onboarding；填配置邮箱、提交；填共享密码、提交；60 秒；失败返回原因，不重试 |
+| `api/routes/rpa_onboarding.py` | 自动化开且无密码 → 409，不启动；有密码才传给 `open_start_page` |
+| `web` 设置页 | 「RPA 自动上号」区块、Authentik 密码、保存/替换、已保存/未保存、明文说明 |
+| 测试 | 设置持久化/接口、开关门控、浏览器身份+密码/仅密码/无表单、设置页保存 |
+
+#### 边界
+
+- 不处理 MFA、验证码、consent。
+- 只填这次 SSO 打开的同一标签页；不碰别的标签。
+- 密码不加密、不回显；日志不写邮箱/密码/页面内容。
+- 失败不重试，避免锁号。
+- 真实 Authentik 登录验证需要先在设置页保存密码；这一步留给你在真机上确认。
+
+#### 验证
+
+- 后端相关测试通过（设置、接口、浏览器 helper、RPA 门控）。
+- 前端 `tsc`/`eslint`/单测、设置页 UI 测试通过。
+- 真实 Authentik 登录已跑通：日志 `identity entered; password entered and submitted`；进度 `waiting → fetching → opened → submitting → onboarded`；新单 `ODAY-ACC-20261201-000006`，记录 `done`，1DayAPI 已上号。
+- 真实页面是 Authentik 的 web component（shadow DOM）。第一次用 `input[name=password]` 命中了旧的隐藏输入，页面原生提示「Please fill out this field」。改为优先 `input#ak-stage-password-input`；若 Playwright 看不到它，就遍历 open shadow root、聚焦当前显示的输入框，用键盘输入密码并点 Continue/Enter。这样填的是人看到的密码框。

@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 # own. Every automation is asked through `automation_enabled`, so there is one
 # place that decides.
 AUTOMATION = "automation_enabled"
+# The shared Authentik password used after Claude's SSO button. Kept as typed:
+# the installation is local, and the page asks for no encryption. It is never
+# returned by an API; only the Settings screen replaces it.
+AUTHENTIK_PASSWORD = "rpa_authentik_password"
 
 
 def initialize_tables(connection: sqlite3.Connection) -> None:
@@ -76,3 +80,13 @@ def set_automation_enabled(storage: "StorageManager", enabled: bool) -> None:
     if automation_locked():
         raise PermissionError("Automation is set by CPM_AUTOMATION_ENABLED")
     AppSettings(storage).set(AUTOMATION, "1" if enabled else "0")
+
+
+def authentik_password(storage: "StorageManager") -> str | None:
+    """The shared Authentik password as it was typed; None when none is saved."""
+    return AppSettings(storage).get(AUTHENTIK_PASSWORD) or None
+
+
+def set_authentik_password(storage: "StorageManager", password: str) -> None:
+    """Save the shared Authentik password. Replaces the one before it."""
+    AppSettings(storage).set(AUTHENTIK_PASSWORD, password)

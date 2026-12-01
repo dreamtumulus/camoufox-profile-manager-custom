@@ -1040,8 +1040,16 @@ The caller needs the right to launch the profile.
 | Answer | Code | Meaning |
 | --- | --- | --- |
 | `409` | `rpa_row_unavailable` | The profile is in no group, has no email address, or is gone. |
+| `409` | `rpa_sso_password_missing` | Automation is on, but no shared Authentik password is saved; no browser was opened. |
 | `409` | `rpa_browser_locked` | Another instance has the profile open. |
 | `500` | `rpa_browser_failed` | The browser did not start. An administrator is told why in the manager's words; anyone else only that it failed. |
+
+With automation on and the shared password saved, a just-opened Claude login
+page is filled with the profile's email and its SSO button is pressed; the
+Authentik identity and password pages that follow are filled with the profile's
+email and the shared password. Each page is waited for up to 60 seconds. A
+missing or changed form, a wrong password, MFA or a consent page is left for
+the person, and nothing is retried. With automation off, none of this is done.
 
 Each call that opened or showed the browser is recorded in the audit log as
 `open_rpa_row`.
@@ -1298,6 +1306,7 @@ GET  /api/v1/system/status                  counts, load, memory, disk, uptime
 GET  /api/v1/system/info                    name, version, uptime
 GET  /api/v1/system/config                  effective configuration, no secret values
 PUT  /api/v1/system/automation              { "enabled": true|false }: the automation master switch
+PUT  /api/v1/system/rpa-authentik-password  { "password": "..." }: shared Authentik password; never returned
 GET  /api/v1/system/profiles/diagnostic     profiles whose storage looks wrong
 POST /api/v1/system/profiles/cleanup        remove orphaned profile directories
 POST /api/v1/system/restart                 close all browsers, ready for a restart
@@ -1312,11 +1321,21 @@ are on, the bind address, the database path and whether the browser is
 installed — it never returns the values of secrets. It backs the Settings
 screen. `automation_enabled` is the master switch for what the program does
 inside a profile's browser on its own, and `automation_locked` says that
-`CPM_AUTOMATION_ENABLED` decides it.
+`CPM_AUTOMATION_ENABLED` decides it. `rpa_authentik_password_saved` says
+whether the shared Authentik password is saved; the password itself is never
+returned.
 
 `PUT /api/v1/system/automation` saves that switch (administrators only) and
 answers `{ "enabled": ..., "locked": false }`; it applies to browsers opened
 from then on. While `CPM_AUTOMATION_ENABLED` is set it answers `409`.
+
+`PUT /api/v1/system/rpa-authentik-password` saves the shared password
+(administrators only) and answers `{ "saved": true }`. It is stored as typed in
+this installation's settings, not encrypted, and no route returns it. It is
+used **only while `automation_enabled` is on**, when a browser opened for RPA
+onboarding is on Claude's login page: the app presses Claude's SSO button and
+then fills Authentik's identity field with the profile's email and its password
+field with this password. Turning automation off stops both fills.
 
 `/api/v1/system/restart` does **not** restart the process; it closes every
 browser so you can restart it cleanly yourself.

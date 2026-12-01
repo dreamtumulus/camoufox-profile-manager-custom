@@ -289,6 +289,39 @@ SSO_WAIT_AFTER_TYPING = 25.0
 # How long the button must stay shown and enabled before it is pressed.
 SSO_SETTLE = 0.5
 _POLL = 0.25
+# Authentik's flow executor: the identity and password stages, and how long
+# each may take to appear after the SSO button was pressed.
+AUTHENTIK_IDENTITY = 'input[name="uidField"], input[name="username"]'
+# The stage's own input, before the generic name: Authentik leaves earlier
+# stages' password inputs in the page, hidden, and they are not the one shown.
+AUTHENTIK_PASSWORD_ID = "input#ak-stage-password-input"
+AUTHENTIK_PASSWORD = 'input[name="password"]'
+AUTHENTIK_STEP_WAIT = 60.0
+# The password input is inside Authentik's flow component. Its open shadow
+# roots are walked here, focus the shown input, so a keyboard entry reaches the
+# field the person sees even when a plain selector finds an older hidden one.
+FOCUS_PASSWORD = """() => {
+  const shown = (el) => {
+    if (!el) return false;
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  };
+  const find = (root) => {
+    const direct = root.querySelector('input#ak-stage-password-input');
+    if (shown(direct)) return direct;
+    for (const node of root.querySelectorAll('*')) {
+      if (node.shadowRoot) {
+        const found = find(node.shadowRoot);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  const input = find(document);
+  if (!input) return false;
+  input.focus();
+  return true;
+}"""
 
 
 async def _visible_within(locator: Any, seconds: float) -> bool:
@@ -335,15 +368,162 @@ def _same_address(value: str, email: str) -> bool:
     return value.strip().lower() == email.strip().lower()
 
 
-async def _sign_in_with_sso(page: Any, url: str, email: str) -> str:
+def _at_onboarding(page: Any) -> bool:
+    """Whether the page has come back to the site's onboarding page."""
+    try:
+        return urlsplit(str(getattr(page, "url", ""))).path.rstrip("/") == "/onboarding"
+    except ValueError:
+        return False
+
+
+async def _authentik_field(page: Any, selector: str) -> Any:
+    """The first visible field of this selector, or a locator that is not visible."""
+    return page.locator(selector).filter(visible=True).first
+
+
+async def _authentik_password_field(page: Any) -> Any:
+    """The visible password input of the current stage.
+
+    Authentik's flow keeps password inputs from earlier stages in the page,
+    hidden; the shown stage's input has `id=ak-stage-password-input`. The id is
+    tried first, and the plain name only as a fallback for other pages.
+    """
+    for selector in (AUTHENTIK_PASSWORD_ID, AUTHENTIK_PASSWORD):
+        field = await _authentik_field(page, selector)
+        if await field.is_visible():
+            return field
+    return await _authentik_field(page, AUTHENTIK_PASSWORD)
+
+
+async def _authentik_wait(page: Any, seconds: float) -> tuple[str, Any | None]:
+    """Wait for the identity field, the password field, or Claude's onboarding page.
+
+    Polled, so a page that never shows a form ends without an error. The first
+    of the three is what the person would act on next.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while True:
+        if _at_onboarding(page):
+            return "onboarding", None
+        identity = await _authentik_field(page, AUTHENTIK_IDENTITY)
+        if await identity.is_visible():
+            return "identity", identity
+        password = await _authentik_password_field(page)
+        if await password.is_visible():
+            return "password", password
+        if loop.time() >= deadline:
+            return "none", None
+        await asyncio.sleep(_POLL)
+
+
+async def _authentik_password_wait(page: Any, seconds: float) -> tuple[str, Any | None]:
+    """After the identity was submitted, wait for the password stage or onboarding.
+
+    The identity field can stay on the page for a moment while the flow moves
+    on; it is not taken as the answer here. Only the password field, or the
+    onboarding page, ends the wait.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while True:
+        if _at_onboarding(page):
+            return "onboarding", None
+        password = await _authentik_password_field(page)
+        if await password.is_visible():
+            return "password", password
+        if loop.time() >= deadline:
+            return "none", None
+        await asyncio.sleep(_POLL)
+
+
+async def _press_visible_submit(page: Any) -> None:
+    """Press the shown submit button, or press Enter when it is in a shadow root."""
+    button = page.locator('button[type="submit"]').filter(visible=True).first
+    if await _pressable_within(button, 2.0):
+        await button.click(timeout=5000)
+    else:
+        await page.keyboard.press("Enter")
+
+
+async def _fill_authentik_password(page: Any, password: str) -> bool:
+    """Fill and submit the password stage the person actually sees.
+
+    The stage's input is tried by its id first. If that cannot be seen (it can
+    be inside Authentik's component), the open shadow roots are walked, the
+    shown input is focused, and the password is typed with the keyboard. An
+    older hidden `input[name=password]` is never filled.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + AUTHENTIK_STEP_WAIT
+    while True:
+        if _at_onboarding(page):
+            return True
+        field = await _authentik_field(page, AUTHENTIK_PASSWORD_ID)
+        if await field.is_visible():
+            await field.fill(password)
+            form = field.locator("xpath=ancestor::form[1]")
+            await _press_authentik(form, field)
+            return True
+        try:
+            if await page.evaluate(FOCUS_PASSWORD):
+                await page.keyboard.insert_text(password)
+                await _press_visible_submit(page)
+                return True
+        except Exception:  # noqa: BLE001 - the page may be between stages
+            pass
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(_POLL)
+
+
+async def _press_authentik(form: Any, field: Any) -> None:
+    """Press the visible submit button of the field's form; Enter is the fallback."""
+    button = form.locator('button[type="submit"]').filter(visible=True).first
+    if await _pressable_within(button, 5.0):
+        await button.click(timeout=5000)
+    else:
+        await field.press("Enter")
+
+
+async def _authentik_login(page: Any, email: str, password: str) -> str:
+    """Enter the identity and password on Authentik after Claude's SSO button.
+
+    The identity field is this profile's address; it is written even when the
+    page already holds one. The password is the shared one from Settings. Each
+    stage waits at most AUTHENTIK_STEP_WAIT; a page that never shows a form, an
+    identity error, or a password error is left as it is, and nothing is tried
+    again. Returns what was done, in words fit for the log (no values).
+    """
+    kind, field = await _authentik_wait(page, AUTHENTIK_STEP_WAIT)
+    if kind == "onboarding":
+        return "already at onboarding"
+    if kind == "none":
+        return "no Authentik sign-in form appeared"
+    if kind == "identity":
+        await field.fill(email)
+        form = field.locator("xpath=ancestor::form[1]")
+        await _press_authentik(form, field)
+        if not await _fill_authentik_password(page, password):
+            return "identity entered; no password form appeared"
+        return "identity entered; password entered and submitted"
+    if not await _fill_authentik_password(page, password):
+        return "no Authentik password form appeared"
+    return "password entered and submitted"
+
+
+async def _sign_in_with_sso(
+    page: Any, url: str, email: str, sso_password: str | None = None
+) -> str:
     """Enter the profile's address on the start page and press its SSO button, once.
 
     Only what the person would otherwise do by hand on the page that was just
     opened for them. A field that already holds something is theirs and is left
     alone, as is a page that has gone to another site. The button is pressed
-    only once it is shown and enabled, while the field still holds this address,
-    and nothing follows the press: the identity provider's page is for the
-    person. Returns what was done, in words fit for the log (no address).
+    only once it is shown and enabled, while the field still holds this address.
+    With `sso_password`, the Authentik identity and password pages that follow
+    are filled and submitted too; without it, the identity provider's page is
+    for the person. Returns what was done, in words fit for the log (no values).
     """
     site = _site(url)
     field = page.locator(EMAIL_FIELD).first
@@ -378,17 +558,26 @@ async def _sign_in_with_sso(page: Any, url: str, email: str) -> str:
         return f"{how}; the SSO button changed, nothing pressed"
     await button.click(timeout=10000)
     shown = label[:40] if "@" not in label else "the SSO button"
+    if sso_password:
+        done = await _authentik_login(page, email, sso_password)
+        return f'{how}; pressed "{shown}"; {done}'
     return f'{how}; pressed "{shown}"'
 
 
-async def _open_start_page(context: Any, url: str, email: str | None, profile_id: str) -> None:
+async def _open_start_page(
+    context: Any,
+    url: str,
+    email: str | None,
+    profile_id: str,
+    sso_password: str | None = None,
+) -> None:
     """The start page, and on it the profile's address when it has one."""
     page = await _show_start_page(context, url)
     if page is None or not email:
         return
     began = asyncio.get_running_loop().time()
     try:
-        outcome = await _sign_in_with_sso(page, url, email)
+        outcome = await _sign_in_with_sso(page, url, email, sso_password)
     except Exception as exc:  # noqa: BLE001 - the window stays usable by hand
         # The type only: a driver error can quote the address it was typing.
         logger.info(
@@ -733,9 +922,7 @@ class BrowserSessionManager:
                     await relay.start()
                     options["proxy"] = relay.browser_proxy
                 elif dial is not None:
-                    relay = PipeRelay(
-                        server, dial, proxy.get("username"), proxy.get("password")
-                    )
+                    relay = PipeRelay(server, dial, proxy.get("username"), proxy.get("password"))
                     await relay.start()
                     options["proxy"] = relay.browser_proxy
                 if server.startswith(("socks4://", "socks5://")):
@@ -806,11 +993,18 @@ class BrowserSessionManager:
         logger.info(f"Browser launched for profile {profile_id} (pid={process_id})")
         return session
 
-    def open_start_page(self, profile_id: str, url: str, email: str | None = None) -> None:
+    def open_start_page(
+        self,
+        profile_id: str,
+        url: str,
+        email: str | None = None,
+        sso_password: str | None = None,
+    ) -> None:
         """Show `url` in the browser just launched for this profile, in the background.
 
         With `email`, the address is entered in the page's sign-in form and its
-        SSO button is pressed, when the page has them.
+        SSO button is pressed, when the page has them. With `sso_password`, the
+        Authentik identity and password pages that follow are filled too.
 
         The launch has already succeeded and stays that way: a page that cannot
         be loaded is the browser's to report in its own window, and a window
@@ -830,7 +1024,9 @@ class BrowserSessionManager:
                     f"{type(task.exception()).__name__}"
                 )
 
-        task = asyncio.create_task(_open_start_page(session.context, url, email, profile_id))
+        task = asyncio.create_task(
+            _open_start_page(session.context, url, email, profile_id, sso_password)
+        )
         task.add_done_callback(finished)
         session.start_page_task = task
 

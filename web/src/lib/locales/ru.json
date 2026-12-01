@@ -1876,5 +1876,18 @@
   "Waiting for claude.ai/new to load…": "Ожидание загрузки claude.ai/new…",
   "Waiting for you to sign in (up to 10 minutes)…": "Ожидание входа (до 10 минут)…",
   "The page did not load claude.ai/new.": "Страница claude.ai/new не загрузилась.",
-  "Sign-in did not finish in 10 minutes.": "Вход не завершился за 10 минут."
+  "Sign-in did not finish in 10 minutes.": "Вход не завершился за 10 минут.",
+  "RPA automatic onboarding": "Автоматическое подключение RPA",
+  "The shared Authentik password used after Claude’s SSO button when automation is on.": "Общий пароль Authentik, используемый после кнопки SSO Claude при включённой автоматизации.",
+  "Authentik password": "Пароль Authentik",
+  "Saved; enter a new one to replace it": "Сохранён; введите новый, чтобы заменить",
+  "Not saved yet": "Ещё не сохранён",
+  "Save password": "Сохранить пароль",
+  "Saved": "Сохранён",
+  "Not saved": "Не сохранён",
+  "Kept in this installation’s settings, not encrypted, and never returned by the API.": "Хранится в настройках установки без шифрования; API его не возвращает.",
+  "Authentik password saved": "Пароль Authentik сохранён",
+  "Used the next time a just-opened login page goes to Authentik.": "Используется, когда только что открытая страница входа переходит в Authentik.",
+  "Could not save the Authentik password": "Не удалось сохранить пароль Authentik",
+  "Set the Authentik password in Settings first": "Сначала сохраните пароль Authentik в настройках."
 }

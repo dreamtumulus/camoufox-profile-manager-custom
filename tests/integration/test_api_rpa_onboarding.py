@@ -10,6 +10,8 @@ import pytest
 from camoufox_pm.api import dependencies
 from camoufox_pm.config import get_settings
 from camoufox_pm.core import auth
+from camoufox_pm.core.app_settings import set_authentik_password, set_automation_enabled
+from camoufox_pm.core.browser_session import BrowserSessionManager
 from camoufox_pm.core.models import ProxyCheckRecord
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
 from tests.support import rpa
@@ -1216,12 +1218,14 @@ async def test_the_address_is_entered_only_with_automation_on(
 
     entered = []
 
-    async def sign_in(page, url, email):
-        entered.append(email)
+    async def sign_in(page, url, email, sso_password=None):
+        entered.append((email, sso_password))
         return "entered"
 
     monkeypatch.setattr(browser_session, "_sign_in_with_sso", sign_in)
     monkeypatch.setattr("camoufox_pm.api.routes.rpa_onboarding.automation_enabled", lambda _s: on)
+    if on:
+        set_authentik_password(dependencies.get_storage_manager(), "shared-secret")
     profile = await a_row(client)
 
     await open_row(client, profile)
@@ -1229,7 +1233,7 @@ async def test_the_address_is_entered_only_with_automation_on(
     for _ in range(20):
         await asyncio.sleep(0.01)
 
-    assert entered == (["user17@example.com"] if on else [])
+    assert entered == ([("user17@example.com", "shared-secret")] if on else [])
 
 
 @pytest.mark.parametrize("which", ["no_email", "no_group", "deleted", "unknown"])
@@ -1694,6 +1698,61 @@ async def test_a_retry_that_does_not_load_new_takes_no_order(client, remote, row
     said = await settled(client, profile, "failed")
     assert said["reason"] == "rpa_page_not_ready"
     assert remote.orders == {}
+
+
+async def test_automation_off_never_passes_the_authentik_password(
+    client, remote, row_browser, fast, monkeypatch
+):
+    await ready(client)
+    profile = await a_row(client)
+    storage = dependencies.get_storage_manager()
+    set_authentik_password(storage, "shared-secret")
+    seen = {}
+
+    def open_start_page(self, profile_id, url, email=None, sso_password=None):
+        seen.update(email=email, sso_password=sso_password)
+
+    monkeypatch.setattr(BrowserSessionManager, "open_start_page", open_start_page)
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/open")
+
+    assert response.status_code == 200, response.text
+    assert seen == {"email": None, "sso_password": None}
+
+
+async def test_automation_on_without_a_password_does_not_open_the_browser(
+    client, remote, row_browser, fast
+):
+    await ready(client)
+    profile = await a_row(client)
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/open")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_sso_password_missing"
+    assert row_browser.started == []
+
+
+async def test_automation_on_passes_the_password_to_the_start_page(
+    client, remote, row_browser, fast, monkeypatch
+):
+    await ready(client)
+    profile = await a_row(client)
+    storage = dependencies.get_storage_manager()
+    set_automation_enabled(storage, True)
+    set_authentik_password(storage, "shared-secret")
+    seen = {}
+
+    def open_start_page(self, profile_id, url, email=None, sso_password=None):
+        seen.update(email=email, sso_password=sso_password)
+
+    monkeypatch.setattr(BrowserSessionManager, "open_start_page", open_start_page)
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/open")
+
+    assert response.status_code == 200, response.text
+    assert seen == {"email": "user17@example.com", "sso_password": "shared-secret"}
 
 
 async def test_a_retry_without_a_failed_record_is_refused(client, remote, row_browser, fast):

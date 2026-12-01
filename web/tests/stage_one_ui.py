@@ -107,6 +107,9 @@ class DesktopUI(unittest.TestCase):
             data = {"user_auth_enabled": self.auth_required, "authenticated": not self.auth_required, "username": None, "role": "administrator", "actor_kind": "anonymous_local", "can_manage_access": True}
         elif path == "/system/config":
             data, envelope = self.config, True
+        elif path == "/system/rpa-authentik-password":
+            self.config["rpa_authentik_password_saved"] = True
+            data, envelope = {"saved": True}, True
         elif path == "/system/automation":
             if self.automation_failure:
                 return route.fulfill(status=409, json={"detail": "Automation is set by CPM_AUTOMATION_ENABLED"})
@@ -256,6 +259,26 @@ class DesktopUI(unittest.TestCase):
         expect(switch).to_have_attribute("aria-checked", "false")
         expect(self.page.get_by_text("Automation turned off", exact=True)).to_be_visible()
         self.assertEqual([json.loads(body) for _, path, body in self.calls if path == "/system/automation"], [{"enabled": True}, {"enabled": False}])
+
+    def test_the_shared_authentik_password_is_saved_and_never_shown(self):
+        self.page.goto(f"{self.origin}/settings/")
+        field = self.page.get_by_label("Authentik password", exact=True)
+        expect(field).to_have_value("")
+        expect(self.page.get_by_test_id("authentik-password-status")).to_contain_text("Not saved")
+
+        field.fill("shared-secret")
+        self.page.get_by_role("button", name="Save password", exact=True).click()
+
+        expect(self.page.get_by_text("Authentik password saved", exact=True)).to_be_visible()
+        expect(field).to_have_value("")
+        expect(self.page.get_by_test_id("authentik-password-status")).to_contain_text("Saved")
+        saved = [json.loads(body) for method, path, body in self.calls if path == "/system/rpa-authentik-password"]
+        self.assertEqual(saved, [{"password": "shared-secret"}])
+
+        # Saved by the server; the field stays empty and says so after a reload.
+        self.page.reload()
+        expect(field).to_have_value("")
+        expect(self.page.get_by_test_id("authentik-password-status")).to_contain_text("Saved")
 
     def test_automation_switch_set_by_the_environment_is_shown_but_not_offered(self):
         self.config.update(automation_enabled=True, automation_locked=True)

@@ -249,3 +249,33 @@ async def test_the_automation_switch_takes_one_plain_answer(client, automation_e
 
     assert response.status_code == 422
     assert await automation(client) == (False, False)
+
+
+@pytest.mark.asyncio
+async def test_the_shared_authentik_password_is_saved_but_never_returned(client):
+    before = (await client.get("/api/v1/system/config")).json()["data"]
+    assert before["rpa_authentik_password_saved"] is False
+
+    response = await client.put(
+        "/api/v1/system/rpa-authentik-password", json={"password": "shared-secret"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {"saved": True}
+    assert "shared-secret" not in response.text
+    after = await client.get("/api/v1/system/config")
+    assert after.json()["data"]["rpa_authentik_password_saved"] is True
+    assert "shared-secret" not in after.text
+
+    from camoufox_pm.api.dependencies import get_storage_manager
+
+    actions = [event["action"] for event in await get_storage_manager().list_audit()]
+    assert "set_rpa_authentik_password" in actions
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{}, {"password": ""}, {"password": "x", "extra": 1}])
+async def test_the_authentik_password_takes_one_nonempty_answer(client, body):
+    response = await client.put("/api/v1/system/rpa-authentik-password", json=body)
+
+    assert response.status_code == 422

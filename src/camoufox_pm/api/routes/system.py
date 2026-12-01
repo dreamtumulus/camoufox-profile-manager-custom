@@ -20,6 +20,8 @@ from camoufox_pm.api.models.system import (
     PresetListData,
     ProfileCleanupResponse,
     ProfileDiagnosticResponse,
+    RpaAuthentikPasswordData,
+    RpaAuthentikPasswordRequest,
     SystemConfigData,
     SystemInfoData,
     SystemStatusResponse,
@@ -27,8 +29,10 @@ from camoufox_pm.api.models.system import (
 from camoufox_pm.config import get_settings
 from camoufox_pm.core import fingerprint_store
 from camoufox_pm.core.app_settings import (
+    authentik_password,
     automation_enabled,
     automation_locked,
+    set_authentik_password,
     set_automation_enabled,
 )
 from camoufox_pm.core.browser_install import installed_browser
@@ -233,6 +237,7 @@ async def get_system_config():
             uptime_seconds=int(time.time() - startup_time),
             automation_enabled=automation_enabled(storage),
             automation_locked=automation_locked(),
+            rpa_authentik_password_saved=authentik_password(storage) is not None,
         ),
     )
 
@@ -260,6 +265,28 @@ async def set_automation(request: AutomationRequest):
         success=True,
         message="Automation is on" if request.enabled else "Automation is off",
         data=AutomationData(enabled=automation_enabled(storage), locked=False),
+    )
+
+
+@router.put(
+    "/system/rpa-authentik-password",
+    response_model=ApiResponse[RpaAuthentikPasswordData],
+    operation_id="set_rpa_authentik_password",
+    summary="Save the shared Authentik password used after Claude's SSO.",
+    description=(
+        "Replaces the shared password the app types on Authentik's identity and "
+        "password pages after pressing Claude's SSO button when automation is on. "
+        "The password is kept as typed in this installation's settings and is never "
+        "returned by any route. Admin only."
+    ),
+)
+async def set_rpa_authentik_password_route(request: RpaAuthentikPasswordRequest):
+    set_authentik_password(get_storage_manager(), request.password)
+    await record_audit("set_rpa_authentik_password", None)
+    return ApiResponse(
+        success=True,
+        message="Authentik password saved",
+        data=RpaAuthentikPasswordData(saved=True),
     )
 
 

@@ -691,6 +691,8 @@ export interface SystemConfig {
   automation_enabled?: boolean
   /** CPM_AUTOMATION_ENABLED decides it; the screen shows the switch without offering it. */
   automation_locked?: boolean
+  /** Whether the shared Authentik password is saved; the password itself is never returned. */
+  rpa_authentik_password_saved?: boolean
 }
 
 export interface BrowserReadiness {
@@ -836,6 +838,11 @@ export const systemAPI = {
 
   async setAutomation(enabled: boolean): Promise<{ enabled: boolean; locked: boolean }> {
     const body = await request<{ data: { enabled: boolean; locked: boolean } }>(`${API_PREFIX}/system/automation`, { method: 'PUT', body: JSON.stringify({ enabled }) })
+    return body.data
+  },
+
+  async setRpaAuthentikPassword(password: string): Promise<{ saved: boolean }> {
+    const body = await request<{ data: { saved: boolean } }>(`${API_PREFIX}/system/rpa-authentik-password`, { method: 'PUT', body: JSON.stringify({ password }) })
     return body.data
   },
 }

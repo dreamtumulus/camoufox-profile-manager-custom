@@ -111,3 +111,32 @@ async def test_a_database_from_before_the_switch_gains_its_table_and_stays_off(
         assert automation_enabled(upgraded) is False
     finally:
         await upgraded.close()
+
+
+@pytest.mark.asyncio
+async def test_the_shared_authentik_password_is_kept_as_typed_and_replaced(storage):
+    assert app_settings.authentik_password(storage) is None
+
+    app_settings.set_authentik_password(storage, "first password")
+    assert app_settings.authentik_password(storage) == "first password"
+
+    app_settings.set_authentik_password(storage, "second password")
+    assert app_settings.authentik_password(storage) == "second password"
+    # It is kept as typed: no encryption, and no other copy.
+    assert AppSettings(storage).get(app_settings.AUTHENTIK_PASSWORD) == "second password"
+
+
+@pytest.mark.asyncio
+async def test_the_shared_authentik_password_survives_a_restart(tmp_path, environment):
+    path = str(tmp_path / "kept-password.db")
+    first = StorageManager(path)
+    await first.initialize()
+    app_settings.set_authentik_password(first, "kept")
+    await first.close()
+
+    again = StorageManager(path)
+    await again.initialize()
+    try:
+        assert app_settings.authentik_password(again) == "kept"
+    finally:
+        await again.close()

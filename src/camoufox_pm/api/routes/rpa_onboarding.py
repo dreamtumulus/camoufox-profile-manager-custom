@@ -61,7 +61,7 @@ from camoufox_pm.api.models.rpa_onboarding import (
     SystemsData,
 )
 from camoufox_pm.api.principal import Principal
-from camoufox_pm.core.app_settings import automation_enabled
+from camoufox_pm.core.app_settings import authentik_password, automation_enabled
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
 from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, watch
@@ -459,6 +459,16 @@ async def open_row(profile_id: str):
             409,
             "rpa_row_unavailable",
         )
+    # With automation on, the sign-in after Claude's SSO is done with the shared
+    # Authentik password. Missing, it is said before any browser is opened.
+    automated = automation_enabled(manager.storage)
+    sso_password = authentik_password(manager.storage) if automated else None
+    if automated and not sso_password:
+        raise OnboardingError(
+            "Set the Authentik password in Settings first",
+            409,
+            "rpa_sso_password_missing",
+        )
     # The systems are settled now, at the press, so that the moment the browser
     # comes to onboarding nothing stands between it and the link but the two calls.
     targets = await _targets(profile)
@@ -478,8 +488,8 @@ async def open_row(profile_id: str):
     # A tab it already has on the site is shown as it is; otherwise the page is
     # opened, and only then may the address be entered on it.
     if not retried and not (was_running and await sessions.show_site(profile_id, CLAUDE)):
-        email = profile.email if automation_enabled(manager.storage) else None
-        sessions.open_start_page(profile_id, CLAUDE, email=email)
+        email = profile.email if automated else None
+        sessions.open_start_page(profile_id, CLAUDE, email=email, sso_password=sso_password)
     await record_audit("open_rpa_row", profile_id)
     return RowOpenData(
         profile_id=profile_id,
