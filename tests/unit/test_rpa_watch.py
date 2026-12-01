@@ -50,6 +50,18 @@ class Tab(Listened):
         self.listening = False
         self.presses = 0
         self._pressed = asyncio.Event()
+        self.authorize_clicks = 0
+        self.copy_clicks = 0
+        self.authorize_visible = True
+        self.copy_visible = True
+
+    def get_by_role(self, role, name=None, exact=False):
+        assert role == "button" and name == "Authorize" and exact
+        return _Click(self, "authorize")
+
+    def locator(self, selector):
+        assert "Copy code" in selector
+        return _Click(self, "copy")
 
     def go(self, url):
         self.url = url
@@ -86,6 +98,28 @@ class Tab(Listened):
         self.closed = True
         self._pressed.set()
         self.fire("close")
+
+
+class _Click:
+    """The one control an automatic click looks for, as the page would offer it."""
+
+    def __init__(self, tab, kind):
+        self.tab, self.kind = tab, kind
+
+    @property
+    def first(self):
+        return self
+
+    async def is_visible(self):
+        return getattr(self.tab, f"{self.kind}_visible")
+
+    async def is_enabled(self):
+        return True
+
+    async def click(self, timeout=0):
+        setattr(self.tab, f"{self.kind}_clicks", getattr(self.tab, f"{self.kind}_clicks") + 1)
+        if self.kind == "copy":
+            self.tab.press()
 
 
 class Context(Listened):
@@ -1313,6 +1347,124 @@ async def retrying(onboarding, manager, page) -> watch.Watch:
     assert watching is not None
     assert onboarding.retry_now(watching) is True
     return watching
+
+
+def stub_human_click(monkeypatch):
+    """The test's own click: the real one drives the mouse, which a fake tab has not."""
+
+    async def click(_page, button, human=None):
+        await button.click()
+
+    monkeypatch.setattr(watch, "human_click", click)
+
+
+AUTHORIZE_URL = "https://claude.ai/oauth/authorize?code=true"
+CALLBACK_URL = "https://platform.claude.com/oauth/code/callback"
+
+
+def link_for(tab, state="83c1a14255f638a671633b39b66679d7"):
+    return watch.LinkTab(page=tab, target=GATEWAY, order_id=1, order_no="IWZ-1", state=state)
+
+
+async def test_auto_authorize_presses_authorize_once_when_automation_is_on(
+    onboarding, manager, monkeypatch
+):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    stub_human_click(monkeypatch)
+    tab = Tab(AUTHORIZE_URL)
+    watching, _ = start(onboarding, tab)
+    onboarding._link_opened(watching, link_for(tab))
+
+    await asyncio.gather(*list(watching.auto_tasks))
+
+    assert tab.authorize_clicks == 1
+
+
+async def test_auto_authorize_does_nothing_when_automation_is_off(onboarding, manager, monkeypatch):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: False)
+    stub_human_click(monkeypatch)
+    tab = Tab(AUTHORIZE_URL)
+    watching, _ = start(onboarding, tab)
+    onboarding._link_opened(watching, link_for(tab))
+
+    await asyncio.gather(*list(watching.auto_tasks))
+
+    assert tab.authorize_clicks == 0
+
+
+async def test_auto_authorize_does_not_press_a_button_after_the_page_moved(
+    onboarding, manager, monkeypatch
+):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    stub_human_click(monkeypatch)
+    tab = Tab(AUTHORIZE_URL)
+    watching, _ = start(onboarding, tab)
+    onboarding._link_opened(watching, link_for(tab))
+    tab.url = "https://example.com/somewhere-else"
+
+    await asyncio.gather(*list(watching.auto_tasks))
+
+    assert tab.authorize_clicks == 0
+
+
+async def test_auto_copy_waits_for_the_code_then_presses_copy_once(
+    onboarding, manager, monkeypatch
+):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    stub_human_click(monkeypatch)
+    tab = Tab(CALLBACK_URL)
+    tab.shows = "Authentication code\nY8shki9#83c1a14255f638a671633b39b66679d7"
+    watching, _ = start(onboarding, tab)
+    link = link_for(tab)
+    watching.links["iwz"] = link
+
+    await onboarding._auto_copy(watching, link)
+
+    assert tab.copy_clicks == 1
+
+
+async def test_auto_copy_does_nothing_when_the_code_is_not_shown(onboarding, manager, monkeypatch):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    monkeypatch.setattr(watch, "AUTO_CLICK_WAIT", 0.1)
+    stub_human_click(monkeypatch)
+    tab = Tab(CALLBACK_URL)
+    tab.shows = "Authentication code"
+    watching, _ = start(onboarding, tab)
+    link = link_for(tab)
+    watching.links["iwz"] = link
+
+    await onboarding._auto_copy(watching, link)
+
+    assert tab.copy_clicks == 0
+
+
+async def test_auto_copy_does_nothing_after_the_page_moved(onboarding, manager, monkeypatch):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    stub_human_click(monkeypatch)
+    tab = Tab(CALLBACK_URL)
+    tab.shows = "Y8shki9#83c1a14255f638a671633b39b66679d7"
+    watching, _ = start(onboarding, tab)
+    link = link_for(tab)
+    watching.links["iwz"] = link
+    tab.url = "https://example.com/somewhere-else"
+
+    await onboarding._auto_copy(watching, link)
+
+    assert tab.copy_clicks == 0
+
+
+async def test_auto_copy_does_nothing_when_automation_is_off(onboarding, manager, monkeypatch):
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: False)
+    stub_human_click(monkeypatch)
+    tab = Tab(CALLBACK_URL)
+    tab.shows = "Y8shki9#83c1a14255f638a671633b39b66679d7"
+    watching, _ = start(onboarding, tab)
+    link = link_for(tab)
+    watching.links["iwz"] = link
+
+    await onboarding._auto_copy(watching, link)
+
+    assert tab.copy_clicks == 0
 
 
 async def test_a_retry_waits_for_its_own_new_page_then_takes_orders(onboarding, manager, remote):

@@ -86,8 +86,10 @@ TAKEN = "() => { window.__cpmCopies = 0 }"
 READ = "() => document.body ? document.body.innerText : ''"
 #: How often the tab is asked whether the button was pressed, in milliseconds.
 COPY_POLL_MS = 200
-#: How often an automatic Authorize/Copy code button is looked for, in seconds.
+#: How often an automatic Authorize/Copy code button is looked for, in seconds,
+#: and how long the page has to offer it.
 AUTO_CLICK_POLL = 0.25
+AUTO_CLICK_WAIT = 30.0
 
 State = Literal[
     "waiting",
@@ -639,11 +641,15 @@ class Onboarding:
         """
         page = tab.page
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 30.0
+        deadline = loop.time() + AUTO_CLICK_WAIT
         try:
             button = page.get_by_role("button", name="Authorize", exact=True)
             while loop.time() < deadline:
                 if not self._current(watching, tab) or tab.settled:
+                    return
+                # The link tab may have moved on while this waited; a same-named
+                # button on another page is not this order's consent.
+                if not at_any(str(getattr(page, "url", "")), AUTHORIZE):
                     return
                 if await button.is_visible() and await button.is_enabled():
                     if not automation_enabled(self.manager.storage):
@@ -656,6 +662,10 @@ class Onboarding:
                     )
                     return
                 await asyncio.sleep(AUTO_CLICK_POLL)
+            logger.info(
+                f"Authorize button not found in {AUTO_CLICK_WAIT:.0f}s "
+                f"for profile {watching.profile_id}"
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the page stays for the person
@@ -670,12 +680,18 @@ class Onboarding:
         """
         page = tab.page
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 30.0
+        deadline = loop.time() + AUTO_CLICK_WAIT
         try:
             button = page.locator('button:has-text("Copy code")').first
             while loop.time() < deadline:
                 if not self._current(watching, tab) or tab.settled:
                     return
+                # Still the callback page, and the code it shows is this link's.
+                if not at_any(str(getattr(page, "url", "")), CALLBACK):
+                    return
+                if code_in(await page.evaluate(READ), tab.state) is None:
+                    await asyncio.sleep(AUTO_CLICK_POLL)
+                    continue
                 if await button.is_visible() and await button.is_enabled():
                     if not automation_enabled(self.manager.storage):
                         return
@@ -687,6 +703,10 @@ class Onboarding:
                     )
                     return
                 await asyncio.sleep(AUTO_CLICK_POLL)
+            logger.info(
+                f"Copy code button not found in {AUTO_CLICK_WAIT:.0f}s "
+                f"for profile {watching.profile_id}"
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the page stays for the person
