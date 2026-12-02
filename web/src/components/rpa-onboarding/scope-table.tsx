@@ -186,6 +186,7 @@ const LAST_REASONS: Record<string, string> = {
   rpa_browser_gone: 'The browser was closed',
   rpa_tab_closed: 'The tab was closed',
   rpa_login_timeout: 'Sign-in did not finish',
+  rpa_sign_in_failed: 'Sign-in did not get through',
   rpa_page_not_ready: 'The page did not load',
   rpa_wrong_account: 'Signed in as another account',
   rpa_challenge: 'The challenge was not passed',

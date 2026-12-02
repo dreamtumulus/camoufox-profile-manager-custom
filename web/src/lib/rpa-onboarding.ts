@@ -291,6 +291,7 @@ export const PROGRESS_FAILURES: Record<string, string> = {
   rpa_create_failed: 'The account was not created.',
   rpa_page_not_ready: 'The page did not load claude.ai/new.',
   rpa_login_timeout: 'Sign-in did not finish in 10 minutes.',
+  rpa_sign_in_failed: 'The automatic sign-in did not get through.',
   rpa_tab_closed: 'The tab was closed.',
   rpa_wrong_account: 'The browser is signed in as another account.',
 }

@@ -788,7 +788,7 @@ class Onboarding:
                     # Signed out: the sign-in is done here when automation is on, or by
                     # the person; either way this page then comes back to /new, or
                     # on to /onboarding.
-                    await page.wait_for_url(retry_landed, timeout=LOGIN_WAIT_MS)
+                    got_through = await _landed_or_gave_up(page, signing_in)
                 except Exception:  # noqa: BLE001 - the wait timed out or the page went away
                     if signing_in is not None and not signing_in.done():
                         signing_in.cancel()
@@ -799,6 +799,9 @@ class Onboarding:
                     raise OnboardingError(
                         "Sign-in did not finish", 504, "rpa_login_timeout"
                     ) from None
+                if not got_through:
+                    # The automatic sign-in is stuck: the page is not waited for any longer.
+                    raise OnboardingError("Sign-in did not get through", 502, "rpa_sign_in_failed")
                 trail.log(who, "retry_page", "signed_in", tab=tab, ms=trail.ms_since(waited))
             waited = trail.started()
             landed = await self._retry_page_ready(page)
@@ -1843,6 +1846,33 @@ def _closed(watching: Watch, page: Any) -> OnboardingError | None:
     if not others:
         return OnboardingError("The browser was closed", 409, "rpa_browser_gone")
     return OnboardingError("The tab was closed", 409, "rpa_tab_closed")
+
+
+async def _landed_or_gave_up(page: Any, signing_in: asyncio.Task[Any] | None) -> bool:
+    """Wait for a retry's page to be signed in; False when the automatic sign-in ends stuck first.
+
+    A sign-in that got through, or is the person's, leaves the page to be
+    waited for as before. Raises as the page's own wait does: when it runs
+    out of time, or the page goes away.
+    """
+    from .. import browser_session
+
+    landing = asyncio.ensure_future(page.wait_for_url(retry_landed, timeout=LOGIN_WAIT_MS))
+    try:
+        if signing_in is not None:
+            await asyncio.wait({landing, signing_in}, return_when=asyncio.FIRST_COMPLETED)
+            if (
+                not landing.done()
+                and not signing_in.cancelled()
+                and signing_in.exception() is None
+                and browser_session.gave_up(signing_in.result())
+            ):
+                return False
+        await landing
+        return True
+    finally:
+        if not landing.done():
+            landing.cancel()
 
 
 def _said(exc: OnboardingError) -> str | None:

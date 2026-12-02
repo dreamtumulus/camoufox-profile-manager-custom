@@ -1092,7 +1092,8 @@ The row's `last_results` says which systems are eligible; the answer's
 The call is recorded in the audit log as `retry_rpa_row`. The page work is a
 task: this answer comes at once, and `GET /rpa-onboarding/progress` says how
 it goes. A page that is not accepted ends as `failed` with
-`rpa_page_not_ready` or `rpa_login_timeout`; the row keeps its Retry button.
+`rpa_page_not_ready`, `rpa_login_timeout` or `rpa_sign_in_failed`; the row keeps its
+Retry button.
 
 ### Step two: from sign-in to onboarding, the authorize link
 
@@ -1211,6 +1212,7 @@ from when the link was handed out.
 | `rpa_order_settled` | The platform says the order already has its final result. |
 | `rpa_page_not_ready` | A retry's page did not reach `claude.ai/new` and load in time; no order was taken. |
 | `rpa_login_timeout` | A retry went to `/login` and the person did not finish signing in within 10 minutes; no order was taken. |
+| `rpa_sign_in_failed` | The automatic sign-in (address, SSO, Authentik) did not get through, also after the page was opened once more; no order was taken. Written for a queued row as well, which then ends at once instead of waiting out its 10 minutes. |
 | `rpa_link_invalid` | What the platform handed out is not an HTTPS address; it is not opened. |
 | `rpa_browser_gone` | The browser was closed before the link could be opened. |
 

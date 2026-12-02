@@ -254,3 +254,60 @@ async def test_the_queue_row_s_first_line_carries_the_account_and_its_place(
     )
     assert (first["queue_run"], first["position"]) == ("q1", 3)
     assert first["run_id"]
+
+
+# --- a row whose own sign-in is stuck is not waited for until the row runs out of time ---
+
+
+def waited_row(monkeypatch, manager, state="waiting", gave_up=True, retry_task=None, running=False):
+    """A watched row as `wait_for_result` finds it, and whether its sign-in gave up."""
+    from camoufox_pm.core.rpa_onboarding import watch as watch_module
+
+    watching = SimpleNamespace(
+        progress={"onedayapi": watch_module.Progress(state)},
+        running=lambda: running,
+        retry_task=retry_task,
+    )
+    monkeypatch.setattr(
+        watch_module, "of", lambda _manager: SimpleNamespace(watches={"p1": watching})
+    )
+    monkeypatch.setattr(oq, "POLL", 0.01)
+    manager.browser_sessions = SimpleNamespace(sign_in_gave_up=lambda profile_id: gave_up)
+    return watching
+
+
+async def test_a_row_whose_sign_in_gave_up_fails_at_once(manager, monkeypatch):
+    waited_row(monkeypatch, manager)
+
+    result = await oq.wait_for_result(manager, "p1", "user@example.com", ["onedayapi"], 30.0)
+
+    assert result == ("failed", "rpa_sign_in_failed")
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"gave_up": False},  # still signing in, or signed in
+        {"state": "opened"},  # the page came to onboarding after all: its link is open
+        {"running": True},  # a round is under way
+    ],
+)
+async def test_a_row_that_may_still_come_through_is_waited_for(manager, monkeypatch, row):
+    waited_row(monkeypatch, manager, **row)
+
+    result = await oq.wait_for_result(manager, "p1", "user@example.com", ["onedayapi"], 0.1)
+
+    assert result == ("timeout", "rpa_row_timeout")
+
+
+async def test_a_retry_s_sign_in_is_the_retry_s_to_report(manager, monkeypatch):
+    import asyncio
+
+    # A retry reports its own page's sign-in; the start page's task is not asked about.
+    unfinished = asyncio.get_running_loop().create_future()
+    waited_row(monkeypatch, manager, state="waiting_login", retry_task=unfinished)
+
+    result = await oq.wait_for_result(manager, "p1", "user@example.com", ["onedayapi"], 0.1)
+
+    assert result == ("timeout", "rpa_row_timeout")
+    unfinished.cancel()

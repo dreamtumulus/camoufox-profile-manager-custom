@@ -412,3 +412,206 @@ async def test_a_start_page_signed_in_as_another_account_is_signed_out_first(fas
     # Then signed in with this row's address on the sign-in page it came to.
     assert "pressed" in outcome
     assert ("fill", "email") in page.log
+
+
+# --- a page with no form is loaded again; a sign-in that is stuck is done once more ---
+
+
+class ReloadablePage(FakePage):
+    def __init__(self, url):
+        super().__init__(url)
+        self.reloads = 0
+        self.went: list[str] = []
+
+    async def reload(self, **kwargs):
+        self.reloads += 1
+
+    async def goto(self, url, **kwargs):
+        self.went.append(url)
+        self.url = "https://claude.ai/login"
+
+
+async def test_an_authentik_page_with_no_field_is_loaded_again(fast, human_calls, monkeypatch):
+    page = ReloadablePage("https://auth.example.com/if/flow/default-authentication-flow/")
+    answers = iter(
+        [
+            ("none", None),
+            ("identity", FakeLocator(page, "identity")),
+            ("password", FakeLocator(page, "password")),
+            ("onboarding", None),
+        ]
+    )
+    waits = []
+
+    async def fake_wait(page, seconds):
+        waits.append(seconds)
+        return next(answers)
+
+    monkeypatch.setattr(bs, "_authentik_wait", fake_wait)
+
+    outcome = await bs._authentik_login(page, "me@example.com", "secret")
+
+    assert outcome == "identity entered; password entered and submitted"
+    assert not bs.gave_up(outcome)
+    assert page.reloads == 1
+    # The empty page is given the short wait, not the three minutes of a stage.
+    assert waits[0] == bs.AUTHENTIK_FORM_WAIT
+
+
+async def test_an_authentik_page_still_empty_after_two_reloads_is_stuck(
+    fast, human_calls, monkeypatch
+):
+    page = ReloadablePage("https://auth.example.com/if/flow/default-authentication-flow/")
+    waits = []
+
+    async def fake_wait(page, seconds):
+        waits.append(seconds)
+        return "none", None
+
+    monkeypatch.setattr(bs, "_authentik_wait", fake_wait)
+
+    outcome = await bs._authentik_login(page, "me@example.com", "secret")
+
+    assert outcome == "no Authentik sign-in form appeared"
+    assert bs.gave_up(outcome) and outcome.again
+    assert page.reloads == bs.AUTHENTIK_RELOADS == 2 and len(waits) == 3
+
+
+async def test_an_authentik_page_that_cannot_be_loaded_again_is_stuck(
+    fast, human_calls, monkeypatch
+):
+    page = FakePage("https://auth.example.com/if/flow/default-authentication-flow/")
+
+    async def fake_wait(page, seconds):
+        return "none", None
+
+    monkeypatch.setattr(bs, "_authentik_wait", fake_wait)
+
+    # This page has no reload at all: the failure is not passed on.
+    outcome = await bs._authentik_login(page, "me@example.com", "secret")
+
+    assert outcome == "no Authentik sign-in form appeared" and bs.gave_up(outcome)
+
+
+def sso_outcomes(monkeypatch, *outcomes):
+    """Stand in for the sign-in itself: one outcome per go."""
+    left = list(outcomes)
+    goes = []
+
+    async def fake_sso(page, url, email, sso_password=None, human=None):
+        goes.append(page.url)
+        return left.pop(0)
+
+    monkeypatch.setattr(bs, "_sign_in_with_sso", fake_sso)
+    return goes
+
+
+async def test_a_stuck_sign_in_opens_the_page_again_and_is_done_once_more(
+    fast, human_calls, monkeypatch
+):
+    goes = sso_outcomes(
+        monkeypatch, bs._stuck("no Authentik sign-in form appeared"), "password entered"
+    )
+    page = ReloadablePage("https://claude.ai/login")
+
+    outcome = await bs.sign_in_on(page, "https://claude.ai", "me@example.com", "p1", "secret")
+
+    assert outcome == "password entered" and not bs.gave_up(outcome)
+    assert page.went == ["https://claude.ai"] and len(goes) == 2
+
+
+async def test_a_sign_in_stuck_twice_says_so_and_is_not_done_a_third_time(
+    fast, human_calls, monkeypatch
+):
+    goes = sso_outcomes(
+        monkeypatch,
+        bs._stuck("no sign-in form appeared"),
+        bs._stuck("no Authentik sign-in form appeared"),
+    )
+    page = ReloadablePage("https://claude.ai/login")
+
+    outcome = await bs.sign_in_on(page, "https://claude.ai", "me@example.com", "p1", "secret")
+
+    assert outcome == "no Authentik sign-in form appeared" and bs.gave_up(outcome)
+    assert page.went == ["https://claude.ai"] and len(goes) == 2
+
+
+async def test_a_sign_in_page_that_keeps_asking_is_not_entered_again(
+    fast, human_calls, monkeypatch
+):
+    # Identity and password were entered three times: the same again is not what it lacks.
+    goes = sso_outcomes(monkeypatch, bs._stuck("left on the sign-in page", again=False))
+    page = ReloadablePage("https://claude.ai/login")
+
+    outcome = await bs.sign_in_on(page, "https://claude.ai", "me@example.com", "p1", "secret")
+
+    assert bs.gave_up(outcome) and page.went == [] and len(goes) == 1
+
+
+async def test_without_the_password_nothing_is_done_again_or_called_stuck(
+    fast, human_calls, monkeypatch
+):
+    # The rest of the sign-in is the person's, at the window.
+    goes = sso_outcomes(monkeypatch, bs._stuck("no sign-in form appeared"))
+    page = ReloadablePage("https://claude.ai/login")
+
+    outcome = await bs.sign_in_on(page, "https://claude.ai", "me@example.com", "p1")
+
+    assert outcome == "no sign-in form appeared" and not bs.gave_up(outcome)
+    assert page.went == [] and len(goes) == 1
+
+
+async def test_a_sign_in_that_breaks_off_is_done_once_more(fast, human_calls, monkeypatch):
+    left = [RuntimeError("the form changed"), None]
+
+    async def fake_sso(page, url, email, sso_password=None, human=None):
+        failure = left.pop(0)
+        if failure is not None:
+            raise failure
+        return "password entered"
+
+    monkeypatch.setattr(bs, "_sign_in_with_sso", fake_sso)
+    page = ReloadablePage("https://claude.ai/login")
+
+    outcome = await bs.sign_in_on(page, "https://claude.ai", "me@example.com", "p1", "secret")
+
+    assert outcome == "password entered" and page.went == ["https://claude.ai"]
+
+
+async def test_another_account_that_cannot_be_signed_out_is_stuck(fast, human_calls, monkeypatch):
+    async def not_signed_out(page, email):
+        return "not_signed_out"
+
+    monkeypatch.setattr(bs, "ensure_account", not_signed_out)
+
+    class StaysSignedIn(SignedInPage):
+        async def goto(self, url, **kwargs):
+            self.went.append(url)
+
+    page = StaysSignedIn("previous@example.com")
+
+    outcome = await bs.sign_in_on(page, "https://claude.ai", "me@example.com", "p1", "secret")
+
+    assert outcome == "signed in as another account; not signed out" and bs.gave_up(outcome)
+    # Opened once more, and found signed in as the other account again.
+    assert page.went == ["https://claude.ai"]
+
+
+async def test_the_words_of_a_stuck_authentik_keep_it_stuck_in_the_whole_outcome(
+    fast, human_calls, monkeypatch
+):
+    async def fake_authentik(page, email, password):
+        return bs._stuck("no Authentik sign-in form appeared")
+
+    async def reached(page, seconds):
+        return True
+
+    monkeypatch.setattr(bs, "_authentik_login", fake_authentik)
+    monkeypatch.setattr(bs, "_reached_authentik", reached)
+    page = FakePage("https://claude.ai/login")
+
+    outcome = await bs._sign_in_with_sso(
+        page, "https://claude.ai/login", "me@example.com", "secret"
+    )
+
+    assert outcome.endswith("no Authentik sign-in form appeared") and bs.gave_up(outcome)

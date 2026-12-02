@@ -262,20 +262,67 @@ document.getElementById('flow').addEventListener('submit', event => {
         await manager.close("p")
 
 
+async def on_authentik_in_turn(page, *pages):
+    """Show the pages in turn at Authentik's flow address, one per load; the last one stays."""
+    served = []
+
+    async def serve(route):
+        html = pages[min(len(served), len(pages) - 1)]
+        served.append(html)
+        await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+
+    await page.route(AUTHENTIK_URL, serve)
+    await page.goto(AUTHENTIK_URL)
+    return served
+
+
+#: Authentik as it was seen on 2026-12-02: the page came, with no field on it, and stayed so.
+AUTHENTIK_EMPTY = "<!doctype html><title>auth.example.test</title><p>&nbsp;</p>"
+
+
 @pytest.mark.browser
 @pytest.mark.asyncio
-async def test_authentik_with_no_form_stops_without_retrying(tmp_path, monkeypatch):
+async def test_authentik_with_no_form_is_loaded_again_twice_and_then_given_up(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(browser_session, "AUTHENTIK_STEP_WAIT", 0.2)
+    monkeypatch.setattr(browser_session, "AUTHENTIK_FORM_WAIT", 0.5)
     manager = BrowserSessionManager()
     session = await manager.launch("p", launch_options(tmp_path / "profile"))
     try:
         (page,) = session.context.pages
-        await on_authentik(page, "<p>waiting for the identity provider</p>")
+        served = await on_authentik_in_turn(page, AUTHENTIK_EMPTY)
 
         outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
 
         assert outcome == "no Authentik sign-in form appeared"
+        assert browser_session.gave_up(outcome)
+        # Loaded at first, and again twice.
+        assert len(served) == 3
         assert await page.locator("input").count() == 0
+    finally:
+        await manager.close("p")
+
+
+@pytest.mark.browser
+@pytest.mark.asyncio
+async def test_authentik_that_comes_up_empty_shows_its_form_when_loaded_again(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(browser_session, "AUTHENTIK_STEP_WAIT", 2.0)
+    monkeypatch.setattr(browser_session, "AUTHENTIK_FORM_WAIT", 1.0)
+    manager = BrowserSessionManager()
+    session = await manager.launch("p", launch_options(tmp_path / "profile"))
+    try:
+        (page,) = session.context.pages
+        served = await on_authentik_in_turn(page, AUTHENTIK_EMPTY, AUTHENTIK_PAGE)
+
+        outcome = await browser_session._authentik_login(page, ADDRESS, AUTHENTIK_PASSWORD)
+
+        assert outcome == "identity entered; password entered and submitted"
+        assert not browser_session.gave_up(outcome)
+        assert len(served) == 2
+        assert (await page.locator("#state").text_content()).strip() == "identity password"
     finally:
         await manager.close("p")
 

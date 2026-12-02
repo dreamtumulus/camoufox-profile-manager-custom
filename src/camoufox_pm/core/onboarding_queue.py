@@ -118,6 +118,11 @@ async def challenge_seen(manager: Any, profile_id: str) -> bool:
     return False
 
 
+def _untouched(progress: Any) -> bool:
+    """Whether nothing has been done for a system yet: no passage has begun it."""
+    return progress is None or progress.state == "waiting"
+
+
 async def wait_for_result(
     manager: Any,
     profile_id: str,
@@ -162,6 +167,15 @@ async def wait_for_result(
                 return "failed", next(
                     (one.reason for one in said if one and one.reason), "rpa_retry_failed"
                 )
+        # The row's own sign-in did what it could and is stuck, and no system has
+        # been begun: the page will not come to onboarding by waiting for it.
+        if (
+            retry_task is None
+            and not watching.running()
+            and all(_untouched(watching.progress.get(code)) for code in codes)
+            and manager.browser_sessions.sign_in_gave_up(profile_id)
+        ):
+            return "failed", "rpa_sign_in_failed"
         await asyncio.sleep(POLL)
     return "timeout", "rpa_row_timeout"
 

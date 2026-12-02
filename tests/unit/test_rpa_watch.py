@@ -1683,6 +1683,55 @@ async def test_a_retry_that_finds_sign_in_signs_in_when_automation_is_on(
     assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
 
 
+async def test_a_retry_whose_automatic_sign_in_gave_up_fails_without_waiting_ten_minutes(
+    onboarding, manager, remote, monkeypatch
+):
+    from camoufox_pm.core import browser_session
+
+    async def sign_in_on(*args):
+        return browser_session._stuck("no Authentik sign-in form appeared")
+
+    monkeypatch.setattr(browser_session, "sign_in_on", sign_in_on)
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    monkeypatch.setattr(watch, "authentik_password", lambda _storage: "shared-secret")
+    page = RetryPage(goto_to="https://claude.ai/login")
+    # The page never comes back to /new: only the sign-in's word ends the wait.
+    page.login_gate = asyncio.Event()
+    watching = await retrying(onboarding, manager, page)
+
+    await asyncio.wait_for(watching.retry_task, 5)
+
+    assert remote.orders == {}
+    assert (states(watching), watching.progress["iwz"].reason) == (
+        {"iwz": "failed"},
+        "rpa_sign_in_failed",
+    )
+
+
+async def test_a_retry_whose_sign_in_got_through_is_still_waited_for(
+    onboarding, manager, remote, monkeypatch
+):
+    from camoufox_pm.core import browser_session
+
+    async def sign_in_on(*args):
+        return "identity entered; password entered and submitted"
+
+    monkeypatch.setattr(browser_session, "sign_in_on", sign_in_on)
+    monkeypatch.setattr(watch, "automation_enabled", lambda _storage: True)
+    monkeypatch.setattr(watch, "authentik_password", lambda _storage: "shared-secret")
+    page = RetryPage(goto_to="https://claude.ai/login")
+    page.login_gate = asyncio.Event()
+    watching = await retrying(onboarding, manager, page)
+    await asyncio.sleep(0.05)
+
+    # Submitted, and the page is on its way back: nothing has failed.
+    assert states(watching) == {"iwz": "waiting_login"}
+    page.login_gate.set()
+    await watching.retry_task
+    await done(watching)
+    assert states(watching) == {"iwz": "opened"} and len(remote.orders) == 1
+
+
 async def test_a_retry_that_finds_sign_in_leaves_it_to_the_person_when_automation_is_off(
     onboarding, manager, remote, monkeypatch
 ):

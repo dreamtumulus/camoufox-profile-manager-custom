@@ -1430,6 +1430,49 @@ async def test_a_sign_in_form_that_fails_leaves_the_browser_running_and_the_addr
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "gave_up"),
+    [
+        (bs._stuck("no Authentik sign-in form appeared"), True),
+        ("identity entered; password entered and submitted", False),
+    ],
+)
+async def test_the_session_says_whether_its_start_page_sign_in_gave_up(
+    monkeypatch, outcome, gave_up
+):
+    entered = asyncio.Event()
+    leave = asyncio.Event()
+
+    async def sign_in_on(page, url, email, profile_id, sso_password, human_level):
+        entered.set()
+        await leave.wait()
+        return outcome
+
+    monkeypatch.setattr(bs, "sign_in_on", sign_in_on)
+    manager, session = started(FakeContext(FakePage()))
+    assert manager.sign_in_gave_up("p") is False  # no start page yet
+
+    manager.open_start_page("p", START, email=ADDRESS, sso_password="shared-secret")
+    await entered.wait()
+    assert manager.sign_in_gave_up("p") is False  # still at it
+    leave.set()
+    await session.start_page_task
+
+    assert manager.sign_in_gave_up("p") is gave_up
+    assert manager.sign_in_gave_up("another") is False
+
+
+@pytest.mark.asyncio
+async def test_a_start_page_with_no_sign_in_to_do_has_not_given_up():
+    manager, session = started(FakeContext(FakePage()))
+
+    manager.open_start_page("p", START)
+    await session.start_page_task
+
+    assert manager.sign_in_gave_up("p") is False
+
+
+@pytest.mark.asyncio
 async def test_closing_the_browser_stops_the_wait_for_a_sign_in_form(monkeypatch):
     monkeypatch.setattr(bs, "EMAIL_FIELD_WAIT", 3600)
     looked = asyncio.Event()

@@ -308,6 +308,10 @@ AUTHENTIK_FLOW_PATH = "/if/flow/default-authentication-flow"
 AUTHENTIK_PASSWORD_ID = "input#ak-stage-password-input"
 AUTHENTIK_PASSWORD = 'input[name="password"], input[type="password"]'
 AUTHENTIK_STEP_WAIT = 180.0
+#: How long Authentik's page may show no field before it is loaded again, and how
+#: often. The form has been seen to come within ten seconds, or not at all.
+AUTHENTIK_FORM_WAIT = 20.0
+AUTHENTIK_RELOADS = 2
 #: After the identity was submitted, how long Authentik may take to show its next stage.
 AUTHENTIK_NEXT_STAGE_WAIT = 30.0
 # The password input is inside Authentik's flow component. Its open shadow
@@ -592,6 +596,35 @@ def _trail(event: str, **fields: Any) -> None:
     trail.log(None, "sign_in", event, **fields)
 
 
+class Outcome(str):
+    """What a sign-in did, in words fit for the log (no values).
+
+    `stuck` when it did not get through and the page will not go on by
+    itself; `again` when opening the page once more may get it through.
+    """
+
+    stuck: bool = False
+    again: bool = False
+
+
+def _stuck(said: str, again: bool = True) -> Outcome:
+    outcome = Outcome(said)
+    outcome.stuck, outcome.again = True, again
+    return outcome
+
+
+def _as(of: str, said: str) -> str:
+    """`said`, as stuck as the outcome `of` it ends with."""
+    if getattr(of, "stuck", False):
+        return _stuck(said, getattr(of, "again", True))
+    return said
+
+
+def gave_up(outcome: Any) -> bool:
+    """Whether a sign-in's outcome says it did not get through."""
+    return bool(getattr(outcome, "stuck", False))
+
+
 async def _wait_for_sign_in(page: Any, field: Any, seconds: float) -> bool:
     """Wait for the address field; a Cloudflare challenge is left for a person to press."""
     loop = asyncio.get_running_loop()
@@ -703,6 +736,35 @@ async def _authentik_wait(page: Any, seconds: float) -> tuple[str, Any | None]:
         await asyncio.sleep(_POLL)
 
 
+async def _authentik_form(page: Any) -> tuple[str, Any | None]:
+    """Wait for Authentik's stage as `_authentik_wait` does, loading an empty page again.
+
+    Authentik's page can come up with no field at all and stay that way;
+    loaded again, it shows its form. "none" only when the page still shows no
+    field after the reloads, or could not be loaded again.
+    """
+    loop = asyncio.get_running_loop()
+    for reload in range(1, AUTHENTIK_RELOADS + 2):
+        began = loop.time()
+        kind, field = await _authentik_wait(page, AUTHENTIK_FORM_WAIT)
+        if kind != "none" or reload > AUTHENTIK_RELOADS:
+            return kind, field
+        _trail(
+            "authentik_reloading",
+            level="WARNING",
+            reload=reload,
+            ms=int((loop.time() - began) * 1000),
+            url=getattr(page, "url", ""),
+            **await _stage_shows(page),
+        )
+        try:
+            await page.reload(wait_until="commit", timeout=START_PAGE_TIMEOUT * 1000)
+        except Exception as exc:  # noqa: BLE001 - a page that cannot be loaded again shows no form
+            trail.error(None, "sign_in", "authentik_not_reloaded", exc, reload=reload)
+            break
+    return "none", None
+
+
 async def _authentik_password_wait(page: Any, seconds: float) -> tuple[str, Any | None]:
     """After the identity was submitted, wait for the password stage or onboarding.
 
@@ -790,13 +852,15 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
     page already holds one. The password is the shared one from Settings. A
     SAML flow can come back to the identity stage after a submit; then the two
     stages are entered again, at most twice, so a restart does not leave an
-    empty form. Returns what was done, in words fit for the log (no values).
+    empty form. A page that shows no field is loaded again before it is given
+    up. Returns what was done, in words fit for the log (no values); stuck
+    when no form came, or the sign-in page was still there after the last try.
     """
     done: list[str] = []
     loop = asyncio.get_running_loop()
     for attempt in range(1, 4):
         began = loop.time()
-        kind, field = await _authentik_wait(page, AUTHENTIK_STEP_WAIT)
+        kind, field = await _authentik_form(page)
         _trail(
             "authentik_stage",
             attempt=attempt,
@@ -812,7 +876,7 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
             return _said(done, "the page left Authentik")
         if kind == "none":
             _trail("authentik_no_form", level="WARNING", attempt=attempt)
-            return _said(done, "no Authentik sign-in form appeared")
+            return _stuck(_said(done, "no Authentik sign-in form appeared"))
         if kind == "identity":
             # The identity stage always comes with its field; only the others have none.
             assert field is not None
@@ -857,7 +921,7 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
                 ms=int((loop.time() - began) * 1000),
                 url=getattr(page, "url", ""),
             )
-            return _said(done, "no Authentik password form appeared")
+            return _stuck(_said(done, "no Authentik password form appeared"))
         _trail(
             "authentik_password_submitted", attempt=attempt, ms=int((loop.time() - began) * 1000)
         )
@@ -879,7 +943,8 @@ async def _authentik_login(page: Any, email: str, password: str) -> str:
             continue
         return _said(done, "")
     _trail("authentik_gave_up", level="WARNING", url=getattr(page, "url", ""))
-    return _said(done, "left on the sign-in page")
+    # Entered three times and still asked: entering it again is not what it lacks.
+    return _stuck(_said(done, "left on the sign-in page"), again=False)
 
 
 async def _sign_in_with_sso(
@@ -897,7 +962,8 @@ async def _sign_in_with_sso(
     only once it is shown and enabled, while the field still holds this address.
     With `sso_password`, the Authentik identity and password pages that follow
     are filled and submitted too; without it, the identity provider's page is
-    for the person. Returns what was done, in words fit for the log (no values).
+    for the person. Returns what was done, in words fit for the log (no values);
+    stuck when it could not do its part.
     """
     site = _site(url)
     if not sso_password:
@@ -916,13 +982,14 @@ async def _sign_in_with_sso(
         _trail("email_field_wait_timed_out", level="WARNING", url=getattr(page, "url", ""))
         ready = False
     if not ready:
-        return "no sign-in form appeared"  # signed in, a challenge, or it never loaded
+        # Signed in, a challenge, or it never loaded.
+        return _stuck("no sign-in form appeared")
     if _site(page.url) != site:
-        return "the page went to another site; nothing entered"
+        return _stuck("the page went to another site; nothing entered")
     held = await field.input_value()
     if held and not _same_address(held, email):
         _trail("email_field_held_something_else", level="WARNING")
-        return "the email field already held something; left alone"
+        return _stuck("the email field already held something; left alone")
     if not held:
         if human is not None:
             await human_type(page, field, email, human=human)
@@ -939,7 +1006,7 @@ async def _sign_in_with_sso(
         # Filling sets the value in one step. A form that listens for keys has
         # seen none, so give it the keys before concluding there is no SSO.
         if _site(page.url) != site or not _same_address(await field.input_value(), email):
-            return f"{how}; the page or the field changed, nothing pressed"
+            return _stuck(f"{how}; the page or the field changed, nothing pressed")
         if human is not None:
             await human_type(page, field, email, human=human)
         else:
@@ -949,13 +1016,13 @@ async def _sign_in_with_sso(
         _trail("email_typed_again_as_keys")
         if not await _pressable_within(button, SSO_WAIT_AFTER_TYPING):
             _trail("sso_button_not_offered", level="WARNING", url=getattr(page, "url", ""))
-            return f"{how}; no SSO button was offered, nothing pressed"
+            return _stuck(f"{how}; no SSO button was offered, nothing pressed")
     if _site(page.url) != site or not _same_address(await field.input_value(), email):
-        return f"{how}; the page or the field changed, nothing pressed"
+        return _stuck(f"{how}; the page or the field changed, nothing pressed")
     # What is about to be pressed, read from the control itself.
     label = " ".join((await button.inner_text()).split())
     if not _SSO_LABEL.search(label) or _MAIL_LABEL.search(label):
-        return f"{how}; the SSO button changed, nothing pressed"
+        return _stuck(f"{how}; the SSO button changed, nothing pressed")
     if human is not None:
         await human_click(page, button, human=human)
     else:
@@ -966,9 +1033,9 @@ async def _sign_in_with_sso(
         # The start page's own address field matches Authentik's identity field
         # too; nothing is looked for until the page is on Authentik's flow.
         if not await _reached_authentik(page, AUTHENTIK_STEP_WAIT):
-            return f'{how}; pressed "{shown}"; the page did not reach Authentik'
+            return _stuck(f'{how}; pressed "{shown}"; the page did not reach Authentik')
         done = await _authentik_login(page, email, sso_password)
-        return f'{how}; pressed "{shown}"; {done}'
+        return _as(done, f'{how}; pressed "{shown}"; {done}')
     return f'{how}; pressed "{shown}"'
 
 
@@ -979,8 +1046,11 @@ async def _open_start_page(
     profile_id: str,
     sso_password: str | None = None,
     human_level: str = "basic",
-) -> None:
-    """The start page, and on it the profile's address when it has one."""
+) -> str | None:
+    """The start page, and on it the profile's address when it has one.
+
+    Returns what the sign-in did, or None when there was none to do.
+    """
     began = asyncio.get_running_loop().time()
     page = await _show_start_page(context, url)
     trail.log(
@@ -993,8 +1063,8 @@ async def _open_start_page(
     if page is None or not email:
         if page is not None:
             _trail("skipped", reason="automation_off")
-        return
-    await sign_in_on(page, url, email, profile_id, sso_password, human_level)
+        return None
+    return await sign_in_on(page, url, email, profile_id, sso_password, human_level)
 
 
 async def sign_in_on(
@@ -1004,14 +1074,43 @@ async def sign_in_on(
     profile_id: str,
     sso_password: str | None = None,
     human_level: str = "basic",
-) -> str | None:
+) -> str:
     """On a page at `url`'s sign-in, enter the address, press SSO, and fill Authentik.
 
     What the start page does after a launch, for a page that is already
     there: a retry that finds its /new page signed out uses it on that page.
-    Never raises; returns what was done, in words fit for the log, or None
-    when it broke off.
+
+    With the Authentik password the whole sign-in is done here. When it did
+    not get through, `url` is opened on the page once more and it is done
+    again; what is still stuck after that is returned as stuck (`gave_up`),
+    for whoever waits on the page to stop waiting. Without the password the
+    rest is the person's: nothing is tried again and nothing is called stuck.
+
+    Never raises; returns what was done, in words fit for the log.
     """
+    outcome = await _sign_in_once(page, url, email, profile_id, sso_password, human_level)
+    if not sso_password:
+        return Outcome(outcome)
+    if not gave_up(outcome) or not getattr(outcome, "again", False):
+        return outcome
+    _trail("trying_again", level="WARNING", after=str(outcome), url=getattr(page, "url", ""))
+    try:
+        await page.goto(url, wait_until="commit", timeout=START_PAGE_TIMEOUT * 1000)
+    except Exception as exc:  # noqa: BLE001 - a page that cannot be opened again stays stuck
+        trail.error(None, "sign_in", "not_tried_again", exc, url=getattr(page, "url", ""))
+        return outcome
+    return await _sign_in_once(page, url, email, profile_id, sso_password, human_level)
+
+
+async def _sign_in_once(
+    page: Any,
+    url: str,
+    email: str,
+    profile_id: str,
+    sso_password: str | None,
+    human_level: str,
+) -> str:
+    """One go at the sign-in on this page. Never raises; stuck when it broke off."""
     began = asyncio.get_running_loop().time()
     human = human_for(human_level) if sso_password else None
     try:
@@ -1023,8 +1122,13 @@ async def sign_in_on(
                 _trail("finished", outcome="already signed in as this account")
                 return "already signed in as this account"
             if account == "not_signed_out":
-                _trail("finished", level="WARNING", outcome="signed in as another account")
-                return "signed in as another account; not signed out"
+                _trail(
+                    "finished",
+                    level="WARNING",
+                    outcome="signed in as another account",
+                    stuck=True,
+                )
+                return _stuck("signed in as another account; not signed out")
         outcome = await _sign_in_with_sso(page, url, email, sso_password, human=human)
     except Exception as exc:  # noqa: BLE001 - the window stays usable by hand
         # The type only: a driver error can quote the address it was typing.
@@ -1039,10 +1143,17 @@ async def sign_in_on(
             ms=int((asyncio.get_running_loop().time() - began) * 1000),
             url=getattr(page, "url", ""),
         )
-        return None
+        return _stuck("the sign-in broke off")
     waited = asyncio.get_running_loop().time() - began
     logger.info(f"Start page sign-in for profile {profile_id} after {waited:.0f}s: {outcome}")
-    _trail("finished", ms=int(waited * 1000), outcome=outcome, url=getattr(page, "url", ""))
+    _trail(
+        "finished",
+        level="WARNING" if gave_up(outcome) else "INFO",
+        ms=int(waited * 1000),
+        outcome=str(outcome),
+        url=getattr(page, "url", ""),
+        stuck=True if gave_up(outcome) else None,
+    )
     return outcome
 
 
@@ -1478,7 +1589,7 @@ class BrowserSessionManager:
             logger.warning("Ignoring the start page: it is not an http(s) address")
             return
 
-        def finished(task: asyncio.Task[None]) -> None:
+        def finished(task: asyncio.Task[str | None]) -> None:
             failure = None if task.cancelled() else task.exception()
             if failure is not None:
                 logger.info(
@@ -1493,6 +1604,18 @@ class BrowserSessionManager:
         )
         task.add_done_callback(finished)
         session.start_page_task = task
+
+    def sign_in_gave_up(self, profile_id: str) -> bool:
+        """Whether the start page's own sign-in has ended, and ended stuck.
+
+        False while it is still at it, when it got through, when there was
+        none to do, and for a browser that does not run.
+        """
+        session = self.active_sessions.get(profile_id)
+        task = None if session is None else session.start_page_task
+        if task is None or not task.done() or task.cancelled() or task.exception() is not None:
+            return False
+        return gave_up(task.result())
 
     async def show_site(self, profile_id: str, url: str) -> bool:
         """Bring to the front a tab this profile's browser already has on `url`'s site.
