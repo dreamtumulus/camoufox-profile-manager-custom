@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Copy, Layers, LogOut, Settings, Network, Users, Workflow } from 'lucide-react'
+import { BookUser, Copy, Layers, LogOut, Settings, Network, Users, Workflow } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
 import { LanguageSelector } from '@/components/language-selector'
@@ -14,6 +14,9 @@ import { systemAPI } from '@/lib/api'
 // access have no entry here: their pages are still served at their own
 // addresses, but the menu does not lead to them.
 const NAV = [
+  // The account library is to take the place of Profiles, the proxy library,
+  // templates and groups; those leave the menu once RPA onboarding reads it.
+  { href: '/account-library/', label: 'Account library', icon: BookUser },
   { href: '/', label: 'Profiles', icon: Users },
   { href: '/rpa-onboarding/', label: 'RPA onboarding', icon: Workflow },
   { href: '/proxies/', label: 'Proxy library', icon: Network },

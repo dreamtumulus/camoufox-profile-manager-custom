@@ -67,6 +67,10 @@ NEARBY_KM = 100.0
 FAR_KM = 500.0
 
 DEFAULT_TIMEOUT = 10.0
+# A proxy that fails is checked this many times in all, this long apart, where a
+# caller asks for that (check_with_retries); a plain check() asks once.
+CHECK_ROUNDS = 3
+CHECK_GAP = 5.0
 MAX_IP_RESPONSE_BYTES = 256
 
 HTTPS_TIMEOUT_ERROR = (
@@ -657,3 +661,32 @@ async def check(
     return ProxyCheckResult(
         reachable=True, latency_ms=latency, location=location, findings=findings
     )
+
+
+async def check_with_retries(
+    proxy: ProxyConfig | None,
+    settings: BrowserSettings,
+    *,
+    rounds: int | None = None,
+    gap: float | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    on_round: Callable[[int], None] | None = None,
+) -> ProxyCheckResult:
+    """check(), again for a proxy that did not answer: `rounds` in all, `gap` seconds apart.
+
+    The first round that passes is the answer, and only the last failure is
+    reported. A proxy that cannot be used as written is not asked twice: nothing
+    about it changes in five seconds. `on_round` is told which round begins.
+    """
+    rounds = CHECK_ROUNDS if rounds is None else rounds
+    gap = CHECK_GAP if gap is None else gap
+    result = ProxyCheckResult(reachable=False)
+    for number in range(1, rounds + 1):
+        if on_round is not None:
+            on_round(number)
+        result = await check(proxy, settings, timeout=timeout)
+        unusable = any(finding.level == "error" for finding in result.findings)
+        if result.reachable or unusable or number == rounds:
+            break
+        await asyncio.sleep(gap)
+    return result

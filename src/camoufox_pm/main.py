@@ -24,6 +24,7 @@ from camoufox_pm.api.middleware.maintenance import MaintenanceMiddleware
 from camoufox_pm.api.models.system import ErrorResponse, HealthResponse
 from camoufox_pm.api.routes import (
     access,
+    account_library,
     auth,
     auto_onboarding,
     cookies,
@@ -314,6 +315,7 @@ for _prefix, _in_schema in (("/api/v1", True), ("/api", False)):
             include_in_schema=_in_schema,
         )
     for _router, _tag in (
+        (account_library.router, "Account library"),
         (cookies.router, "Cookies"),
         (extensions.router, "Extensions"),
         (templates.router, "Templates"),

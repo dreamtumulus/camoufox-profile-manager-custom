@@ -303,6 +303,7 @@ class DatabaseManager:
         """)
 
         # Feature-owned table definitions keep metadata modules independent.
+        from .account_library import initialize_tables as initialize_account_library
         from .app_settings import initialize_tables as initialize_app_settings
         from .auto_onboarding.store import initialize_tables as initialize_auto_onboarding
         from .extension_library import initialize_tables as initialize_extensions
@@ -318,6 +319,7 @@ class DatabaseManager:
         initialize_templates(self._connection)
         initialize_saved_filters(self._connection)
         initialize_template_batches(self._connection)
+        initialize_account_library(self._connection)
         self._connection.commit()
 
     async def _create_indexes(self):
