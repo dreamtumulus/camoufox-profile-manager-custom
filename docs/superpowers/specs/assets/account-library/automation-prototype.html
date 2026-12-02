@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · RPA 上号（自动化搬进来）</title>
+<style>
+:root{--bg:#101113;--panel:#17191c;--raised:#22252a;--line:#30343a;--text:#edf0f4;--muted:#a1aab7;--orange:#ff8652;--action:#ff773c;--action-text:#211109;--green:#86d7ae;--warn:#edbd70;--red:#ff9297;--proto-bg:#1d1a10;--proto-line:#4a3d14;--proto-text:#e2c26a;color-scheme:dark}
+:root[data-theme=light]{--bg:#f6f7f8;--panel:#fff;--raised:#eef0f3;--line:#dfe3e8;--text:#242830;--muted:#626b77;--orange:#b94712;--green:#16714a;--warn:#885b12;--red:#b62e37;--proto-bg:#fbf3d9;--proto-line:#e3cf8b;--proto-text:#6b5410;color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+h2,h3,h4,p{margin:0}
+h2{font-size:22px;font-weight:500;letter-spacing:-.5px}
+h3{font-size:13px;font-weight:500}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:is(button,input,select):focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted);font-size:12px}
+.sub{margin-top:4px}
+.good{color:var(--green)}.warn{color:var(--warn)}.bad{color:var(--red)}.dim{color:var(--muted)}
+
+/* 原型说明：黄色的都不属于产品界面 */
+.proto{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding:8px 16px;background:var(--proto-bg);border-bottom:1px solid var(--proto-line);color:var(--proto-text);font-size:12px}
+.proto b{font-weight:600}
+.proto label{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.proto select{background:transparent;border:1px solid var(--proto-line);border-radius:5px;padding:4px 6px;font-size:12px;color:inherit;max-width:100%}
+.proto select option{color:#222}
+.proto button{background:transparent;border:1px solid var(--proto-line);border-radius:5px;padding:4px 9px;font-size:12px;color:inherit}
+.proto .grow{flex:1 1 auto}
+.todo{margin-top:12px;padding:9px 11px;border:1px dashed var(--proto-line);border-radius:6px;background:var(--proto-bg);color:var(--proto-text);font-size:12px}
+.todo b{font-weight:600}
+
+.app{display:grid;grid-template-columns:186px minmax(0,1fr);min-height:calc(100vh - 44px)}
+aside{padding:18px 9px;background:var(--panel);border-right:1px solid var(--line)}
+.brand{padding:0 9px 20px;font-size:12px;font-weight:500}
+.nav{padding:9px;font-size:13px;color:var(--muted);border-radius:6px;margin:2px 0;white-space:nowrap}
+.nav.active{background:var(--raised);color:var(--text);box-shadow:inset 2px 0 var(--orange)}
+main{min-width:0;padding:22px 26px 40px;max-width:1120px}
+
+.btn{border:1px solid var(--line);border-radius:5px;background:var(--raised);color:var(--text);padding:7px 11px;font-size:12px;min-height:34px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.quiet{background:transparent}
+
+.block{margin-top:22px}
+.block:first-child{margin-top:0}
+.block-head{display:flex;gap:4px 12px;align-items:baseline;flex-wrap:wrap;margin-bottom:10px}
+.block-head .no{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;font-size:11px;background:color-mix(in srgb,var(--orange) 16%,var(--panel));color:var(--orange);align-self:center}
+.block-head h3{font-size:15px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:13px 14px}
+.flabel{font-size:12px;color:var(--muted)}
+.hint{display:block;font-size:11px;color:var(--muted);margin-top:5px}
+.hint.bad{color:var(--red)}
+.fixed{padding:8px 9px;border:1px dashed var(--line);border-radius:5px;font-size:12px;min-width:0;overflow-wrap:anywhere}
+.conn{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;margin-top:5px}
+.conn .fixed{flex:1 1 180px}
+.conn-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 12px;margin-top:5px}
+.conn-form .actions{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+label.field{display:block;font-size:12px;color:var(--muted);min-width:0}
+input,select{width:100%;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:8px 9px;margin-top:5px;font-size:12px}
+input[type=checkbox]{width:16px;height:16px;padding:0;margin:0;accent-color:var(--action)}
+.pass{display:flex;gap:6px;align-items:end}
+.pass input{flex:1}
+.error{margin-top:10px;font-size:12px;color:var(--red)}
+/* 第 1 块「自动化」：三项排成一行，窄了就各占一行 */
+.auto-card{display:grid;grid-template-columns:auto minmax(170px,240px) minmax(0,1fr);gap:12px 28px;align-items:start}
+.auto-item{min-width:0}
+.switch-box{display:flex;align-items:center;height:34px;margin-top:5px}
+.switch{position:relative;width:38px;height:22px;padding:0;border:1px solid var(--line);border-radius:11px;background:var(--bg)}
+.switch span{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--muted);transition:left .12s}
+.switch[aria-checked=true]{border-color:var(--action);background:var(--action)}
+.switch[aria-checked=true] span{left:18px;background:#fff}
+.pass .btn{white-space:nowrap}
+.toast.ok{border-left-color:var(--green)}
+
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.panel+.panel{margin-top:8px}
+.panel.open{border-color:color-mix(in srgb,var(--orange) 55%,var(--line))}
+.panel-head{display:flex;align-items:stretch}
+.pick{flex:none;display:flex;align-items:center;padding:0 2px 0 14px;cursor:pointer}
+.pick:has(input:disabled){cursor:default}
+.panel-toggle{display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap;flex:1;min-width:0;padding:12px 14px 12px 10px;background:transparent;border:0;text-align:left;font-size:12px}
+.panel-toggle:focus-visible{outline-offset:-2px}
+.panel.open .panel-head{border-bottom:1px solid var(--line)}
+.chev{color:var(--muted);width:14px;flex:none;font-size:15px}
+.panel-name{font-size:14px;font-weight:500}
+.panel-sum{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.panel-body{padding:13px 14px}
+.part{font-size:12px;font-weight:500;margin:0 0 9px}
+.part span{font-weight:400;color:var(--muted);margin-left:8px}
+.pform{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 12px;margin-bottom:12px}
+.pform .req{color:var(--red)}
+.demo-mark{display:inline-block;margin-left:8px;padding:0 6px;border:1px dashed var(--proto-line);border-radius:4px;background:var(--proto-bg);color:var(--proto-text);font-size:11px;font-weight:400}
+.facts{display:grid;grid-template-columns:96px minmax(0,1fr);gap:9px 12px;margin:0;font-size:12px}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0;min-width:0}
+
+.counts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:14px 0 4px;color:var(--muted);font-size:12px}
+.counts b{color:var(--text);font-weight:500;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed}
+th{text-align:left;color:var(--muted);font-weight:400;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:10px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;vertical-align:top}
+th:first-child,td:first-child{padding-left:0}
+tr:last-child td{border-bottom:0}
+tr.none td{padding:20px 8px;text-align:center;color:var(--muted)}
+.head-btn{margin-left:auto;align-self:center;min-height:30px;padding:5px 11px;white-space:nowrap}
+.auto-btns{display:flex;gap:8px;align-self:center}.auto-btns .btn{min-height:30px;padding:5px 11px;white-space:nowrap}
+.auto-status{font-size:12px;color:var(--muted);margin:0 2px 8px}
+/* 「Firefox」按钮：开着的时候前面有一个绿点 */
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--green)}
+.toast{position:fixed;right:16px;bottom:16px;z-index:20;max-width:320px;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--red);border-radius:6px;background:var(--panel);font-size:12px;box-shadow:0 8px 24px rgb(0 0 0 / .35)}
+.toast b{display:block;font-weight:600}
+/* 右侧抽屉：操作记录在里面，页面上只留入口 */
+.drawer-mask{position:fixed;inset:0;z-index:10;display:flex;justify-content:flex-end;background:color-mix(in srgb,#000 50%,transparent)}
+.drawer{display:flex;flex-direction:column;width:min(720px,100%);height:100%;background:var(--panel);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.35);outline:0}
+.drawer-head{display:flex;justify-content:space-between;align-items:start;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.drawer-head h3{font-size:15px}
+.log-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 16px 12px}
+.order{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,monospace;margin-top:3px;white-space:nowrap}
+.more{display:flex;justify-content:center;align-items:center;gap:10px;padding:12px 0 4px;border-top:1px solid var(--line)}
+.log-scroll thead th{position:sticky;top:0;z-index:1;background:var(--panel);box-shadow:0 1px var(--line);border-bottom:0}
+#rows-table th:first-child{width:30%}#rows-table th:nth-child(2){width:22%}#rows-table th:last-child{width:84px}
+.note{font-size:11px;color:var(--muted);margin-top:3px}
+#rows-table td:last-child,#rows-table th:last-child{padding-right:0;text-align:right}
+#rows-table td:last-child{vertical-align:middle}
+/* 按钮一样宽；表头的「操作」占同样的宽度并居中，正好对在按钮上方 */
+.act .btn,.act-head{width:64px}
+.act .btn{min-height:30px;padding:5px 0}
+.act-head{display:inline-block;text-align:center}
+#log-table th:first-child{width:104px}#log-table th:nth-child(3){width:200px}#log-table th:nth-child(4){width:124px}
+.email{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,monospace;margin-top:3px}
+.on{display:flex;gap:4px 10px;flex-wrap:wrap}
+.on+.on{margin-top:5px}
+.on .k{color:var(--muted);min-width:96px}
+
+@media(max-width:760px){.auto-card{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.app{grid-template-columns:140px minmax(0,1fr)}main{padding:16px}.nav{font-size:12px;padding:8px 6px}}
+@media(max-width:600px){.app{display:block}aside{display:flex;gap:8px;align-items:center;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}.brand{padding:0;margin-right:auto}.nav{display:none}.nav.active{display:block;margin:0}main{padding:13px}.conn-form{grid-template-columns:1fr}.pass{flex-wrap:wrap}.facts{grid-template-columns:1fr;gap:2px 0}.facts dd{margin-bottom:8px}.panel-sum{margin-left:26px;flex-basis:100%}#log-table th:first-child{width:54px}#log-table th:nth-child(3){width:34%}#log-table th:nth-child(4){width:78px}.order{white-space:normal;overflow-wrap:anywhere}.log-scroll{padding:0 12px 12px}.on .k{min-width:0}#rows-table th:nth-child(2),#rows-table td:nth-child(2){display:none}#rows-table th:first-child{width:34%}#rows-table th:last-child{width:96px}}
+</style>
+</head>
+<body>
+<div class="proto">
+  <span><b>交互原型 · 设置里的「自动化」搬到 RPA 上号</b> · 本地模拟。新的是第 1 块「自动化」，菜单里没有「设置」了；后面三块只是序号往后挪了一位，别的没有变。黄色的都不属于产品界面。</span>
+  <span class="grow"></span>
+  <label>演示情形
+    <select id="demo">
+      <option value="">正常（平台上只有 ClaudeGateway）</option>
+      <option value="second-system">RPA 平台多了一个系统</option>
+      <option value="second-off">两个系统，其中一个平台未开启</option>
+      <option value="session-off">ClaudeGateway 在平台上未开启</option>
+      <option value="key-revoked">密钥已被停用</option>
+      <option value="no-key">尚未保存密钥</option>
+      <option value="no-rows">账号库里还没有账号</option>
+      <option value="auto-off">自动化没有开启</option>
+      <option value="no-password">Authentik 密码还没有保存</option>
+      <option value="locked">总开关由环境变量决定</option>
+      <option value="many-records">操作记录超过 100 条</option>
+      <option value="fx-open">Firefox 已经打开</option>
+      <option value="fx-fails">Firefox 打不开</option>
+    </select>
+  </label>
+  <button type="button" id="fx-quit" hidden>模拟：在 Firefox 里把窗口关掉</button>
+  <button type="button" id="theme">浅色主题</button>
+  <button type="button" id="reset">重新演示</button>
+</div>
+
+<div class="app">
+  <aside aria-label="应用导航">
+    <div class="brand">赵露思 上号系统</div>
+    <div class="nav">账号库</div>
+    <div class="nav active" aria-current="page">RPA 上号</div>
+  </aside>
+  <main>
+    <section class="block" id="sec-auto" aria-labelledby="h-auto">
+      <div class="block-head"><span class="no">1</span><h3 id="h-auto">自动化</h3></div>
+      <div class="card auto-card">
+        <div class="auto-item">
+          <span class="flabel" id="l-switch">总开关</span>
+          <div class="switch-box"><button type="button" class="switch" id="auto-switch" role="switch" aria-checked="true" aria-labelledby="l-switch"><span aria-hidden="true"></span></button></div>
+        </div>
+        <label class="field auto-item">拟人程度
+          <select id="human">
+            <option value="off">关闭（最快，最不像人）</option>
+            <option value="basic">基础</option>
+            <option value="realistic">真实</option>
+          </select>
+        </label>
+        <form class="auto-item" id="pw-form">
+          <label class="flabel" for="pw">Authentik 密码</label>
+          <span class="pass"><input id="pw" type="password" autocomplete="new-password" spellcheck="false"><button type="submit" class="btn" id="pw-save">保存密码</button></span>
+        </form>
+      </div>
+      <div class="todo"><b>这一块是从「设置」搬来的，三项都和原来一样用：总开关和拟人程度一改就保存，密码要点「保存密码」。</b> 说明文字都没有带过来。管理员和操作员都能看、都能改。总开关关着时，「自动上号」点不了，悬停提示「请先开启自动化，才能使用自动上号。」；每一行的「上号」照常能点，只是浏览器打开后不替你登录。开着但密码还没有保存时，点「上号」会提示「先保存 Authentik 密码」。演示情形里可以切到这几种。</div>
+    </section>
+
+    <section class="block" id="sec-conn" aria-labelledby="h-conn">
+      <div class="block-head"><span class="no">2</span><h3 id="h-conn">RPA 平台连接</h3><button type="button" class="btn head-btn" id="fx" aria-pressed="false">Firefox</button></div>
+      <div class="card">
+        <div class="flabel">地址和密钥</div>
+        <div class="conn" id="conn-saved">
+          <div class="fixed mono" id="conn-url"></div>
+          <div class="fixed mono" id="conn-key"></div>
+          <button type="button" class="btn quiet" id="conn-refresh">刷新</button>
+          <button type="button" class="btn quiet" id="conn-edit">修改</button>
+        </div>
+        <div class="conn-form" id="conn-form" hidden>
+          <label class="field">平台地址<input id="f-url" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:18000"></label>
+          <label class="field">API Key
+            <span class="pass"><input id="f-key" type="password" autocomplete="off" spellcheck="false" placeholder="rpa_…"><button type="button" class="btn quiet" id="f-reveal">显示</button></span>
+          </label>
+          <div class="actions"><button type="button" class="btn" id="f-save">保存并验证</button><button type="button" class="btn quiet" id="f-cancel">取消</button></div>
+        </div>
+        <p class="hint bad" id="conn-status" role="status" hidden></p>
+        <p class="error" id="conn-error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section class="block" id="sec-systems" aria-labelledby="h-systems">
+      <div class="block-head"><span class="no">3</span><h3 id="h-systems">接入系统</h3></div>
+      <div class="card muted" id="sys-empty" hidden>保存并验证地址和密钥后，这里列出 RPA 平台上可以接入的系统。</div>
+      <div id="systems"></div>
+    </section>
+
+    <section class="block" id="sec-scope" aria-labelledby="h-scope">
+      <div class="block-head"><span class="no">4</span><h3 id="h-scope">配置范围</h3><button type="button" class="btn head-btn" id="log-open" aria-haspopup="dialog" aria-controls="drawer">查看操作记录</button><span class="auto-btns" id="auto-btns"></span></div>
+      <p class="auto-status" id="auto-status" aria-live="polite" hidden></p>
+      <div class="card">
+        <label class="field scope">分组<select id="group"></select></label>
+        <div class="counts" id="counts" aria-live="polite"></div>
+        <table id="rows-table" aria-label="所选分组里的账号"><thead id="rows-head"></thead><tbody id="rows"></tbody></table>
+        <div class="todo" id="todo-op">示例里代理不通的 leo.park 上号会失败；每一步 0.7 秒，只是演示。<span id="todo-clicked"></span></div>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+</div>
+
+<div class="drawer-mask" id="drawer-mask" hidden>
+  <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1">
+    <div class="drawer-head"><div><h3 id="drawer-title">操作记录</h3><p class="muted sub" id="drawer-sub"></p></div><button type="button" class="btn quiet" id="drawer-x" aria-label="关闭操作记录">×</button></div>
+    <div class="todo" style="margin:10px 16px 0">示例里：第 3 条的账号已经从账号库删除，记录保留；最后两条是以前用浏览器配置上号的旧记录，仍然显示当时的配置名。</div>
+    <div class="log-scroll" id="log-scroll" tabindex="0" role="region" aria-label="操作记录，可滚动"><table id="log-table"><thead><tr><th>时间</th><th>账号</th><th>系统 / 单号</th><th>结果</th></tr></thead><tbody id="log"></tbody></table><div class="more" id="log-foot" hidden><button type="button" class="btn" id="log-more"></button><span class="muted" id="log-all"></span></div></div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict'
+const $ = id => document.getElementById(id)
+// 账号库的分组和账号。ok 是代理最近一次检测通不通；exit 是当时的出口 IP
+const GROUPS = [{ id: 'us01', name: '美国01' }, { id: 'jp01', name: '日本01' }]
+const ROWS = [
+  { id: 'a5', group: 'us01', email: 'zoe.h@example.test', exit: '192.0.2.8', ok: true },
+  { id: 'a4', group: 'us01', email: 'leo.park@example.test', exit: '198.51.100.17', ok: false },
+  { id: 'a3', group: 'us01', email: 'mia.jones@example.test', exit: '192.0.2.8', ok: true },
+  { id: 'a2', group: 'jp01', email: 'mia.jones@example.test', exit: '203.0.113.2', ok: true },
+  { id: 'a1', group: 'jp01', email: 'yui.tanaka@example.test', exit: '203.0.113.2', ok: true },
+]
+// 每个系统：需要填的参数（可以没有）、平台写死的参数
+const IWZ = {
+  code: 'iwz', name: 'ClaudeGateway',
+  params: [],
+  fixed: [['认证方式', 'OAuth + Anthropic'], ['出站代理', '自动'], ['模板', '通用慢速模板'], ['分组', 'default'], ['账号名', '留空，由 ClaudeGateway 自动识别']],
+}
+const SECOND = {
+  code: 'oneday', name: '1DayAPI', demo: true,
+  params: [
+    { key: 'node', label: '出网节点', type: 'select', required: true, options: ['worker-01', 'worker-02'] },
+    { key: 'concurrency', label: '并发上限', type: 'number', hint: '留空用平台默认值。' },
+    { key: 'note', label: '备注', type: 'text' },
+  ],
+  fixed: [['凭据', '授权链接']],
+}
+// 已上号按「账号库的这一行 + 系统」分别记。同一个邮箱在另一个分组是另一行
+const ONBOARDED = ['a3|iwz', 'a4|oneday', 'a1|iwz']
+// 操作记录的示例：时间、邮箱、系统、单号、结果。name 只有旧记录有：当时的浏览器配置名
+const RECORDS = [
+  { at: '12-02 15:12', email: 'leo.park@example.test', sys: 'oneday', order: 'ODA-ACC-20261202-000007', result: 'done' },
+  { at: '12-02 14:48', email: 'zoe.h@example.test', sys: 'iwz', order: 'IWZ-ACC-20261202-000122', result: 'unknown' },
+  { at: '12-02 14:31', email: 'old.account@example.test', sys: 'iwz', order: 'IWZ-ACC-20261202-000121', result: 'done' },
+  { at: '12-02 14:05', email: 'mia.jones@example.test', sys: 'iwz', order: 'IWZ-ACC-20261202-000118', result: 'done' },
+  { at: '12-02 13:40', email: 'yui.tanaka@example.test', sys: 'iwz', order: 'IWZ-ACC-20261202-000064', result: 'done' },
+  { at: '11-29 19:31', name: '德国住宅9-016', email: 'paul.schmidt@example.test', sys: 'iwz', order: 'IWZ-ACC-20261129-000121', result: 'failed' },
+  { at: '11-29 18:05', name: '德国住宅9-019', email: 'mia.keller@example.test', sys: 'iwz', order: 'IWZ-ACC-20261129-000118', result: 'done' },
+]
+const LOG_PAGE = 100   // 操作记录打开时显示这么多条，每点一次底部的按钮再加这么多
+/* 演示：250 条更早的记录，用来看超过 100 条时的样子 */
+const OLDER = Array.from({ length: 250 }, (_, i) => {
+  const minutes = 16 * 60 + 30 - i * 7, day = 28 + Math.floor(minutes / 1440), m = ((minutes % 1440) + 1440) % 1440
+  return { at: `11-${day} ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, email: ROWS[i % ROWS.length].email, sys: 'iwz', order: `IWZ-ACC-202611${day}-${String(400 - i).padStart(6, '0')}`, result: i % 11 === 5 ? 'failed' : 'done' }
+})
+const RESULTS = { done: ['good', '已接入'], failed: ['bad', '创建失败'], unknown: ['warn', '结果未知，待核对'] }
+let s, timers = []
+
+function fresh() {
+  return {
+    conn: { saved: true, url: 'http://127.0.0.1:18000', key: 'rpa_1a2b3c4d_demoKeyForThePrototypeOnly00Wx9z', name: '上号-一号机', readAt: clock(), refused: null },
+    editing: false, verifying: false, refreshing: false,
+    fx: 'closed',    // 内置的 Firefox：closed 没开、opening 正在打开、open 开着、closing 正在关闭
+    scenario: '',
+    systems: [IWZ],
+    open: 'iwz',     // 展开的那个系统；同时只展开一个
+    picked: new Set(['iwz']),   // 勾选要上的系统；保存在本机，新出现的系统默认不勾
+    group: 'us01',    // 配置范围：所有系统共用一个
+    shown: LOG_PAGE, // 操作记录现在显示多少条
+    drawer: false,   // 操作记录的抽屉是否打开
+    params: {},      // 每个系统填的参数：{ 系统: { 参数: 值 } }，各存各的
+    automation: true, // 总开关；关着时「自动上号」点不了
+    locked: false,    // 总开关由环境变量 CPM_AUTOMATION_ENABLED 决定时，这里改不了
+    human: 'realistic', // 拟人程度：off / basic / realistic
+    password: true,   // Authentik 密码存没存。存了以后谁都看不到原文
+    auto: null,      // 自动上号的这一轮：{ state: running 进行中 / paused 已暂停 / done 结束 / cancelled 已停止, rows }
+    added: new Set(), // 这次演示里上号成功的：「行|系统」
+    last: {},        // 这次演示里上号失败的：{ 「行|系统」: 原因 }
+    work: {},        // 正在上号的行：{ 行: { token, opening 浏览器还在打开, retry } }
+    progress: {},    // 正在上号的行走到哪一步：{ 「行|系统」: 文字 }
+  }
+}
+
+const esc = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+function clock() { return new Date().toTimeString().slice(0, 8) }
+function later(fn, ms) { timers.push(setTimeout(fn, ms)) }
+const preview = key => `${key.slice(0, 12)}…${key.slice(-4)}`
+const inScope = () => s.scenario === 'no-rows' ? [] : ROWS.filter(row => row.group === s.group)
+const isOnboarded = (row, code) => ONBOARDED.includes(`${row.id}|${code}`) || s.added.has(`${row.id}|${code}`)
+const lastFailed = (row, code) => !!s.last[`${row.id}|${code}`]
+const autoRunning = () => !!s.auto && ['running', 'paused'].includes(s.auto.state)
+const canStartAuto = () => s.automation && s.conn.saved && !s.conn.refused && inScope().length > 0
+
+/* 一个系统在 RPA 平台上有没有开启。开启和关闭都在平台上做，本页只读 */
+function platform(code) {
+  if (s.conn.refused) return { ok: false, unread: true, text: '密钥无效，读不到状态' }
+  if (code === 'iwz' && ['session-off', 'second-off'].includes(s.scenario)) return { ok: false, text: '平台未开启' }
+  return { ok: true, text: '平台已开启 · 排队 0' }
+}
+
+/* 这个系统还有几个必填的参数没填 */
+function missing(sys) {
+  const filled = s.params[sys.code] || {}
+  return sys.params.filter(item => item.required && !String(filled[item.key] ?? '').trim()).length
+}
+
+/* 这次要上的系统：勾选了、而且平台已开启的 */
+const chosen = () => s.conn.saved ? s.systems.filter(sys => s.picked.has(sys.code) && platform(sys.code).ok) : []
+
+function counts(code) {
+  const rows = inScope(), done = rows.filter(row => isOnboarded(row, code)).length
+  return { pending: rows.length - done, done }
+}
+
+/* ---------- 「Firefox」按钮：打开和关闭内置的 Firefox ---------- */
+const FX = {
+  closed: { label: 'Firefox', title: '打开内置的 Firefox 浏览器' },
+  opening: { label: '正在打开…', title: '正在打开内置的 Firefox 浏览器' },
+  open: { label: '关闭 Firefox', title: '内置的 Firefox 浏览器开着，点一下关闭' },
+  closing: { label: '正在关闭…', title: '正在关闭内置的 Firefox 浏览器' },
+}
+function renderFx() {
+  const now = FX[s.fx], button = $('fx')
+  // 开着的时候前面有绿点；按钮下面和旁边都不写字，说明只在悬停时显示
+  button.innerHTML = (s.fx === 'open' ? '<span class="dot" aria-hidden="true"></span>' : '') + esc(now.label)
+  button.title = now.title
+  button.disabled = s.fx === 'opening' || s.fx === 'closing'
+  button.setAttribute('aria-pressed', String(s.fx === 'open'))
+  $('fx-quit').hidden = s.fx !== 'open'
+}
+function toast(title, detail, ok) {
+  $('toast').innerHTML = `<b>${esc(title)}</b>${esc(detail || '')}`
+  $('toast').classList.toggle('ok', !!ok)
+  $('toast').hidden = false
+  later(() => { $('toast').hidden = true }, 5000)
+}
+function toggleFx() {
+  $('toast').hidden = true
+  if (s.fx === 'closed') {
+    s.fx = 'opening'
+    later(() => {
+      // 打不开时按钮回到「Firefox」，原因在右下角提示里说
+      if (s.scenario === 'fx-fails') { s.fx = 'closed'; toast('Firefox 没有打开', '内置的浏览器还没有安装好。') } else s.fx = 'open'
+      renderFx()
+      $('fx').focus()
+    }, 900)
+  } else if (s.fx === 'open') {
+    s.fx = 'closing'
+    later(() => { s.fx = 'closed'; renderFx(); $('fx').focus() }, 600)
+  }
+  renderFx()
+}
+
+/* ---------- 1. 连接 ---------- */
+function renderConn() {
+  const c = s.conn
+  $('conn-saved').hidden = !c.saved || s.editing
+  $('conn-form').hidden = c.saved && !s.editing
+  $('f-cancel').hidden = !c.saved
+  $('conn-url').textContent = c.url
+  $('conn-key').textContent = c.saved ? preview(c.key) : ''
+  $('conn-refresh').disabled = $('conn-edit').disabled = s.refreshing
+  $('conn-refresh').textContent = s.refreshing ? '刷新中…' : '刷新'
+  $('f-save').disabled = s.verifying
+  $('f-save').textContent = s.verifying ? '验证中…' : '保存并验证'
+  // 正常时地址和密钥下面什么都不写；只有密钥被平台拒绝时才出现一行红字
+  const status = $('conn-status')
+  status.hidden = !(c.saved && c.refused)
+  status.textContent = status.hidden ? '' : `密钥无效或已被停用 · 拒绝于 ${c.refused}。请修改为有效的密钥。`
+}
+
+function connError(text) { $('conn-error').hidden = !text; $('conn-error').textContent = text || '' }
+
+function startEdit() {
+  s.editing = true
+  $('f-url').value = s.conn.url
+  $('f-key').value = ''
+  $('f-key').type = 'password'
+  $('f-reveal').textContent = '显示'
+  connError(null)
+  render()
+  $('f-key').focus()
+}
+
+function saveConn() {
+  const url = $('f-url').value.trim().replace(/\/+$/, '')
+  const key = $('f-key').value.trim()
+  const parsed = /^(https?):\/\/([^\s/:]+)(:\d+)?$/.exec(url)
+  if (!parsed) return connError('地址格式不对，应形如 http://127.0.0.1:18000。')
+  if (parsed[1] === 'http' && !['127.0.0.1', 'localhost'].includes(parsed[2])) return connError('非本机的 RPA 平台必须使用 HTTPS。')
+  if (!key.startsWith('rpa_') || /\s/.test(key)) return connError('RPA 平台的密钥以 rpa_ 开头。没有发出请求。')
+  connError(null)
+  s.verifying = true
+  render()
+  later(() => {
+    s.verifying = false
+    if (key.endsWith('-revoked')) { connError(s.conn.saved ? '平台拒绝了这把密钥（401）。原来的连接没有改动。' : '平台拒绝了这把密钥（401）。没有保存。'); return render() }
+    s.conn = { saved: true, url, key, name: '上号-一号机', readAt: clock(), refused: null }
+    s.editing = false
+    if (['key-revoked', 'no-key'].includes(s.scenario)) { s.scenario = ''; $('demo').value = '' }
+    render()
+  }, 800)
+}
+
+function refresh() {
+  s.refreshing = true
+  render()
+  later(() => {
+    s.refreshing = false
+    if (s.scenario === 'key-revoked') s.conn.refused = clock(); else s.conn.readAt = clock()
+    render()
+  }, 700)
+}
+
+/* ---------- 2. 接入系统：每个系统一块面板，同时只展开一个 ---------- */
+function renderSystems() {
+  $('sys-empty').hidden = s.conn.saved
+  if (!s.conn.saved) { $('systems').innerHTML = ''; return }
+  $('systems').innerHTML = s.systems.map(sys => {
+    const open = s.open === sys.code, state = platform(sys.code), n = counts(sys.code)
+    const sum = inScope().length ? `所选范围：待上号 ${n.pending} · 已上号 ${n.done}` : '所选范围：没有账号'
+    const lack = missing(sys)
+    const can = state.ok, on = can && s.picked.has(sys.code)
+    const pick = `<label class="pick" title="${can ? '' : '平台未开启，不能选'}"><input type="checkbox" data-pick="${sys.code}" aria-label="上 ${esc(sys.name)}"${on ? ' checked' : ''}${can ? '' : ' disabled'}></label>`
+    const head = `<div class="panel-head">${pick}<button type="button" class="panel-toggle" data-toggle="${sys.code}" aria-expanded="${open}" aria-controls="panel-${sys.code}"><span class="chev" aria-hidden="true">${open ? '▾' : '▸'}</span><span class="panel-name">${esc(sys.name)}</span><span class="${state.ok ? 'good' : 'bad'}">${state.text}</span>${lack ? `<span class="warn" data-lack="${sys.code}">参数未填 ${lack} 项</span>` : ''}<span class="panel-sum">${sum}</span></button></div>`
+    if (!open) return `<section class="panel" data-panel="${sys.code}" aria-label="${esc(sys.name)}">${head}</section>`
+    return `<section class="panel open" data-panel="${sys.code}" aria-label="${esc(sys.name)}">${head}${panelBody(sys)}</section>`
+  }).join('')
+}
+
+/* 展开的面板：只有这个系统的参数，没有上号操作，也没有配置表 */
+function panelBody(sys) {
+  const filled = s.params[sys.code] || {}
+  const field = item => {
+    const value = filled[item.key] ?? '', star = item.required ? ' <span class="req">*</span>' : ''
+    const control = item.type === 'select'
+      ? `<select data-param="${item.key}"><option value="">请选择</option>${item.options.map(option => `<option${option === value ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select>`
+      : `<input data-param="${item.key}" type="${item.type}" value="${esc(value)}" autocomplete="off"${item.type === 'number' ? ' min="0"' : ''}>`
+    return `<label class="field">${esc(item.label)}${star}${control}${item.hint ? `<span class="hint">${esc(item.hint)}</span>` : ''}</label>`
+  }
+  const form = sys.params.length
+    ? `<div class="pform" data-form="${sys.code}">${sys.params.map(field).join('')}</div><p class="hint" style="margin:-6px 0 12px">随填随存，保存在本机；对这个系统的每一次上号都用这一份。带 <span class="bad">*</span> 的必填。</p>`
+    : '<p class="muted" data-noparams style="margin-bottom:12px">这个系统没有需要填的参数。</p>'
+  const fixed = sys.fixed.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')
+  return `<div class="panel-body" id="panel-${sys.code}">
+    <h4 class="part" data-part="params">参数${sys.demo ? '<span class="demo-mark">演示：虚构的系统和参数</span>' : ''}</h4>
+    ${form}
+    <dl class="facts" data-fixed><dt class="dim" style="grid-column:1/-1">由 RPA 平台固定，这里不可改：</dt>${fixed}</dl>
+  </div>`
+}
+
+function toggle(code) {
+  s.open = s.open === code ? null : code
+  render()
+  document.querySelector(`[data-toggle="${code}"]`)?.focus()
+}
+
+/* ---------- 3. 配置范围：一个范围，一张表，在系统面板外面 ---------- */
+function renderScope() {
+  const none = s.scenario === 'no-rows'
+  $('group').disabled = none
+  $('group').innerHTML = none ? '<option>账号库里还没有账号</option>' : GROUPS.map(group => {
+    const size = ROWS.filter(row => row.group === group.id).length
+    return `<option value="${group.id}"${group.id === s.group ? ' selected' : ''}>${esc(group.name)} · ${size} 个账号</option>`
+  }).join('')
+  const rows = inScope(), listed = chosen()
+  const nothing = !s.conn.saved ? '连接 RPA 平台后显示' : s.conn.refused ? '密钥无效，读不到系统' : '还没有选要上的系统'
+  $('counts').innerHTML = `<span>账号 <b id="n-rows">${rows.length}</b></span>` + (s.conn.saved ? `<span>要上的系统 <b id="n-picked">${listed.length}</b></span>` : '') + listed.map(sys => `<span>${esc(sys.name)} 已上号 <b data-done="${sys.code}">${counts(sys.code).done}</b></span>`).join('')
+  $('rows-head').innerHTML = `<tr><th>邮箱</th><th>原出口</th><th>各系统的上号情况</th><th><span class="act-head">操作</span></th></tr>`
+  if (!rows.length) { $('rows').innerHTML = '<tr class="none"><td colspan="4">账号库里还没有账号。</td></tr>'; return }
+  $('rows').innerHTML = rows.map(row => {
+    const on = listed.length
+      ? listed.map(sys => { const key = `${row.id}|${sys.code}`; return `<div class="on" data-on="${sys.code}"><span class="k">${esc(sys.name)}</span>${isOnboarded(row, sys.code) ? '<span class="good">已上号</span>' : s.progress[key] ? `<span class="dim" data-progress>${s.progress[key]}</span>` : s.last[key] ? `<span class="bad" data-last>${s.last[key]}</span>` : '<span class="dim">未上号</span>'}</div>` }).join('')
+      : `<span class="dim">${nothing}</span>`
+    // 原出口：账号库里这一行的代理最近一次检测到的出口；不通时写红色「代理不通」。接入后走哪条代理由平台定
+    const exit = `${row.ok ? `<span class="mono">${row.exit}</span>` : '<span class="bad" data-down>代理不通</span>'}<div class="note">接入代理由平台分配</div>`
+    // 操作列：只有一个按钮，下面不写字；不能点的原因、将上哪些系统，鼠标悬停在按钮上才显示
+    const todo = listed.filter(sys => !isOnboarded(row, sys.code))
+    const lacking = todo.find(sys => missing(sys))
+    const retry = todo.some(sys => lastFailed(row, sys.code))
+    const why = autoRunning() ? '自动上号进行中' : !listed.length ? nothing : !todo.length ? '已上号' : lacking ? `先填 ${lacking.name} 的参数` : ''
+    const note = why || `${retry ? '将重试' : '将上'}：${todo.map(sys => sys.name).join('、')}`
+    const working = s.work[row.id]
+    const label = working && working.opening ? (working.retry ? '正在重试…' : '正在打开…') : retry ? '重试' : '上号'
+    const act = `<div class="act"><button type="button" class="btn" data-act="go" data-row="${row.id}" title="${esc(working && !autoRunning() ? '正在打开这个账号的浏览器' : note)}"${why || working ? ' disabled' : ''}>${label}</button></div>`
+    return `<tr data-row="${row.id}"><td><span class="mono">${esc(row.email)}</span></td><td data-exit>${exit}</td><td>${on}</td><td>${act}</td></tr>`
+  }).join('')
+}
+
+/* ---------- 3a. 一行上号的过程（演示） ---------- */
+// 点「上号」之后的步骤不变。这里只让它看得见：按钮先是「正在打开…」，然后每个要上的系统依次显示进度，最后是已上号或失败原因
+const STEPS = ['等待登录…', '正在取授权链接…', '授权链接已打开', '正在提交授权码…']
+function runRow(account, todo, retry, after) {
+  const token = {}
+  s.work[account.id] = { token, opening: true, retry }
+  render()
+  const finish = ok => {
+    todo.forEach(sys => {
+      const key = `${account.id}|${sys.code}`
+      delete s.progress[key]
+      if (ok) { s.added.add(key); delete s.last[key] } else s.last[key] = '页面没有加载出来'
+    })
+    delete s.work[account.id]
+    render()
+    if (after) after(ok)
+  }
+  const step = n => later(() => {
+    // 停止、换演示情形或重新演示之后，这一行不再往下走
+    if (!s.work[account.id] || s.work[account.id].token !== token) return
+    s.work[account.id].opening = false
+    // 演示：代理不通的账号，页面加载不出来
+    if (!account.ok && n === 1) return finish(false)
+    if (n === STEPS.length) return finish(true)
+    todo.forEach(sys => { s.progress[`${account.id}|${sys.code}`] = STEPS[n] })
+    render()
+    step(n + 1)
+  }, n === 0 ? 600 : 700)
+  step(0)
+}
+
+/* ---------- 3b. 自动上号：对所选分组的账号一个一个上 ---------- */
+const NEED_AUTOMATION = '请先开启自动化，才能使用自动上号。'
+const LOCKED = '由环境变量 CPM_AUTOMATION_ENABLED 决定。请在那里修改并重启。'
+
+/* 第 1 块「自动化」 */
+function renderAutomation() {
+  const toggle = $('auto-switch')
+  toggle.setAttribute('aria-checked', String(s.automation))
+  toggle.disabled = s.locked
+  toggle.title = s.locked ? LOCKED : ''
+  $('human').value = s.human
+  $('pw').placeholder = s.password ? '已保存；输入新密码替换' : '尚未保存'
+  $('pw-save').disabled = !$('pw').value
+}
+function switchAutomation() {
+  if (s.locked) return
+  s.automation = !s.automation
+  // 关掉时正在跑的自动上号会停在两行之间：和现在一样，显示「已暂停」
+  if (!s.automation && s.auto && s.auto.state === 'running') s.auto.state = 'paused'
+  toast(s.automation ? '自动化已开启' : '自动化已关闭', '', true)
+  render()
+  $('auto-switch').focus()
+}
+
+function renderAuto() {
+  const run = s.auto
+  // 进行中是「暂停 / 恢复」和「停止」，否则是「自动上号」
+  $('auto-btns').innerHTML = autoRunning()
+    ? `<button type="button" class="btn" id="${run.state === 'paused' ? 'auto-resume' : 'auto-pause'}"${run.state === 'paused' && !s.automation ? ` disabled title="${NEED_AUTOMATION}"` : ''}>${run.state === 'paused' ? '恢复' : '暂停'}</button><button type="button" class="btn" id="auto-stop">停止</button>`
+    : `<button type="button" class="btn" id="auto-start"${canStartAuto() ? '' : ' disabled'}${s.automation ? '' : ` title="${NEED_AUTOMATION}"`}>自动上号</button>`
+  $('auto-status').hidden = !run
+  if (!run) return
+  const current = run.rows.find(row => row.state === 'running')
+  const finished = run.rows.filter(row => row.state !== 'queued').length
+  const index = current ? current.position + 1 : Math.min(run.rows.length, finished + 1)
+  const done = run.rows.filter(row => row.state === 'done').length
+  const failed = run.rows.filter(row => ['failed', 'interrupted'].includes(row.state)).length
+  $('auto-status').textContent = `第 ${index} / ${run.rows.length} 行`
+    + (current ? ` · ${current.email} · running` : '')
+    + (run.state === 'paused' ? ' · 已暂停' : '')
+    + (run.state === 'done' ? ` · 自动上号结束：成功 ${done}，失败 ${failed}。` : '')
+}
+
+function startAuto() {
+  if (!canStartAuto() || autoRunning()) return
+  // 这一轮是所选分组现在的全部账号，按表里的顺序
+  s.auto = { state: 'running', rows: inScope().map((row, position) => ({ id: row.id, email: row.email, position, state: 'queued' })) }
+  $('todo-clicked').textContent = ''
+  nextAutoRow()
+}
+
+function nextAutoRow() {
+  const run = s.auto
+  if (!run || run.state !== 'running') return
+  const row = run.rows.find(item => item.state === 'queued')
+  if (!row) { run.state = 'done'; render(); return }
+  const account = ROWS.find(item => item.id === row.id)
+  const todo = chosen().filter(sys => !isOnboarded(account, sys.code))
+  // 没有要上的系统（都已上号）：这一行跳过，不算成功也不算失败
+  if (!todo.length) { row.state = 'skipped'; nextAutoRow(); return }
+  row.state = 'running'
+  runRow(account, todo, todo.some(sys => lastFailed(account, sys.code)), ok => {
+    if (s.auto !== run) return
+    row.state = ok ? 'done' : 'failed'
+    render()
+    // 暂停在两行之间生效：这一行做完才停
+    if (run.state === 'running') nextAutoRow()
+  })
+}
+
+function pauseAuto() { if (s.auto && s.auto.state === 'running') { s.auto.state = 'paused'; render() } }
+function resumeAuto() {
+  if (!s.auto || s.auto.state !== 'paused' || !s.automation) return
+  s.auto.state = 'running'
+  render()
+  if (!s.auto.rows.some(row => row.state === 'running')) nextAutoRow()
+}
+// 停止：正在上的这一行中断，后面的不再上
+function stopAuto() {
+  if (!autoRunning()) return
+  const row = s.auto.rows.find(item => item.state === 'running')
+  if (row) {
+    row.state = 'interrupted'
+    delete s.work[row.id]
+    Object.keys(s.progress).filter(key => key.startsWith(`${row.id}|`)).forEach(key => delete s.progress[key])
+  }
+  s.auto.state = 'cancelled'
+  render()
+}
+
+/* ---------- 4. 操作记录 ---------- */
+function renderLog() {
+  const known = new Set(s.systems.map(sys => sys.code))
+  const all = (s.scenario === 'many-records' ? [...RECORDS, ...OLDER] : RECORDS).filter(record => known.has(record.sys))
+  const records = all.slice(0, s.shown), left = all.length - records.length
+  $('log-scroll').dataset.total = all.length
+  $('drawer-mask').hidden = !s.drawer
+  $('drawer-sub').textContent = all.length ? `共 ${all.length} 条，新的在前。所有系统、所有范围的都在这里。` : '所有系统、所有范围的都在这里。'
+  // 最底部：还有就给一个按钮，再加 100 条；加载过又到头了，写明已经是全部
+  $('log-foot').hidden = all.length <= LOG_PAGE
+  $('log-more').hidden = left <= 0
+  $('log-more').textContent = `再显示 ${Math.min(LOG_PAGE, left)} 条（还有 ${left} 条）`
+  $('log-all').textContent = left <= 0 ? `已显示全部 ${all.length} 条` : ''
+  $('log').innerHTML = records.length ? records.map(record => {
+    const sys = [IWZ, SECOND].find(item => item.code === record.sys)
+    const [tone, text] = RESULTS[record.result]
+    return `<tr${record.name ? ' data-old' : ''}><td>${record.at}</td><td>${record.name ? `${esc(record.name)}<div class="email">${esc(record.email)}</div>` : `<span class="mono">${esc(record.email)}</span>`}</td><td>${esc(sys.name)}<div class="order">${record.order}</div></td><td class="${tone}">${text}</td></tr>`
+  }).join('') : '<tr class="none"><td colspan="4">还没有记录。</td></tr>'
+}
+
+/* 打开抽屉：每次都从最新的 100 条看起 */
+function openDrawer() {
+  s.drawer = true
+  s.shown = LOG_PAGE
+  render()
+  $('log-scroll').scrollTop = 0
+  $('drawer').focus()
+}
+
+function closeDrawer() {
+  if (!s.drawer) return
+  s.drawer = false
+  render()
+  $('log-open').focus()
+}
+
+/* ---------- 演示情形 ---------- */
+function applyScenario(next) {
+  const two = ['second-system', 'second-off'].includes(next)
+  s.scenario = next
+  s.automation = next !== 'auto-off'
+  s.locked = next === 'locked'
+  s.password = next !== 'no-password'
+  $('pw').value = ''
+  s.auto = null
+  s.work = {}
+  s.progress = {}
+  s.shown = LOG_PAGE
+  s.drawer = false
+  s.systems = two ? [IWZ, SECOND] : [IWZ]
+  s.conn.refused = next === 'key-revoked' ? clock() : null
+  s.conn.saved = next !== 'no-key'
+  s.editing = false
+  s.fx = next === 'fx-open' ? 'open' : 'closed'
+  $('toast').hidden = true
+  connError(null)
+  if (next === 'no-key') { $('f-url').value = 'http://127.0.0.1:18000'; $('f-key').value = '' }
+  // 打开页面时默认展开第一个平台已开启的系统；都没开启就展开第一个
+  s.open = (s.systems.find(sys => platform(sys.code).ok) || s.systems[0]).code
+  render()
+}
+
+function render() { renderAutomation(); renderFx(); renderConn(); renderSystems(); renderScope(); renderAuto(); renderLog() }
+
+function reset() {
+  timers.forEach(clearTimeout); timers = []
+  s = fresh()
+  $('demo').value = ''
+  $('pw').value = ''
+  $('todo-clicked').textContent = ''
+  $('toast').hidden = true
+  connError(null)
+  render()
+}
+
+$('auto-switch').onclick = switchAutomation
+$('human').onchange = event => { s.human = event.target.value; toast('拟人程度已保存', '', true); render() }
+$('pw').oninput = () => { $('pw-save').disabled = !$('pw').value }
+$('pw-form').onsubmit = event => {
+  event.preventDefault()
+  if (!$('pw').value) return
+  s.password = true
+  $('pw').value = ''
+  toast('Authentik 密码已保存', '', true)
+  render()
+}
+$('fx').onclick = toggleFx
+// 人在 Firefox 里自己把窗口关了：按钮回到「Firefox」
+$('fx-quit').onclick = () => { s.fx = 'closed'; renderFx() }
+$('conn-edit').onclick = startEdit
+$('conn-refresh').onclick = refresh
+$('f-save').onclick = saveConn
+$('f-cancel').onclick = () => { s.editing = false; connError(null); render() }
+$('f-reveal').onclick = () => { const key = $('f-key'); key.type = key.type === 'password' ? 'text' : 'password'; $('f-reveal').textContent = key.type === 'password' ? '显示' : '隐藏' }
+for (const id of ['f-url', 'f-key']) $(id).onkeydown = event => { if (event.key === 'Enter') saveConn(); if (event.key === 'Escape' && s.conn.saved) $('f-cancel').click() }
+$('systems').onchange = event => {
+  const box = event.target.closest('[data-pick]')
+  if (box) {
+    if (box.checked) s.picked.add(box.dataset.pick); else s.picked.delete(box.dataset.pick)
+    render()
+    return document.querySelector(`[data-pick="${box.dataset.pick}"]`)?.focus()
+  }
+  const control = event.target.closest('[data-param]')
+  if (!control) return
+  const code = control.closest('[data-form]').dataset.form
+  s.params[code] = { ...s.params[code], [control.dataset.param]: control.value }
+  render()
+}
+$('systems').onclick = event => { const head = event.target.closest('[data-toggle]'); if (head) toggle(head.dataset.toggle) }
+$('log-more').onclick = () => { s.shown += LOG_PAGE; render() }
+$('log-open').onclick = openDrawer
+$('drawer-x').onclick = closeDrawer
+$('drawer-mask').onmousedown = event => { if (event.target === $('drawer-mask')) closeDrawer() }
+document.onkeydown = event => { if (event.key === 'Escape') closeDrawer() }
+$('rows').onclick = event => {
+  const button = event.target.closest('button[data-act=go]')
+  if (!button || button.disabled) return
+  if (s.automation && !s.password) { toast('先保存 Authentik 密码', ''); $('pw').focus(); return }
+  const row = ROWS.find(item => item.id === button.dataset.row)
+  const todo = chosen().filter(sys => !isOnboarded(row, sys.code))
+  // 原型：说明点了哪一行、要上哪些系统，然后演示这一行的进度
+  $('todo-clicked').textContent = ` 你刚点了 ${row.email} 的「${button.textContent}」（要上 ${todo.map(sys => sys.name).join('、')}）。`
+  runRow(row, todo, todo.some(sys => lastFailed(row, sys.code)))
+}
+$('auto-btns').onclick = event => {
+  const id = (event.target.closest('button') || {}).id
+  if (id === 'auto-start') startAuto()
+  else if (id === 'auto-pause') pauseAuto()
+  else if (id === 'auto-resume') resumeAuto()
+  else if (id === 'auto-stop') stopAuto()
+}
+$('group').onchange = event => { s.group = event.target.value; $('todo-clicked').textContent = ''; render() }
+$('demo').onchange = event => applyScenario(event.target.value)
+$('theme').onclick = () => { const root = document.documentElement; const light = root.dataset.theme !== 'light'; root.dataset.theme = light ? 'light' : 'dark'; $('theme').textContent = light ? '深色主题' : '浅色主题' }
+$('reset').onclick = reset
+
+reset()
+// 供检查脚本读取状态；正式页面没有
+window.__proto = { state: () => s }
+})()
+</script>
+</body>
+</html>
