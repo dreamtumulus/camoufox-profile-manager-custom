@@ -776,6 +776,25 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.pick("oneday")).not_to_be_checked()
         expect(self.row("018").locator("[data-system]")).to_have_count(1)
 
+    def test_two_parameters_share_the_row_between_them(self):
+        choices = [{"value": "worker-06", "label": "worker-06"}]
+        groups = [{"value": "any", "label": "Any group", "node": "worker-06"}]
+        self.systems = [system("oneday", "1DayAPI", params=[
+            param("node", "Node", "select", required=True, options=choices),
+            param("group", "Group", "select", options=groups),
+        ])]
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        self.open()
+        # The only system is the first one, and the first one's panel is open.
+        body = self.system("oneday").get_by_test_id("rpa-system-body")
+        expect(body.locator("select")).to_have_count(2)
+        node, group = self.box(body.get_by_label("Node")), self.box(body.get_by_label("Group"))
+        whole = self.box(body)
+        self.assertAlmostEqual(node["y"], group["y"], delta=1)
+        # No empty third column to the right of the second field.
+        self.assertGreater(group["x"] + group["width"], whole["x"] + whole["width"] - 24)
+        self.assertAlmostEqual(node["width"], group["width"], delta=2)
+
     def test_a_systems_own_parameters_are_filled_in_and_kept(self):
         self.open()
         self.toggle("oneday").click()

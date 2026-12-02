@@ -393,20 +393,8 @@ async def test_what_is_filled_in_for_a_system_is_kept_and_comes_back(client, rem
     by_code = {item["code"]: item for item in (await systems_of(client))["systems"]}
     assert by_code["oneday"]["values"] == {"node": "worker-02", "note": "第一批"}
     assert by_code["oneday"]["params"][0]["options"] == [
-        {
-            "value": "worker-01",
-            "label": "worker-01",
-            "node": None,
-            "default_node": None,
-            "default_group": None,
-        },
-        {
-            "value": "worker-02",
-            "label": "worker-02",
-            "node": None,
-            "default_node": None,
-            "default_group": None,
-        },
+        {"value": "worker-01", "label": "worker-01", "node": None},
+        {"value": "worker-02", "label": "worker-02", "node": None},
     ]
     assert by_code["iwz"]["values"] == {}, "each system has its own"
 

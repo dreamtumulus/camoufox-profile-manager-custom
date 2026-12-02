@@ -130,7 +130,8 @@ export function SystemPanels({
                 <h3 className="mb-2 text-[12px] font-semibold">{t('Parameters')}</h3>
                 {system.params.length > 0 && (
                   <>
-                    <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {/* Two fields share the row between them; more go three to a row. */}
+                    <div className={`grid gap-x-3 gap-y-2.5 sm:grid-cols-2 ${system.params.length > 2 ? 'lg:grid-cols-3' : ''}`}>
                       {system.params.map(param => {
                         const current = values[system.code] ?? {}
                         const node = current.node ?? ''
@@ -153,15 +154,6 @@ export function SystemPanels({
                               onParam(system.code, param.key, value)
                               if (param.type === 'select') {
                                 const has = (key: string) => system.params.some(item => item.key === key)
-                                if (param.key === 'org') {
-                                  const org = param.options?.find(option => option.value === value)
-                                  if (org?.default_node && has('node')) {
-                                    onParam(system.code, 'node', org.default_node)
-                                  }
-                                  if (org?.default_group != null && has('group')) {
-                                    onParam(system.code, 'group', org.default_group)
-                                  }
-                                }
                                 if (param.key === 'node' && has('group')) {
                                   const group = system.params
                                     .find(item => item.key === 'group')

@@ -921,6 +921,21 @@ def test_live_options_are_value_label_objects_with_dependent_hints():
     assert fields[2]["options"][0]["node"] == "worker-01"
 
 
+def test_what_was_kept_for_a_parameter_no_longer_offered_is_not_sent():
+    system = {
+        "code": "onedayapi",
+        "params_supported": True,
+        "params": [
+            {"key": "node", "type": "select", "required": True},
+            {"key": "group", "type": "select", "required": False},
+        ],
+    }
+
+    sent = platform.params_for(system, {"org": "org-1", "node": "worker-06", "group": ""})
+
+    assert sent == {"node": "worker-06"}
+
+
 def test_a_placeholder_from_the_platform_is_carried_to_the_field():
     schema = {
         "type": "object",

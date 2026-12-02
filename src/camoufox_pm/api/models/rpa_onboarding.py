@@ -42,13 +42,11 @@ class ConnectionSavedData(BaseModel):
 
 
 class SystemOption(BaseModel):
-    """One live choice for a parameter; extra fields guide dependent selects."""
+    """One live choice for a parameter; a group's also says which node it is of."""
 
     value: str
     label: str
     node: str | None = Field(default=None, description="The node a group belongs to")
-    default_node: str | None = Field(default=None, description="Node preselected by this org")
-    default_group: str | None = Field(default=None, description="Group preselected by this org")
 
 
 class SystemParam(BaseModel):

@@ -11,9 +11,6 @@ export interface SystemOption {
   label: string
   /** For a group: the node it belongs to. */
   node?: string | null
-  /** For an organization: the node/group preselected for it. */
-  default_node?: string | null
-  default_group?: string | null
 }
 
 export interface SystemParam {
