@@ -2142,6 +2142,11 @@ class FakeAutoQueue:
     async def start(self, rows, group_id=""):
         if self.error is not None:
             raise self.error
+        if not rows:
+            # As the queue itself answers a start with nothing to work.
+            from camoufox_pm.core import onboarding_queue
+
+            raise onboarding_queue.QueueError("No rows to onboard", "rpa_no_rows")
         self.started = (rows, group_id)
         return self.data
 
@@ -2234,6 +2239,87 @@ async def test_auto_onboarding_starts_with_the_groups_rows_and_is_readable(
     read = await client.get(f"{BASE}/auto")
     assert read.status_code == 200
     assert read.json()["run"]["id"] == "run-1"
+
+
+async def queued_by_auto(client, monkeypatch):
+    """Press auto onboarding with a queue that only notes what it was started with."""
+    from camoufox_pm.core import onboarding_queue
+
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+    queue = FakeAutoQueue()
+    monkeypatch.setattr(onboarding_queue, "of", lambda _manager: queue)
+    return queue, await client.post(f"{BASE}/auto")
+
+
+async def test_auto_onboarding_leaves_out_the_accounts_that_are_onboarded_already(
+    client, remote, monkeypatch
+):
+    await ready(client)
+    done = await a_row(client, "done@example.com")
+    waiting = await a_row(client, "waiting@example.com")
+    onboard(done, "done@example.com", "iwz")
+
+    queue, started = await queued_by_auto(client, monkeypatch)
+
+    assert started.status_code == 200, started.text
+    # Not queued to be skipped when its turn comes: not in the queue at all.
+    assert queue.started == ([(waiting["id"], "waiting@example.com")], "UK")
+
+
+async def test_an_account_on_one_of_two_systems_is_still_queued(client, remote, monkeypatch):
+    remote.add_system("crm", "CRM pool")
+    await ready(client, "iwz", "crm")
+    half = await a_row(client, "half@example.com")
+    whole = await a_row(client, "whole@example.com")
+    onboard(half, "half@example.com", "iwz")
+    onboard(whole, "whole@example.com", "iwz")
+    onboard(whole, "whole@example.com", "crm")
+
+    queue, started = await queued_by_auto(client, monkeypatch)
+
+    assert started.status_code == 200, started.text
+    assert queue.started == ([(half["id"], "half@example.com")], "UK")
+
+
+async def test_a_system_that_is_not_ticked_does_not_keep_an_account_in_the_queue(
+    client, remote, monkeypatch
+):
+    remote.add_system("crm", "CRM pool")
+    await ready(client)  # only iwz is ticked; the account is not on crm
+    profile = await a_row(client)
+    onboard(profile, "user17@example.com", "iwz")
+
+    queue, started = await queued_by_auto(client, monkeypatch)
+
+    assert started.status_code == 409
+    assert started.json()["error"]["code"] == "rpa_all_onboarded"
+    assert queue.started is None
+
+
+async def test_the_queue_itself_is_not_started_when_every_account_is_onboarded(client, remote):
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+    await ready(client)
+    profile = await a_row(client)
+    onboard(profile, "user17@example.com", "iwz")
+
+    # The real queue this time: it is what refuses a start with nothing to work.
+    started = await client.post(f"{BASE}/auto")
+
+    assert started.status_code == 409
+    assert started.json()["error"]["code"] == "rpa_all_onboarded"
+    assert (await client.get(f"{BASE}/auto")).json()["state"] == "idle"
+
+
+async def test_an_account_onboarded_under_another_address_is_queued(client, remote, monkeypatch):
+    await ready(client)
+    profile = await a_row(client, "new@example.com")
+    # The row was on the system as the address it had before.
+    onboard(profile, "old@example.com", "iwz")
+
+    queue, started = await queued_by_auto(client, monkeypatch)
+
+    assert started.status_code == 200, started.text
+    assert queue.started == ([(profile["id"], "new@example.com")], "UK")
 
 
 async def test_a_busy_queue_is_refused(client, remote, monkeypatch):

@@ -24,20 +24,46 @@ async def targets_for(manager: Any, account: Any) -> list[watch.Target]:
         return []
     except OnboardingError:
         return []
-    picked, values = store.picked(), store.values()
     on = store.onboarded().get(scope.account_of(account.id, account.email), set())
-    targets = []
+    return [
+        watch.Target(item["code"], item["name"], item["version"], item["order_apply"], params)
+        for item, params in _wanted(store, found)
+        if item["code"] not in on
+    ]
+
+
+def _wanted(store: RpaStore, found: list[dict[str, Any]]) -> list[tuple[dict[str, Any], Any]]:
+    """The systems a press onboards to now, each with what is sent for it.
+
+    Ticked here, open on the platform, and with everything they ask for filled in.
+    """
+    picked, values = store.picked(), store.values()
+    wanted = []
     for item in found:
         params = platform.params_for(item, values.get(item["code"], {}))
-        if (
-            item["code"] in picked
-            and item["open"]
-            and item["code"] not in on
-            and params is not None
-        ):
-            targets.append(
-                watch.Target(
-                    item["code"], item["name"], item["version"], item["order_apply"], params
-                )
-            )
-    return targets
+        if item["code"] in picked and item["open"] and params is not None:
+            wanted.append((item, params))
+    return wanted
+
+
+def still_to_onboard(
+    store: RpaStore, found: list[dict[str, Any]], rows: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Of these rows, the ones not yet on every system a press would onboard them to.
+
+    `found` is what the platform has just said of its systems. A row that is
+    on all of them already has nothing left to be done and is left out, so a
+    queue is made of the accounts there is work for. When a press would
+    onboard to no system at all (none ticked, none open, a value missing)
+    there is nothing to tell the rows apart by: all are kept, and each says
+    so itself when its turn comes.
+    """
+    codes = {item["code"] for item, _ in _wanted(store, found)}
+    if not codes:
+        return list(rows)
+    on = store.onboarded()
+    return [
+        (row_id, email)
+        for row_id, email in rows
+        if not codes <= on.get(scope.account_of(row_id, email), set())
+    ]

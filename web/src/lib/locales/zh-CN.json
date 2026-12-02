@@ -1678,6 +1678,7 @@
   "It asks for parameters this page cannot show yet, so it cannot be chosen": "它有页面还不支持的参数，不能选",
   "This system asks for parameters this page cannot show yet, so accounts cannot be onboarded to it from here.": "这个系统有页面还不支持的参数，暂时不能从这里上号。",
   "The systems could not be read": "读不到系统",
+  "Every account of the group is onboarded already": "这个分组的账号都已上号",
   "The choice was not saved": "勾选没有保存",
   "The parameters were not saved": "参数没有保存",
   "The group was not chosen": "分组没有选上",

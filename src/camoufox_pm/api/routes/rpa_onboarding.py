@@ -69,7 +69,7 @@ from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
 from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, trail, watch
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
-from camoufox_pm.core.rpa_onboarding.targets import targets_for
+from camoufox_pm.core.rpa_onboarding.targets import still_to_onboard, targets_for
 
 # A system's code as the platform's system management holds it to.
 SystemCode = Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
@@ -688,13 +688,16 @@ async def read_progress():
     operation_id="start_rpa_auto_onboarding",
     summary="Onboard the group's rows one after another.",
     description=(
-        "Starts the auto-onboarding queue for the accounts of the chosen scope: one row "
-        "at a time, its own browser, human-like sign-in, then the authorize link and code. "
+        "Starts the auto-onboarding queue for the accounts of the chosen scope that are "
+        "not yet on every system ticked and open: one row at a time, its own browser, "
+        "human-like sign-in, then the authorize link and code. An account that is on all "
+        "of them already is left out of the queue. "
         "A failed row is skipped; pausing takes effect between rows; stopping closes the "
         "row that is running. Needs automation on (409 `rpa_automation_off`), a saved "
         "connection the platform answers (409 `rpa_connection_missing`/`rpa_key_refused`/"
-        "`rpa_systems_unreadable`), no queue already running (409 `rpa_auto_busy`), and at "
-        "least one row (409 `rpa_no_rows`)."
+        "`rpa_systems_unreadable`), no queue already running (409 `rpa_auto_busy`), at "
+        "least one row (409 `rpa_no_rows`), and one of them with something left to "
+        "onboard to (409 `rpa_all_onboarded`)."
     ),
 )
 async def start_auto():
@@ -707,7 +710,7 @@ async def start_auto():
     if credentials is None:
         raise OnboardingError("No connection is saved", 409, "rpa_connection_missing")
     try:
-        await platform.read_systems(*credentials)
+        found = await platform.read_systems(*credentials)
     except platform.KeyRefused as exc:
         raise OnboardingError("The platform refused the key", 409, "rpa_key_refused") from exc
     except OnboardingError as exc:
@@ -716,9 +719,15 @@ async def start_auto():
         ) from exc
     data = _scope(store, scope.list_groups(manager))
     rows = [(row.profile_id, row.email) for row in data.rows]
+    # An account that is on every system already has no place in the queue.
+    left = still_to_onboard(store, found, rows)
     try:
-        started = await onboarding_queue.of(manager).start(rows, data.group or "")
+        started = await onboarding_queue.of(manager).start(left, data.group or "")
     except onboarding_queue.QueueError as exc:
+        if exc.code == "rpa_no_rows" and rows:
+            raise OnboardingError(
+                "Every account of the group is onboarded already", 409, "rpa_all_onboarded"
+            ) from exc
         raise OnboardingError(str(exc), exc.status, exc.code) from exc
     await record_audit("start_rpa_auto", None)
     return AutoData(**started)

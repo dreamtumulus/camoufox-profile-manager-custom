@@ -1823,6 +1823,7 @@
   "It asks for parameters this page cannot show yet, so it cannot be chosen": "У неё есть параметры, которые страница пока не умеет показывать, выбрать нельзя",
   "This system asks for parameters this page cannot show yet, so accounts cannot be onboarded to it from here.": "У этой системы есть параметры, которые страница пока не умеет показывать, поэтому подключать к ней аккаунты отсюда нельзя.",
   "The systems could not be read": "Системы прочитать не удалось",
+  "Every account of the group is onboarded already": "Все аккаунты группы уже подключены",
   "The choice was not saved": "Выбор не сохранён",
   "The parameters were not saved": "Параметры не сохранены",
   "The group was not chosen": "Группа не выбрана",

@@ -91,7 +91,7 @@
 ### 4.3 「自动上号」串行队列 `core/onboarding_queue.py`
 
 - 触发：用户点「自动上号」；一次只允许一个队列（以数据库里的 run 为准，`owner_instance` + 心跳防止多实例同时跑）。
-- 范围：当前分组里**未上号**的行，按列表顺序；已上号的行跳过。
+- 范围：当前分组里**未上号**的行，按列表顺序；已上号的行不进队列（2026-12-02 改：以前是进了队列、轮到时再跳过；见 RPA 上号规格 11.16）。
 - 每行：复用现有「上号」逻辑（启动浏览器 → 拟人输入 → 授权/复制 → 写记录），**串行**，一次只有一个窗口。
 - 单行结束条件：写入记录（成功/失败/未知），或单行超时（**5 分钟**，含等授权）。
 - 每行结束：**关闭浏览器**，再取下一行。
@@ -233,7 +233,7 @@ sequenceDiagram
 
 | 方法/路径 | 说明 |
 | --- | --- |
-| `POST /rpa-onboarding/auto` | 启动队列；自动化关闭 → `409 rpa_automation_off`；队列已在跑 → `409 rpa_auto_busy`；无可用行 → `409 rpa_no_rows`；读不到系统 → `409 rpa_systems_unreadable` |
+| `POST /rpa-onboarding/auto` | 启动队列；自动化关闭 → `409 rpa_automation_off`；队列已在跑 → `409 rpa_auto_busy`；无可用行 → `409 rpa_no_rows`；分组里的账号都已上号 → `409 rpa_all_onboarded`；读不到系统 → `409 rpa_systems_unreadable` |
 | `GET /rpa-onboarding/auto` | 队列状态：`state`、`pause_reason`、`run_id`、`index/total`、当前行、每行状态（含 `interrupted`）、汇总；**服务重启后返回同一个 `run_id` 和已完成的进度** |
 | `POST /rpa-onboarding/auto/pause` | 暂停（当前动作边界生效） |
 | `POST /rpa-onboarding/auto/resume` | 继续（自动化关闭时 409） |
