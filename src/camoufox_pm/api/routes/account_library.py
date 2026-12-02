@@ -12,7 +12,7 @@ browser: RPA onboarding does.
 
 from fastapi import APIRouter, Depends, Response
 
-from camoufox_pm.api.access import record_audit, require_admin
+from camoufox_pm.api.access import record_audit, require_onboarding
 from camoufox_pm.api.dependencies import get_profile_manager
 from camoufox_pm.api.errors import ApiError
 from camoufox_pm.api.models.account_library import (
@@ -24,8 +24,10 @@ from camoufox_pm.api.models.account_library import (
 )
 from camoufox_pm.core.account_library import AccountLibrary, LibraryError, read_options
 
-# Administrators only, as the page is: a proxy's credentials are pasted here.
-router = APIRouter(dependencies=[Depends(require_admin)])
+# Administrators and operators, as the page is: those who onboard the accounts
+# also add and delete them. A proxy's credentials are pasted here and never
+# read back.
+router = APIRouter(dependencies=[Depends(require_onboarding)])
 
 
 def _library() -> AccountLibrary:

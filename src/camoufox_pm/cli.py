@@ -17,7 +17,7 @@ from typing import NoReturn
 
 import uvicorn
 
-from camoufox_pm.config import get_settings
+from camoufox_pm.config import FIRST_PAGE, get_settings
 from camoufox_pm.core.database import StorageManager
 from camoufox_pm.core.leases import lease_expired
 from camoufox_pm.core.maintenance import configured_gate
@@ -265,7 +265,8 @@ def main() -> None:
         return
 
     if not args.no_browser:
-        url = f"http://{'localhost' if args.host in ('0.0.0.0', '127.0.0.1') else args.host}:{args.port}/"
+        shown = "localhost" if args.host in ("0.0.0.0", "127.0.0.1") else args.host
+        url = f"http://{shown}:{args.port}{FIRST_PAGE}"
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
 
     # Import the app object (not an import string) so this works inside a frozen

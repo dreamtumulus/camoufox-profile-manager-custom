@@ -728,17 +728,53 @@ async def test_a_proxy_nobody_uses_any_more_is_no_longer_the_groups(library):
 # --- who may ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("role", ["operator", "viewer"])
-async def test_only_an_administrator_has_the_library(library, network, monkeypatch, role):
-    done = await submit(library, "g", EMAILS[:1], [A])
-    asked = len(network.asked)
+async def sign_in(client, role):
     storage = dependencies.get_storage_manager()
     await storage.create_user(auth.new_user_id(), "admin", auth.hash_password(PASSWORD))
     await storage.create_user(auth.new_user_id(), "member", auth.hash_password(PASSWORD), role=role)
-    login = await library.post(
+    login = await client.post(
         "/api/v1/auth/login", json={"username": "member", "password": PASSWORD}
     )
     assert login.status_code == 200
+
+
+async def test_an_operator_has_the_library_as_an_administrator_does(library, network):
+    before = await submit(library, "g", EMAILS[:1], [A])
+    await sign_in(library, "operator")
+
+    # What an administrator added is seen, added to, and deleted.
+    assert [account["email"] for account in await accounts(library)] == EMAILS[:1]
+    done = await submit(library, "g", EMAILS[1:2])
+    assert done["stage"] == "done"
+    theirs, mine = await accounts(library)
+    assert (theirs["email"], mine["email"]) == (EMAILS[0], EMAILS[1])
+    left = await check(library, "g", EMAILS[2:], [B])
+    assert (await library.delete(f"{BASE}/checks/{left['id']}")).status_code == 204
+    assert (await library.get(f"{BASE}/checks/{before['id']}")).status_code == 200
+    deleted = await library.post(f"{BASE}/delete", json={"ids": [mine["id"], theirs["id"]]})
+    assert deleted.status_code == 200, deleted.text
+    assert await accounts(library) == []
+
+    # And it is the operator the audit trail names.
+    trail = database().execute(
+        "SELECT action, actor_username FROM audit_events "
+        "WHERE action LIKE 'account_library%' ORDER BY id"
+    )
+    rows = [tuple(row) for row in trail]
+    assert [action for action, _ in rows] == [
+        "account_library_add",
+        "account_library_add",
+        "account_library_delete",
+        "account_library_delete",
+    ]
+    assert [who for _, who in rows[1:]] == ["member"] * 3
+    assert rows[0][1] != "member"
+
+
+async def test_a_viewer_has_nothing_of_the_library(library, network):
+    done = await submit(library, "g", EMAILS[:1], [A])
+    asked = len(network.asked)
+    await sign_in(library, "viewer")
 
     for method, path, body in (
         ("get", "", {}),

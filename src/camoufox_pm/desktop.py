@@ -88,7 +88,7 @@ def run_desktop(host: str = "127.0.0.1", port: int = 0, title: str = "赵露思 
             "Desktop mode needs pywebview. From source, run: uv sync --extra desktop"
         ) from exc
 
-    from camoufox_pm.config import bootstrap_desktop, get_settings
+    from camoufox_pm.config import FIRST_PAGE, bootstrap_desktop, get_settings
 
     bootstrap_desktop()
     settings = get_settings()
@@ -129,7 +129,7 @@ def run_desktop(host: str = "127.0.0.1", port: int = 0, title: str = "赵露思 
                     )
                 ui_host = "127.0.0.1" if host in ("0.0.0.0", "127.0.0.1") else host
                 window = webview.create_window(
-                    title, f"http://{ui_host}:{actual_port}/", width=1280, height=800
+                    title, f"http://{ui_host}:{actual_port}{FIRST_PAGE}", width=1280, height=800
                 )
                 if window is None:
                     raise RuntimeError("The native window could not be created.")

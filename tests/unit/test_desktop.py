@@ -64,6 +64,8 @@ def test_desktop_chooses_owned_free_port_and_stops_server(desktop_runtime):
     assert address.hostname == "127.0.0.1"
     assert address.port > 0
     assert server.config.port == address.port
+    # The window opens on the account library, not on Profiles at the bare address.
+    assert address.path == "/account-library/"
     assert get_settings().port == address.port
     assert server.stopped
     assert server.sockets[0].fileno() == -1

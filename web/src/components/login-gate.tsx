@@ -4,8 +4,10 @@ import { LanguageSelector } from '@/components/language-selector'
 import { useI18n } from '@/components/i18n-provider'
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
 
 import { authAPI, type AuthSession } from '@/lib/api'
+import { afterSignIn, barePath } from '@/lib/pages'
 
 interface AuthState {
   /** The logged-in user, or null when login is off or not yet established. */
@@ -30,6 +32,11 @@ export function useAuth(): AuthState {
 export function LoginGate({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null)
   const [probeFailed, setProbeFailed] = useState(false)
+  const pathname = usePathname()
+  const router = useRouter()
+  // The page a sign-in is leading away from, until the next one has come.
+  const [leaving, setLeaving] = useState<string | null>(null)
+  if (leaving !== null && barePath(pathname) !== leaving) setLeaving(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -54,6 +61,20 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('camoufox-access-denied', denied)
   }, [refresh])
 
+  // A sign-in on the bare address, or on a page this account may not enter,
+  // leads to the first page it may: see afterSignIn. The page being left is
+  // not shown meanwhile: Profiles, at the bare address, writes its filters to
+  // the address as soon as it is shown, and that would take the place of the
+  // way out.
+  const signedIn = useCallback((next: AuthSession) => {
+    const to = afterSignIn(pathname, next.role ?? null, next.can_manage_access === true)
+    if (to) {
+      setLeaving(barePath(pathname))
+      router.replace(to)
+    }
+    setSession(next)
+  }, [pathname, router])
+
   const logout = useCallback(async () => {
     await authAPI.logout().catch(() => undefined)
     await refresh()
@@ -66,10 +87,12 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
   }
 
   if (session && session.user_auth_enabled && !session.authenticated) {
-    return <LoginScreen onLoggedIn={setSession} />
+    return <LoginScreen onLoggedIn={signedIn} />
   }
 
   if (probeFailed) return <SessionUnavailable onRetry={refresh} />
+
+  if (leaving !== null) return null
 
   return (
     <AuthContext.Provider value={{ username: session?.username ?? null, role: session?.role ?? null, canManageAccess: session?.can_manage_access === true, logout }}>

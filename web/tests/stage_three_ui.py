@@ -159,7 +159,7 @@ class StageThreeUI(StageTwoUI):
             self.calls.clear()
             self.page.goto(self.origin + "/settings/")
             expect(self.page.get_by_text("Access denied", exact=True)).to_be_visible()
-            expect(self.page.get_by_role("link", name="Proxy library")).to_have_count(0)
+            expect(self.page.get_by_role("link", name="Settings")).to_have_count(0)
             self.assertFalse(
                 any(
                     path.startswith(("/system/", "/access/", "/proxies"))

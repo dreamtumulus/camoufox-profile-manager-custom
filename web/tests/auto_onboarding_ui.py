@@ -910,7 +910,7 @@ class AutoOnboardingUI(DesktopUI):
     def test_the_page_is_not_in_the_menu_but_opens_by_address_for_administrators_and_operators(self):
         self.profiles = []
         self.page.goto(self.origin)
-        expect(self.page.get_by_role("link", name="Profiles", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("link", name="Account library", exact=True)).to_be_visible()
         expect(self.page.get_by_role("link", name="Auto onboarding", exact=True)).to_have_count(0)
         self.open()
         expect(self.page.get_by_role("heading", name="Platform access preset", exact=True)).to_be_visible()

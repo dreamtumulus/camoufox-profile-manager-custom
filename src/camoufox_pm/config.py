@@ -9,6 +9,10 @@ from typing import Annotated
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+# The page the app opens on: the account library, not Profiles at the bare
+# address. The web UI leads a sign-in to the same page (web/src/lib/pages.ts).
+FIRST_PAGE = "/account-library/"
+
 
 class Settings(BaseSettings):
     """Runtime configuration. Values come from the environment or a ``.env`` file."""

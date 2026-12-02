@@ -3,25 +3,23 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { BookUser, Copy, Layers, LogOut, Settings, Network, Users, Workflow } from 'lucide-react'
+import { BookUser, LogOut, Settings, Workflow } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
 import { LanguageSelector } from '@/components/language-selector'
 import { useAuth } from '@/components/login-gate'
 import { systemAPI } from '@/lib/api'
+import { barePath, mayEnter } from '@/lib/pages'
 
-// Extensions, auto onboarding, Claude Team onboarding, schedules, trash and
-// access have no entry here: their pages are still served at their own
-// addresses, but the menu does not lead to them.
+// Profiles, the proxy library, templates and groups have no entry here: the
+// account library took their place, and RPA onboarding reads it. Neither have
+// extensions, auto onboarding, Claude Team onboarding, schedules, trash and
+// access. All their pages are still served at their own addresses, but the
+// menu does not lead to them. The app opens on the account library, not on
+// Profiles at the bare address: see FIRST_PAGE in lib/pages.
 const NAV = [
-  // The account library is to take the place of Profiles, the proxy library,
-  // templates and groups; those leave the menu once RPA onboarding reads it.
   { href: '/account-library/', label: 'Account library', icon: BookUser },
-  { href: '/', label: 'Profiles', icon: Users },
   { href: '/rpa-onboarding/', label: 'RPA onboarding', icon: Workflow },
-  { href: '/proxies/', label: 'Proxy library', icon: Network },
-  { href: '/templates/', label: 'Templates', icon: Copy },
-  { href: '/groups/', label: 'Groups', icon: Layers },
   { href: '/settings/', label: 'Settings', icon: Settings },
 ]
 
@@ -30,7 +28,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n()
   const pathname = usePathname()
   // trailingSlash is on for the static export, so normalise before comparing.
-  const current = pathname.replace(/\/+$/, '') || '/'
+  const current = barePath(pathname)
   const [address, setAddress] = useState<string | null>(null)
   const { username, logout, canManageAccess, role } = useAuth()
 
@@ -51,8 +49,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex flex-col gap-px p-2">
-          {NAV.filter(item => canManageAccess || item.href === '/' || (role === 'operator' && item.href === '/rpa-onboarding/')).map(({ href, label, icon: Icon }) => {
-            const target = href.replace(/\/+$/, '') || '/'
+          {NAV.filter(item => mayEnter(item.href, role, canManageAccess)).map(({ href, label, icon: Icon }) => {
+            const target = barePath(href)
             const active = current === target
             return (
               <Link
@@ -94,7 +92,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 overflow-y-auto">{canManageAccess || current === '/' || (role === 'operator' && ['/schedules', '/onboarding', '/auto-onboarding', '/rpa-onboarding'].includes(current)) ? children : <div className="p-6" role="alert">{t('Access denied')}</div>}</main>
+      <main className="min-w-0 flex-1 overflow-y-auto">{mayEnter(current, role, canManageAccess) ? children : <div className="p-6" role="alert">{t('Access denied')}</div>}</main>
     </div>
   )
 }

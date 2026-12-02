@@ -248,18 +248,28 @@ class AccountLibraryUI(DesktopUI):
     def setUp(self):
         super().setUp()
         self.role = "administrator"
+        # False for an instance with user accounts whose visitor has not signed in yet.
+        self.signed_in = True
         self.library = Library()
+
+    def session(self):
+        if not self.signed_in:
+            return {"user_auth_enabled": True, "authenticated": False, "username": None}
+        return {
+            "user_auth_enabled": self.role != "administrator", "authenticated": True,
+            "username": None if self.role == "administrator" else "member", "role": self.role,
+            "actor_kind": "anonymous_local" if self.role == "administrator" else "session",
+            "can_manage_access": self.role == "administrator",
+        }
 
     def route(self, route):
         request = route.request
         path = request.url.split("/api/v1", 1)[1]
         if path == "/auth/session":
-            return route.fulfill(json={
-                "user_auth_enabled": self.role != "administrator", "authenticated": True,
-                "username": None if self.role == "administrator" else "member", "role": self.role,
-                "actor_kind": "anonymous_local" if self.role == "administrator" else "session",
-                "can_manage_access": self.role == "administrator",
-            })
+            return route.fulfill(json=self.session())
+        if path == "/auth/login":
+            self.signed_in = True
+            return route.fulfill(json={**self.session(), "user_auth_enabled": True, "username": "member"})
         if path.startswith("/account-library"):
             body = json.loads(request.post_data) if request.post_data else None
             self.calls.append((request.method, path, body))
@@ -335,17 +345,67 @@ class AccountLibraryUI(DesktopUI):
 
     # --- the menu ------------------------------------------------------------------
 
-    def test_the_page_is_first_in_the_menu_and_for_administrators_only(self):
+    def menu(self):
+        return self.page.locator("aside nav a").all_inner_texts()
+
+    def test_the_menu_is_the_account_library_rpa_onboarding_and_settings(self):
         self.open()
+        self.assertEqual(self.menu(), ["Account library", "RPA onboarding", "Settings"])
         link = self.page.get_by_role("link", name="Account library", exact=True)
         expect(link).to_have_attribute("aria-current", "page")
-        below = self.page.get_by_role("link", name="Profiles", exact=True)
-        self.assertLess(link.bounding_box()["y"], below.bounding_box()["y"])
-        for role in ("operator", "viewer"):
+        # Profiles, the proxy library and groups are out of the menu and still
+        # at their addresses; so is Templates, which stage_two_ui.py opens. The
+        # stand-in server those pages are tested with keeps its proxies where
+        # this one keeps its accounts.
+        self.library = []
+        for address, heading in (("/", "Profiles"), ("/proxies/", "Proxy library"), ("/groups/", "Groups")):
+            self.page.goto(f"{self.origin}{address}")
+            expect(self.page.get_by_role("heading", name=heading, exact=True)).to_be_visible()
+            self.assertEqual(self.menu(), ["Account library", "RPA onboarding", "Settings"])
+            expect(self.page.locator("aside nav a[aria-current]")).to_have_count(0)
+
+    def test_an_operator_has_the_page_as_an_administrator_does_and_a_viewer_does_not(self):
+        self.role = "operator"
+        self.open()
+        self.assertEqual(self.menu(), ["Account library", "RPA onboarding"])
+        expect(self.page.get_by_test_id("accounts-add")).to_be_enabled()
+        self.page.get_by_role("button", name="Expand all").click()
+        expect(self.rows()).to_have_count(5)
+        self.row("leo.park").get_by_role("button", name="Delete").click()
+        self.page.get_by_role("dialog").get_by_role("button", name="Delete").click()
+        expect(self.rows()).to_have_count(4)
+
+        self.role = "viewer"
+        self.page.goto(f"{self.origin}/account-library/")
+        expect(self.page.get_by_role("alert").filter(has_text="Access denied")).to_be_visible()
+        self.assertEqual(self.menu(), [])
+
+    def sign_in(self, address):
+        self.signed_in = False
+        self.page.goto(f"{self.origin}{address}")
+        self.page.get_by_label("Username", exact=True).fill("member")
+        self.page.get_by_label("Password", exact=True).fill("a-password")
+        self.page.get_by_role("button", name="Sign in", exact=True).click()
+
+    def test_a_sign_in_on_the_bare_address_leads_to_the_account_library(self):
+        for role in ("administrator", "operator"):
             self.role = role
-            self.page.goto(f"{self.origin}/account-library/")
-            expect(self.page.get_by_role("alert").filter(has_text="Access denied")).to_be_visible()
-            expect(self.page.get_by_role("link", name="Account library", exact=True)).to_have_count(0)
+            self.sign_in("/")
+            expect(self.page.get_by_test_id("accounts-table")).to_be_visible()
+            self.assertTrue(self.page.url.endswith("/account-library/"), self.page.url)
+        # Profiles is still at the bare address for whoever is signed in already.
+        self.page.goto(f"{self.origin}/")
+        expect(self.page.get_by_role("heading", name="Profiles", exact=True)).to_be_visible()
+
+    def test_a_sign_in_on_a_page_that_was_asked_for_stays_there(self):
+        self.sign_in("/groups/")
+        expect(self.page.get_by_role("heading", name="Groups", exact=True)).to_be_visible()
+        self.assertTrue(self.page.url.endswith("/groups/"), self.page.url)
+        # A page that is not this account's is no place to leave it.
+        self.role = "operator"
+        self.sign_in("/settings/")
+        expect(self.page.get_by_test_id("accounts-table")).to_be_visible()
+        self.assertTrue(self.page.url.endswith("/account-library/"), self.page.url)
 
     # --- the list ------------------------------------------------------------------
 

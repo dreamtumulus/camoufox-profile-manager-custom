@@ -527,8 +527,11 @@ class DesktopUI(unittest.TestCase):
         self.assertEqual(saved["browser_settings"]["timezone"], "Europe/Berlin")
         self.assertEqual(saved["browser_settings"]["os"], "windows")
 
-        for title in ["分组", "定时任务", "回收站", "设置", "浏览器配置"]:
-            self.page.get_by_role("link", name=title, exact=True).click()
+        # Settings is in the menu. The others are out of it and still at their addresses.
+        self.page.get_by_role("link", name="设置", exact=True).click()
+        expect(self.page.get_by_role("heading", name="设置", exact=True)).to_be_visible()
+        for address, title in [("/groups/", "分组"), ("/schedules/", "定时任务"), ("/trash/", "回收站"), ("/", "浏览器配置")]:
+            self.page.goto(f"{self.origin}{address}")
             expect(self.page.get_by_role("heading", name=title, exact=True)).to_be_visible()
         self.page.get_by_label("界面语言", exact=True).select_option("en")
         self.page.reload()
@@ -564,8 +567,8 @@ class DesktopUI(unittest.TestCase):
         self.page.goto(self.origin)
         self.page.get_by_label("Language", exact=True).select_option("zh-CN")
         expect(self.page.get_by_role("heading", name="浏览器配置", exact=True)).to_be_visible()
-        self.page.get_by_role("link", name="分组", exact=True).click()
-        expect(self.page.get_by_role("heading", name="分组", exact=True)).to_be_visible()
+        self.page.get_by_role("link", name="设置", exact=True).click()
+        expect(self.page.get_by_role("heading", name="设置", exact=True)).to_be_visible()
 
     def open_proxy_library(self):
         self.page.goto(f"{self.origin}/proxies/")

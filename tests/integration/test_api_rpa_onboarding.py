@@ -2034,11 +2034,14 @@ async def test_an_operator_sees_every_account(client, remote, monkeypatch):
     assert (await choose(client, "DE")).status_code == 200
 
 
-async def test_an_operator_does_not_enter_the_account_library_itself(client, remote, monkeypatch):
-    account("UK", "user17@example.com")
+async def test_an_operator_has_the_account_library_itself(client, remote, monkeypatch):
+    added = account("UK", "user17@example.com")
     await sign_in(client, "operator", monkeypatch)
 
-    assert (await client.get("/api/v1/account-library")).status_code == 403
+    listed = await client.get("/api/v1/account-library")
+
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["accounts"]] == [added["id"]]
 
 
 async def test_an_operator_reads_every_account_s_records_and_the_granted_profiles(
