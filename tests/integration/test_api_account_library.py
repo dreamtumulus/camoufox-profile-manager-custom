@@ -647,7 +647,6 @@ async def test_a_generated_device_belongs_to_one_account(library, devices, monke
             "os": "Windows",
             "navigator": {"hardwareConcurrency": 4},
             "screen": {"width": 1920, "height": 1080},
-            # Not the card: the generator refuses the card it gave last.
             "audio": number,
         }
 
@@ -657,6 +656,56 @@ async def test_a_generated_device_belongs_to_one_account(library, devices, monke
 
     keys = [row[0] for row in database().execute("SELECT identity_key FROM account_library")]
     assert len(keys) == 2 and len(set(keys)) == 2
+
+
+async def test_generated_accounts_may_have_the_same_card(library, monkeypatch):
+    # As fpgen draws for macOS: one card nearly every time, the rest of the machine differing.
+    drawn = 0
+
+    def draw(os_name=None):
+        nonlocal drawn
+        drawn += 1
+        return {
+            "os": "MacOS",
+            "navigator": {"hardwareConcurrency": 8},
+            "screen": {"width": 1440, "height": 900},
+            "gpu": {"renderer": "Apple M1, or similar"},
+            "audio": drawn,
+        }
+
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", draw)
+    emails = [f"e{n}@example.test" for n in range(1, 7)]
+
+    done = await submit(library, "g", emails, [A], os="macos")
+    # A later submission is not held to the card the one before it ended on.
+    again = await submit(library, "g", ["e7@example.test"], os="macos")
+
+    assert [email["state"] for email in done["emails"]] == ["added"] * 6
+    assert [email["state"] for email in again["emails"]] == ["added"]
+    rows = database().execute("SELECT identity_key, fpgen_sample FROM account_library").fetchall()
+    assert len({row[0] for row in rows}) == 7
+    assert {json.loads(row[1])["gpu"]["renderer"] for row in rows} == {"Apple M1, or similar"}
+    # Nothing was drawn to be thrown away for its card.
+    assert drawn == 7
+
+
+async def test_an_account_whose_machine_fails_does_not_stop_the_rest(library, devices, monkeypatch):
+    resolve, asked = devices.resolve, 0
+
+    def failing_second(launch_options, preset=None, fpgen_fingerprint=None):
+        nonlocal asked
+        asked += 1
+        if asked == 2:
+            raise RuntimeError("the resolver broke")
+        return resolve(launch_options, preset, fpgen_fingerprint)
+
+    monkeypatch.setattr(fingerprint_store, "resolve", failing_second)
+
+    done = await submit(library, "g", EMAILS, [A])
+
+    assert [email["state"] for email in done["emails"]] == ["added", "waiting", "added"]
+    assert done["emails"][1]["problem"] == {"kind": "fingerprint", "line": None}
+    assert [a["email"] for a in await accounts(library)] == [EMAILS[0], EMAILS[2]]
 
 
 # --- deleting -----------------------------------------------------------------------

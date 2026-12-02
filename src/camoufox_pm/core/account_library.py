@@ -761,7 +761,11 @@ class AccountLibrary:
                 continue
             proxy = lines[email.proxy]
             assert proxy.config is not None and proxy.outcome is not None
-            identity = await self._identity(options)
+            try:
+                identity = await self._identity(options)
+            except Exception as exc:  # noqa: BLE001 - one account's machine, not the submission
+                logger.exception(f"Account library: no machine for an account of {group!r}: {exc}")
+                identity = None
             if identity is None:
                 email.state, email.problem = "waiting", {"kind": "fingerprint"}
                 continue
@@ -815,8 +819,10 @@ class AccountLibrary:
                 max_touch_points=_whole(navigator.get("maxTouchPoints")),
             )
         for _ in range(_FPGEN_ATTEMPTS):
+            # Whatever card is drawn: two accounts may have the same one, as two
+            # real computers do. What may not repeat is the whole machine, below.
             drawn, sample = await self.manager.fingerprint_generator.generate_device(
-                {"os": options.os}
+                {"os": options.os}, any_gpu=True
             )
             settings = BrowserSettings(
                 **{**drawn.model_dump(), **chosen, "fingerprint_source": "fpgen"}

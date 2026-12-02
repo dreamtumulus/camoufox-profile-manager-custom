@@ -108,3 +108,26 @@ async def test_consecutive_devices_do_not_repeat_the_gpu(monkeypatch):
 
     assert first["gpu"]["renderer"] == "GPU A"
     assert second["gpu"]["renderer"] == "GPU B"
+
+
+@pytest.mark.asyncio
+async def test_a_caller_may_take_whichever_card_is_drawn(monkeypatch):
+    asked = 0
+
+    def draw(_conditions):
+        nonlocal asked
+        asked += 1
+        return {**SAMPLE, "os": "MacOS", "screen": {"width": 1440 + asked, "height": 900}}
+
+    monkeypatch.setattr(fpgen, "generate", draw)
+    generator = FingerprintGenerator()
+
+    _, first = await generator.generate_device({"os": "macos"}, any_gpu=True)
+    _, second = await generator.generate_device({"os": "macos"}, any_gpu=True)
+
+    # One draw each, the same card both times.
+    assert (first["gpu"], second["gpu"], asked) == ({"renderer": "GPU A"},) * 2 + (2,)
+    # And the card is not held against the next caller that does want another.
+    monkeypatch.setattr(fpgen, "generate", lambda _conditions: SAMPLE)
+    _, third = await generator.generate_device({"os": "windows"})
+    assert third["gpu"] == {"renderer": "GPU A"}

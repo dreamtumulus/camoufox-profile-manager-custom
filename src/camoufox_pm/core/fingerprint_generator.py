@@ -88,13 +88,20 @@ class FingerprintGenerator:
         constraints: dict[str, Any] | BrowserSettings | None = None,
         *,
         avoid_gpu: str | None = None,
+        any_gpu: bool = False,
     ) -> tuple[BrowserSettings, dict]:
-        """Return a new device sample, rejecting a consecutive or current GPU repeat."""
+        """Return a new device sample, rejecting a consecutive or current GPU repeat.
+
+        With `any_gpu` the first draw is taken whatever its card, and is not
+        remembered as the last one given: for a caller that keeps its machines
+        apart by the whole sample. Nearly every macOS sample has the one card,
+        so a different one cannot be asked for there time after time.
+        """
         if isinstance(constraints, BrowserSettings):
             constraints = constraints.model_dump()
 
         requested = constraints or {}
-        rejected_gpus = {self._last_gpu, avoid_gpu} - {None}
+        rejected_gpus = set() if any_gpu else {self._last_gpu, avoid_gpu} - {None}
         for attempt in range(12):
             fingerprint = await asyncio.to_thread(generate_fpgen_fingerprint, requested.get("os"))
             gpu = (fingerprint.get("gpu") or {}).get("renderer")
@@ -102,7 +109,7 @@ class FingerprintGenerator:
                 if attempt + 1 == 12:
                     raise ValueError("Could not generate a different GPU; retry")
                 continue
-            if gpu:
+            if gpu and not any_gpu:
                 self._last_gpu = gpu
             break
         navigator = fingerprint.get("navigator") or {}
