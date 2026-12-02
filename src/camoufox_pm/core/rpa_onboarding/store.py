@@ -58,8 +58,11 @@ def initialize_tables(connection: sqlite3.Connection) -> None:
             updated_at TIMESTAMP NOT NULL
         )
     """)
-    # An account is a profile with the address it had, and it is on a system or
-    # not: one row for each system it is on. The address is kept in lower case.
+    # An account is on a system or not: one row for each system it is on. The
+    # address is kept in lower case. `profile_id`, here and in the tables below,
+    # is the id of the account's row in the account library; in what was written
+    # before onboarding read the library it is a profile's, with the address the
+    # profile had, and those rows are kept as they are.
     connection.execute("""
         CREATE TABLE IF NOT EXISTS rpa_onboarding_onboarded (
             profile_id TEXT NOT NULL,
@@ -323,7 +326,11 @@ class RpaStore:
     # --- the configuration scope, and who is on which system ------------------------
 
     def scope(self) -> str | None:
-        """The id of the group chosen as the scope, or None when none was chosen."""
+        """The group chosen as the scope, or None when none was chosen.
+
+        A group of the account library, told by its name. What was saved
+        before the library is a profile group's id, which is no group's name.
+        """
         row = self.connection.execute(
             "SELECT group_id FROM rpa_onboarding_scope WHERE id = 1"
         ).fetchone()
@@ -454,14 +461,17 @@ class RpaStore:
         """A page of the records, newest first, with how many there are and how many are left.
 
         `allowed` is the set of profile ids the caller may see, or None for
-        all; records of other profiles are neither returned nor counted.
+        all; records of other profiles are neither returned nor counted. That
+        is for the records of profiles, from before the account library. A
+        record of an account, which has no profile name, is seen by everyone
+        who may read the records, whether or not the account is still there.
         `before` is the id of the last record of the page before this one.
         The third value is how many records are older than this page's last.
         """
         seen = ""
         seen_values: list[Any] = []
         if allowed is not None:
-            seen = " AND profile_id IN (SELECT value FROM json_each(?))"
+            seen = " AND (profile_name = '' OR profile_id IN (SELECT value FROM json_each(?)))"
             seen_values = [json.dumps(sorted(allowed))]
 
         def count(older_than: int | None) -> int:

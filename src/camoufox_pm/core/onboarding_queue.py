@@ -1,5 +1,9 @@
 """Onboarding a list of rows on its own, one row at a time.
 
+A row is an account of the account library, kept by its id in the queue's
+`profile_id` column, which was a profile's before the library. A row that is
+no account's, as every row of a run started before it, is skipped.
+
 The queue is kept in the database, so a restart continues where it stopped
 instead of losing the list. One row runs at a time: the row's own browser is
 opened, the sign-in is filled in and pressed the way a person would (see
@@ -18,6 +22,7 @@ from typing import Any
 
 from loguru import logger
 
+from . import account_browser
 from .app_settings import authentik_password, automation_enabled, human_level
 from .rpa_onboarding import platform, trail
 from .rpa_onboarding.store import RpaStore
@@ -165,17 +170,14 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
     """Onboard one row, start to finish, and close its browser whatever came of it."""
     from .rpa_onboarding import watch
 
-    profile = await manager.get_profile(profile_id)
+    account = account_browser.find(manager, profile_id)
     began = trail.started()
-    trail.begin(
-        profile_id,
-        getattr(profile, "name", "") or "",
-        getattr(profile, "email", "") or email,
-        "auto",
-    )
-    # The row's first line, now that its run on the trail carries its name and address.
+    trail.begin(profile_id, "", getattr(account, "email", "") or email, "auto")
+    # The row's first line, now that its run on the trail carries its address.
     trail.log(profile_id, "queue", "row_started", **(_QUEUE_ROW.get() or {}))
-    if profile is None or profile.deleted_at is not None or not profile.email or not profile.group:
+    if account is None:
+        # Deleted from the account library since the list was made, or a
+        # profile of a run started before the library.
         trail.log(profile_id, "press", "skipped", level="WARNING", reason="rpa_row_unavailable")
         return "skipped", "rpa_row_unavailable"
     automated = automation_enabled(manager.storage)
@@ -189,7 +191,7 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
         human_level=human_level(manager.storage),
     )
     with trail.acting(profile_id):
-        targets = await targets_for(manager, profile)
+        targets = await targets_for(manager, account)
     trail.log(
         profile_id,
         "press",
@@ -201,7 +203,7 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
         trail.log(profile_id, "press", "skipped", level="WARNING", reason="rpa_no_systems")
         return "skipped", "rpa_no_systems"
     store = RpaStore(manager.storage)
-    latest = store.latest_results([(profile_id, profile.email)]).get(profile_id, {})
+    latest = store.latest_results([(profile_id, account.email)]).get(profile_id, {})
     # An account that failed before has signed in already: it goes the retry's way,
     # from /new, signing in there when it has to. A plain open would wait for a
     # passage through sign-in that need not come.
@@ -213,7 +215,7 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
     try:
         launching = trail.started()
         try:
-            await manager.launch_browser(profile_id, headless=False)
+            await account_browser.open(manager, profile_id)
         except Exception as exc:
             trail.error(
                 profile_id, "launch", "failed", exc, level="ERROR", ms=trail.ms_since(launching)
@@ -228,7 +230,7 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
         )
         onboarding = watch.of(manager)
         watching = onboarding.watch(
-            profile_id, profile.email, targets, watch.SystemActor(), profile.name
+            profile_id, account.email, targets, watch.SystemActor(), account.name
         )
         if again:
             if watching is None or not onboarding.retry_now(watching):
@@ -247,14 +249,14 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
                 manager.browser_sessions.open_start_page(
                     profile_id,
                     CLAUDE,
-                    email=profile.email if automated else None,
+                    email=account.email if automated else None,
                     sso_password=sso_password,
                     human_level=human_level(manager.storage),
                 )
         waiting = trail.started()
         trail.log(profile_id, "queue", "waiting_for_result", timeout_s=ROW_TIMEOUT)
         state, reason = await wait_for_result(
-            manager, profile_id, profile.email, [target.code for target in targets], after=after
+            manager, profile_id, account.email, [target.code for target in targets], after=after
         )
         trail.log(
             profile_id,
@@ -271,15 +273,15 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
         if state in ("failed", "timeout", "challenge"):
             # A row with no record cannot be retried from the page; the failure
             # itself is worth a record, whatever the step that did not finish.
-            latest = store.latest_results([(profile_id, profile.email)], after=after).get(
+            latest = store.latest_results([(profile_id, account.email)], after=after).get(
                 profile_id, {}
             )
             for target in targets:
                 if latest.get(target.code) not in TERMINAL:
                     store.add_record(
                         profile_id,
-                        profile.name,
-                        profile.email,
+                        account.name,
+                        account.email,
                         target.code,
                         target.name,
                         "failed",
@@ -304,7 +306,7 @@ async def run_row(manager: Any, profile_id: str, email: str) -> tuple[str, str |
         raise
     finally:
         try:
-            await manager.close_browser(profile_id)
+            await account_browser.close(manager, profile_id)
             trail.log(profile_id, "close", "row_browser_closed", total_ms=trail.ms_since(began))
         except Exception as exc:  # noqa: BLE001 - the row is over; the next one starts clean
             logger.info(f"Row {profile_id} browser not closed: {type(exc).__name__}")
@@ -398,7 +400,7 @@ class OnboardingQueue:
         row = self._store().running_row(run["id"])
         if row is not None:
             try:
-                await self.manager.close_browser(row["profile_id"])
+                await account_browser.close(self.manager, row["profile_id"])
             except Exception as exc:  # noqa: BLE001 - it was already gone or is not ours
                 logger.info(f"Stopped row browser not closed: {type(exc).__name__}")
         self._store().set_run(run["id"], state="cancelled", finished_at=_now())
@@ -409,6 +411,17 @@ class OnboardingQueue:
     async def recover(self) -> None:
         """Pick up a run that was going when the process stopped."""
         run = self._store().latest_run()
+        if (
+            run is not None
+            and run["state"] in ("running", "paused")
+            and not any(
+                account_browser.find(self.manager, row["profile_id"]) for row in run["rows"]
+            )
+        ):
+            # A run none of whose rows is an account: one of profiles, started
+            # before onboarding read the account library. It is not gone on with.
+            self._store().set_run(run["id"], state="cancelled", finished_at=_now())
+            return
         if run is None or run["state"] != "running":
             return
         # Another instance may be working this run right now: its heartbeat is

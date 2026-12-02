@@ -140,7 +140,7 @@ function Drawer({ onClose }: { onClose: () => void }) {
             <thead>
               <tr className="text-left text-ink-dim">
                 <th className="sticky top-0 z-10 w-[60px] bg-surface py-2 pr-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[104px]">{t('Time')}</th>
-                <th className="sticky top-0 z-10 bg-surface px-2 py-2 font-normal shadow-[0_1px_var(--color-line)]">{t('Profile')}</th>
+                <th className="sticky top-0 z-10 bg-surface px-2 py-2 font-normal shadow-[0_1px_var(--color-line)]">{t('Account')}</th>
                 <th className="sticky top-0 z-10 w-[36%] bg-surface px-2 py-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[170px]">{t('System / order')}</th>
                 <th className="sticky top-0 z-10 w-[78px] bg-surface py-2 pl-2 font-normal shadow-[0_1px_var(--color-line)] sm:w-[100px]">{t('Result')}</th>
                 <th className="sticky top-0 z-10 hidden w-[160px] bg-surface py-2 pl-2 font-normal shadow-[0_1px_var(--color-line)] sm:table-cell">{t('Reason')}</th>
@@ -160,9 +160,11 @@ function Drawer({ onClose }: { onClose: () => void }) {
               {shown.map(record => (
                 <tr key={record.id} className="border-b border-line last:border-b-0">
                   <td className="py-2.5 pr-2 align-top tabular-nums">{time(record.at)}</td>
-                  <td className="px-2 py-2.5 align-top [overflow-wrap:anywhere]">
-                    {record.profile_name}
-                    <div className="mt-0.5 font-mono text-[11px] text-ink-dim">{record.email}</div>
+                  <td className="px-2 py-2.5 align-top [overflow-wrap:anywhere]" data-testid="rpa-record-account">
+                    {/* An account is its address alone. A record from before the account library keeps what the profile was called. */}
+                    {record.profile_name
+                      ? <>{record.profile_name}<div className="mt-0.5 font-mono text-[11px] text-ink-dim">{record.email}</div></>
+                      : <span className="font-mono">{record.email}</span>}
                   </td>
                   <td className="px-2 py-2.5 align-top">
                     {/* As it was called then: the system may have left the platform since. */}

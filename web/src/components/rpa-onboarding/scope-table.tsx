@@ -17,11 +17,12 @@ import {
 } from '@/lib/rpa-onboarding'
 
 /**
- * The configuration scope, shared by every system, and the profiles in it.
+ * The configuration scope, shared by every system, and the accounts in it.
  *
- * One group is chosen, among those the server offers; its profiles that have
- * an email address are listed
- * with where each one's own proxy comes out, whether its account is on each
+ * One group of the account library is chosen, among those the server offers;
+ * its accounts are listed by their address,
+ * with where each one's own proxy comes out, or that it failed its last check,
+ * whether the account is on each
  * chosen system, and one Onboard button. Nothing is written under the button:
  * why it is disabled, or which systems it would onboard to, is its tooltip.
  * While a row's browser is being opened its button says so and waits. Once
@@ -51,7 +52,7 @@ export function ScopeTable({
   values: ParamValues
   /** The platform's systems could not be read just now. */
   unread: boolean
-  /** The chosen group's profiles are being read; `rows` is empty meanwhile. */
+  /** The chosen group's accounts are being read; `rows` is empty meanwhile. */
   loading: boolean
   /** The rows whose browser is being opened just now. */
   opening: ReadonlySet<string>
@@ -77,14 +78,13 @@ export function ScopeTable({
           onChange={event => onGroup(event.target.value)}
         >
           {none
-            ? <option value="">{t('No profiles in a group with an email address')}</option>
-            : groups.map(item => <option key={item.id} value={item.id}>{t('{name} · {count} profiles', { name: item.name, count: item.size })}</option>)}
+            ? <option value="">{t('No accounts in the account library')}</option>
+            : groups.map(item => <option key={item.id} value={item.id}>{t('{name} · {count} accounts', { name: item.name, count: item.size })}</option>)}
         </select>
-        <span className="mt-1 block text-[11px]">{t('Chosen by group. Only profiles with an email address are listed; a profile in no group cannot be onboarded.')}</span>
       </label>
 
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-dim" aria-live="polite" data-testid="rpa-counts">
-        <span>{t('Profiles in scope')} <b className="font-medium tabular-nums text-ink">{rows.length}</b></span>
+        <span>{t('Accounts in scope')} <b className="font-medium tabular-nums text-ink">{rows.length}</b></span>
         {connection.saved && <span>{t('Systems to onboard to now')} <b className="font-medium tabular-nums text-ink">{chosen.length}</b></span>}
         {chosen.map(system => (
           <span key={system.code}>{t('{system} onboarded', { system: system.name })} <b className="font-medium tabular-nums text-ink">{countsOf(rows, system.code).done}</b></span>
@@ -94,7 +94,7 @@ export function ScopeTable({
       <table className="mt-1 w-full table-fixed border-collapse text-[12px]" data-testid="rpa-rows">
         <thead>
           <tr className="border-b border-line text-left text-ink-dim">
-            <th className="w-[34%] py-2 pr-2 font-normal sm:w-[30%]">{t('Profile / email')}</th>
+            <th className="w-[34%] py-2 pr-2 font-normal sm:w-[30%]">{t('Email')}</th>
             <th className="hidden w-[22%] px-2 py-2 font-normal sm:table-cell">{t('Own exit')}</th>
             <th className="px-2 py-2 font-normal">{t('Onboarding by system')}</th>
             {/* As wide as the buttons below and centred, so it sits right over them. */}
@@ -106,7 +106,7 @@ export function ScopeTable({
             <tr><td colSpan={4} className="px-2 py-5 text-center text-ink-dim">{t('Loading…')}</td></tr>
           )}
           {!loading && rows.length === 0 && (
-            <tr><td colSpan={4} className="px-2 py-5 text-center text-ink-dim">{t('No profile can be onboarded. Put profiles in a group and import their email addresses, then come back.')}</td></tr>
+            <tr><td colSpan={4} className="px-2 py-5 text-center text-ink-dim">{t('The account library has no accounts yet.')}</td></tr>
           )}
           {rows.map(row => {
             const action = rowAction(row, connection, chosen, values, unread)
@@ -124,7 +124,7 @@ export function ScopeTable({
             const why = locked
               ? t('Auto onboarding is running')
               : busy
-              ? t(retrying ? 'Retrying…' : 'Opening this profile’s browser')
+              ? t(retrying ? 'Retrying…' : 'Opening this account’s browser')
               : action.enabled
               ? action.retry
                 ? t('Will retry: {systems}', { systems: retryNamed.map(system => system.name).join(', ') })
@@ -134,12 +134,12 @@ export function ScopeTable({
                 : t(ROW_REASONS[action.reason])
             return (
               <tr key={row.profile_id} className="border-b border-line last:border-b-0" data-row={row.profile_id}>
-                <td className="py-2.5 pr-2 align-top [overflow-wrap:anywhere]">
-                  {row.name}
-                  <div className="mt-0.5 font-mono text-[11px] text-ink-dim">{row.email}</div>
-                </td>
+                <td className="py-2.5 pr-2 align-top font-mono [overflow-wrap:anywhere]" data-testid="rpa-email">{row.email}</td>
                 <td className="hidden px-2 py-2.5 align-top sm:table-cell" data-testid="rpa-exit">
-                  {row.exit_ip ? <span className="font-mono">{row.exit_ip}</span> : <span className="text-ink-dim">{t('Not checked')}</span>}
+                  {/* A proxy that failed its last check is said so, in place of where it came out. Onboard stays as it is. */}
+                  {!row.proxy_ok
+                    ? <span className="text-danger" data-down>{t('Proxy down')}</span>
+                    : row.exit_ip ? <span className="font-mono">{row.exit_ip}</span> : <span className="text-ink-dim">{t('Not checked')}</span>}
                   <div className="mt-0.5 text-[11px] text-ink-dim">{t('proxy assigned by the platform')}</div>
                 </td>
                 <td className="px-2 py-2.5 align-top">

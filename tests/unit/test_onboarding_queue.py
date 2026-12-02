@@ -1,21 +1,31 @@
-"""The auto-onboarding queue: order, failures, pause, stop and restart."""
+"""The auto-onboarding queue: order, failures, pause, stop and restart.
+
+The rows are accounts of the account library: `p1`, `p2` and `p3` below are the
+ids of three that are there.
+"""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
 from camoufox_pm.core import onboarding_queue as oq
 from camoufox_pm.core.database import StorageManager
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
+from tests.support import accounts
 
 
 class FakeManager:
-    def __init__(self, storage):
+    def __init__(self, storage, data_dir):
         self.storage = storage
+        self.data_dir = data_dir
         self.closed: list[str] = []
+        # Closing an account's browser is the session manager's doing.
+        self.browser_sessions = SimpleNamespace(close_and_release=self._close)
 
-    async def close_browser(self, profile_id):
-        self.closed.append(profile_id)
+    async def _close(self, account_id):
+        self.closed.append(account_id)
+        return True
 
 
 @pytest.fixture
@@ -27,9 +37,16 @@ async def storage(tmp_path):
 
 
 @pytest.fixture
-async def manager(storage, monkeypatch):
+async def manager(storage, monkeypatch, tmp_path):
     monkeypatch.setattr(oq, "automation_enabled", lambda _storage: True)
-    return FakeManager(storage)
+    manager = FakeManager(storage, tmp_path)
+    connection = storage.db._connection
+    for name in ("p1", "p2", "p3"):
+        made = accounts.put(manager, "UK", f"{name}@x.test")
+        # Known by a short name here, so that what is run and closed reads plainly.
+        with connection:
+            connection.execute("UPDATE account_library SET id = ? WHERE id = ?", (name, made["id"]))
+    return manager
 
 
 async def test_rows_run_in_order_and_the_run_ends_done(manager):
@@ -283,3 +300,37 @@ async def test_an_in_page_turnstile_counts_as_a_challenge(manager):
     )
 
     assert await oq.challenge_seen(manager, "p1") is True
+
+
+@pytest.mark.parametrize("state", ["running", "paused"])
+async def test_a_run_of_profiles_from_before_the_library_is_not_gone_on_with(
+    manager, monkeypatch, state
+):
+    store = RpaStore(manager.storage)
+    # None of its rows is an account: they are profiles, as every run was then.
+    store.save_run("old", "grp_3f9a1c", [("profile_a", "a@x"), ("profile_b", "b@x")])
+    store.set_row("old", 0, state="done")
+    if state == "paused":
+        store.set_run("old", state="paused", pause_reason="paused")
+    seen = []
+
+    async def runner(_manager, profile_id, _email):
+        seen.append(profile_id)
+        return "done", None
+
+    async def readable(_manager):
+        return True
+
+    monkeypatch.setattr(oq, "systems_readable", readable)
+    queue = oq.OnboardingQueue(manager, runner)
+    await queue.recover()
+
+    assert queue._task is None and seen == []
+    status = queue.status()
+    assert status["state"] == "cancelled"
+    # What its rows came to is left as it was.
+    assert [row["state"] for row in status["rows"]] == ["done", "queued"]
+    # Another can be started.
+    await queue.start([("p1", "a@x")])
+    await queue._task
+    assert seen == ["p1"]

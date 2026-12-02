@@ -69,20 +69,24 @@ export const FIXED_SETTINGS: Record<string, FixedSetting[]> = {
 /** What the rules below need to know of the connection: whether one is saved, and whether its key is refused. */
 export type RpaConnection = Pick<import('./rpa-onboarding-api').RpaConnection, 'saved' | 'refused'>
 
+/** A group of the account library, told by its name: `id` and `name` are the same. */
 export interface ScopeGroup {
   id: string
   name: string
-  /** Profiles of the group that have an email address. */
+  /** How many accounts the group has. */
   size: number
 }
 
+/** An account of the account library, as a row to onboard. */
 export interface ScopeRow {
+  /** The id of the account's row in the account library, named as the server names it. */
   profile_id: string
-  name: string
   email: string
-  /** Where the profile's own proxy came out when last checked; null when it was never checked or the check failed. */
+  /** Where the account's proxy came out when last checked. */
   exit_ip: string | null
-  /** The systems this profile's account is on already. */
+  /** Whether that check passed. An account whose proxy failed can be onboarded all the same. */
+  proxy_ok: boolean
+  /** The systems this account is on already. */
   onboarded: string[]
   /** The newest record for each system, when there is one. */
   last_results?: Record<string, RecordResult>
@@ -92,13 +96,13 @@ export interface ScopeRow {
 
 export type RecordResult = 'done' | 'failed' | 'unknown'
 
-/** One onboarding of one profile's account to one system, and what came of it. */
+/** One onboarding of one account to one system, and what came of it. */
 export interface OnboardingRecord {
   /** Runs in the order the onboardings happened. */
   id: number
   at: string
   profile_id: string
-  /** What the profile and the system were called when it happened. */
+  /** Empty for an account of the account library; for a record from before it, what the profile was called then. */
   profile_name: string
   email: string
   system: string

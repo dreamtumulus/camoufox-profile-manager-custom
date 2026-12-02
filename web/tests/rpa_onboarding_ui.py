@@ -8,8 +8,9 @@ here: a key the stand-in knows is accepted and anything else is refused as the
 server would, and the systems are whatever the stand-in platform has. It
 starts with two, so that what the page does with several can be seen: the one
 the platform has today, which asks for nothing, and one that asks for
-parameters. The scope is real too: the stand-in has two groups with the
-profiles that used to be the page's sample rows, and keeps the one chosen. So
+parameters. The scope is real too: the stand-in has two groups of the account
+library with their accounts, one of whose proxy failed its last check, and
+keeps the one chosen. So
 are the records: the stand-in has 255 of them, as if accounts had been
 onboarded, and hands them out a hundred at a time. What is checked is
 the page: its three blocks, the address and key, choosing and opening systems,
@@ -59,26 +60,29 @@ def at(state, reason=None, message=None, order_no=None):
     return {"state": state, "reason": reason, "message": message, "order_no": order_no}
 
 
-def account(number, name, email, exit_ip, *onboarded):
-    return {"profile_id": f"sample-{number}", "name": name, "email": email, "exit_ip": exit_ip, "onboarded": list(onboarded)}
+def account(number, email, exit_ip, *onboarded, proxy_ok=True):
+    """An account of the account library as the server lists it: `profile_id` is its row's id."""
+    return {"profile_id": f"sample-{number}", "email": email, "exit_ip": exit_ip, "proxy_ok": proxy_ok, "onboarded": list(onboarded)}
 
 
 def records():
     """255 records, oldest first: enough for three pages, with every result among the newest."""
-    accounts = [(row["profile_id"], row["name"], row["email"]) for rows in ROWS.values() for row in rows]
+    accounts = [(row["profile_id"], row["email"]) for rows in ROWS.values() for row in rows]
     newest = [("018", "done"), ("017", "unknown"), ("016", "failed"), ("019", "done"), ("032", "done")]
     made = []
     for number in range(1, 256):
         back = 255 - number
         if back < len(newest):
-            profile, name, email = next(item for item in accounts if item[0] == f"sample-{newest[back][0]}")
+            profile, email = next(item for item in accounts if item[0] == f"sample-{newest[back][0]}")
             result = newest[back][1]
         else:
-            profile, name, email = accounts[number % len(accounts)]
+            profile, email = accounts[number % len(accounts)]
             result = "failed" if number % 11 == 5 else "done"
         made.append({
             "id": number, "at": (STARTED + timedelta(minutes=7 * number)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "profile_id": profile, "profile_name": name, "email": email, "system": "iwz", "system_name": "ClaudeGateway",
+            # An account has no name; the oldest ten are from before the account library, of profiles.
+            "profile_id": profile, "profile_name": f"旧配置-{number:03d}" if number <= 10 else "", "email": email,
+            "system": "iwz", "system_name": "ClaudeGateway",
             # The oldest one failed before the platform gave it a number.
             "order_no": None if number == 1 else f"IWZ-ACC-20261129-{number - 132:06d}" if number > 132 else f"IWZ-ACC-20261128-{number:06d}",
             "result": "failed" if number == 1 else result,
@@ -89,17 +93,19 @@ def records():
     return made
 
 
-GROUPS = [{"id": "de9", "name": "德国住宅9"}, {"id": "uk3", "name": "英国住宅3"}]
+# Groups of the account library: a group is told by its name, which is its id.
+GROUPS = [{"id": "德国住宅9", "name": "德国住宅9"}, {"id": "英国住宅3", "name": "英国住宅3"}]
 ROWS = {
-    "de9": [
-        account("019", "德国住宅9-019", "mia.keller@example.test", "203.0.113.19", "iwz"),
-        account("018", "德国住宅9-018", "jonas.weber@example.test", "203.0.113.18"),
-        account("017", "德国住宅9-017", "lena.fischer@example.test", "203.0.113.17"),
-        account("016", "德国住宅9-016", "paul.schmidt@example.test", None),
+    "德国住宅9": [
+        account("019", "mia.keller@example.test", "203.0.113.19", "iwz"),
+        account("018", "jonas.weber@example.test", "203.0.113.18"),
+        account("017", "lena.fischer@example.test", "203.0.113.17"),
+        # Its proxy failed its last check; where it came out before is kept.
+        account("016", "paul.schmidt@example.test", "203.0.113.16", proxy_ok=False),
     ],
-    "uk3": [
-        account("032", "英国住宅3-032", "amy.turner@example.test", "198.51.100.32", "iwz"),
-        account("031", "英国住宅3-031", "tom.hughes@example.test", "198.51.100.31"),
+    "英国住宅3": [
+        account("032", "amy.turner@example.test", "198.51.100.32", "iwz"),
+        account("031", "tom.hughes@example.test", "198.51.100.31"),
     ],
 }
 
@@ -141,7 +147,7 @@ class RpaOnboardingUI(DesktopUI):
         self.systems_problem = None
         # Set to have saving a tick or the parameters fail.
         self.saving_fails = False
-        # This installation's profiles by group, and the group chosen as the scope.
+        # The account library's accounts by group, and the group chosen as the scope.
         self.rows = copy.deepcopy(ROWS)
         self.scope = None
         # Set to have choosing a group fail.
@@ -263,7 +269,7 @@ class RpaOnboardingUI(DesktopUI):
             if self.choosing_fails:
                 return route.fulfill(status=500, json={"error": {"code": "internal_error", "message": "The server could not save it"}})
             if not self.rows.get(group):
-                return route.fulfill(status=404, json={"error": {"code": "rpa_scope_unavailable", "message": "This group has no profile with an email address"}})
+                return route.fulfill(status=404, json={"error": {"code": "rpa_scope_unavailable", "message": "This group has no account"}})
             self.scope = group
             return route.fulfill(json=self.scope_data())
         if path == SYSTEMS and request.method == "GET":
@@ -383,7 +389,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("main header")).to_have_count(0)
         note = self.page.get_by_test_id("rpa-sample-note")
         expect(note).to_have_text(
-            "Onboard opens the profile’s browser on claude.ai. Once it goes from sign-in to onboarding, "
+            "Onboard opens the account’s browser on claude.ai. Once it goes from sign-in to onboarding, "
             "each system’s authorize link is opened in a new tab; authorize there and press Copy code, "
             "and the account is created."
         )
@@ -628,7 +634,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.pick("iwz")).to_be_disabled()
         # Its tick is kept by the server, but it does not count while the platform has it closed.
         expect(self.pick("iwz")).not_to_be_checked()
-        expect(self.page.get_by_test_id("rpa-counts")).to_have_text("Profiles in scope 4Systems to onboard to now 0")
+        expect(self.page.get_by_test_id("rpa-counts")).to_have_text("Accounts in scope 4Systems to onboard to now 0")
         expect(self.row("018")).to_contain_text("No system chosen yet")
         # The panel that opens by itself is the first the platform has open.
         self.assertEqual(self.open_systems(), ["oneday"])
@@ -728,11 +734,11 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.pick("iwz")).to_have_accessible_name("Onboard to ClaudeGateway")
         self.assertLess(self.box(self.pick("iwz"))["x"], self.box(self.toggle("iwz"))["x"])
         counts = self.page.get_by_test_id("rpa-counts")
-        expect(counts).to_have_text("Profiles in scope 4Systems to onboard to now 1ClaudeGateway onboarded 1")
+        expect(counts).to_have_text("Accounts in scope 4Systems to onboard to now 1ClaudeGateway onboarded 1")
 
         self.pick("oneday").check()
         self.assertEqual(self.open_systems(), ["iwz"])
-        expect(counts).to_have_text("Profiles in scope 4Systems to onboard to now 2ClaudeGateway onboarded 11DayAPI onboarded 0")
+        expect(counts).to_have_text("Accounts in scope 4Systems to onboard to now 2ClaudeGateway onboarded 11DayAPI onboarded 0")
         expect(self.row("018").locator("[data-system]")).to_have_count(2)
 
         self.pick("iwz").uncheck()
@@ -741,7 +747,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.row("019").locator("[data-system=oneday]")).to_contain_text("Not onboarded yet")
 
         self.pick("oneday").uncheck()
-        expect(counts).to_have_text("Profiles in scope 4Systems to onboard to now 0")
+        expect(counts).to_have_text("Accounts in scope 4Systems to onboard to now 0")
         expect(self.row("018")).to_contain_text("No system chosen yet")
         expect(self.page.get_by_test_id("rpa-rows").get_by_role("button", name="Onboard", disabled=False)).to_have_count(0)
 
@@ -796,7 +802,7 @@ class RpaOnboardingUI(DesktopUI):
 
         self.toggle("iwz").click()
         expect(self.system("iwz").locator("select, input:not([type=checkbox])")).to_have_count(0)
-        self.choose("uk3")
+        self.choose("英国住宅3")
         self.toggle("oneday").click()
         expect(body.get_by_label("Exit node")).to_have_value("worker-02")
         expect(body.get_by_label("Concurrency limit")).to_have_value("3")
@@ -828,7 +834,7 @@ class RpaOnboardingUI(DesktopUI):
         select, table = self.box(self.page.get_by_test_id("rpa-group")), self.box(self.page.get_by_test_id("rpa-rows"))
         self.assertAlmostEqual(select["x"], table["x"], delta=1)
         self.assertAlmostEqual(select["width"], table["width"], delta=1)
-        expect(self.page.get_by_test_id("rpa-group").locator("option")).to_have_text(["德国住宅9 · 4 profiles", "英国住宅3 · 2 profiles"])
+        expect(self.page.get_by_test_id("rpa-group").locator("option")).to_have_text(["德国住宅9 · 4 accounts", "英国住宅3 · 2 accounts"])
         # The records button, then the auto-onboarding button on its right.
         expect(self.page.locator("#rpa-block-scope").locator("xpath=..")).to_have_text(
             "3Configuration scopeView onboarding recordsAuto onboarding"
@@ -836,7 +842,7 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_changing_the_scope_changes_the_table_and_every_systems_counts(self):
         self.open()
-        self.choose("uk3")
+        self.choose("英国住宅3")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
         expect(self.row("032")).to_be_visible()
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 1 to onboard · 1 onboarded")
@@ -845,61 +851,64 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_the_chosen_group_is_kept_by_the_server_and_is_there_when_the_page_is_opened_again(self):
         self.open()
-        expect(self.group()).to_have_value("de9")
-        self.choose("uk3")
-        self.assertEqual([(call[1], json.loads(call[2])) for call in self.requests if call[0] == "PUT"], [(SCOPE, {"group": "uk3"})])
-        self.assertEqual(self.scope, "uk3")
+        expect(self.group()).to_have_value("德国住宅9")
+        self.choose("英国住宅3")
+        self.assertEqual([(call[1], json.loads(call[2])) for call in self.requests if call[0] == "PUT"], [(SCOPE, {"group": "英国住宅3"})])
+        self.assertEqual(self.scope, "英国住宅3")
         self.open()
-        expect(self.group()).to_have_value("uk3")
+        expect(self.group()).to_have_value("英国住宅3")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
         expect(self.row("031")).to_be_visible()
 
-    def test_while_a_groups_profiles_are_read_the_former_ones_are_not_shown_under_its_name(self):
+    def test_while_a_groups_accounts_are_read_the_former_ones_are_not_shown_under_its_name(self):
         self.open()
         held = []
         self.page.route(f"**/api/v1{SCOPE}", lambda route: held.append(route) if route.request.method == "PUT" else route.fallback())
-        self.group().select_option("uk3")
+        self.group().select_option("英国住宅3")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_text(["Loading…"])
-        expect(self.group()).to_have_value("uk3")
+        expect(self.group()).to_have_value("英国住宅3")
         self.page.unroute(f"**/api/v1{SCOPE}")
-        self.scope = "uk3"
+        self.scope = "英国住宅3"
         held[0].fulfill(json=self.scope_data())
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
 
     def test_a_group_that_could_not_be_chosen_is_said_and_the_former_one_stays(self):
         self.open()
         self.choosing_fails = True
-        self.choose("uk3")
+        self.choose("英国住宅3")
         expect(self.page.get_by_role("status").filter(has_text="The group was not chosen")).to_be_visible()
-        expect(self.group()).to_have_value("de9")
+        expect(self.group()).to_have_value("德国住宅9")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(4)
 
     def test_a_group_emptied_meanwhile_is_said_and_no_longer_offered(self):
         self.open()
-        self.rows["uk3"] = []
-        self.choose("uk3")
+        self.rows["英国住宅3"] = []
+        self.choose("英国住宅3")
         expect(self.page.get_by_role("status").filter(has_text="The group was not chosen")).to_be_visible()
-        expect(self.group().locator("option")).to_have_text(["德国住宅9 · 4 profiles"])
-        expect(self.group()).to_have_value("de9")
+        expect(self.group().locator("option")).to_have_text(["德国住宅9 · 4 accounts"])
+        expect(self.group()).to_have_value("德国住宅9")
         expect(self.row("018")).to_be_visible()
 
-    def test_with_no_profile_that_can_be_onboarded_the_scope_says_so(self):
+    def test_with_no_account_in_the_library_the_scope_says_so(self):
         self.rows = {}
         self.open()
         expect(self.group()).to_be_disabled()
-        expect(self.group().locator("option")).to_have_text(["No profiles in a group with an email address"])
-        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_text(
-            ["No profile can be onboarded. Put profiles in a group and import their email addresses, then come back."]
-        )
-        expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: no profiles")
+        expect(self.group().locator("option")).to_have_text(["No accounts in the account library"])
+        expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_text(["The account library has no accounts yet."])
+        expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: no accounts")
 
-    def test_profiles_changed_since_are_read_again_on_refresh(self):
+    def test_nothing_is_written_under_the_group(self):
+        # The line that said only profiles in a group with an address are listed is gone: every account has both.
         self.open()
-        self.rows["de9"].insert(0, account("020", "德国住宅9-020", "nina.braun@example.test", None))
-        self.rows["de9"][1]["onboarded"] = ["iwz", "oneday"]
+        expect(self.page.get_by_test_id("rpa-scope").locator("label")).to_have_text(re.compile(r"^Group德国住宅9 · 4 accounts英国住宅3 · 2 accounts$"))
+
+    def test_accounts_changed_since_are_read_again_on_refresh(self):
+        self.open()
+        self.rows["德国住宅9"].insert(0, account("020", "nina.braun@example.test", "203.0.113.20"))
+        self.rows["德国住宅9"][1]["onboarded"] = ["iwz", "oneday"]
         self.refresh()
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(5)
-        expect(self.group().locator("option").first).to_have_text("德国住宅9 · 5 profiles")
+        expect(self.group().locator("option").first).to_have_text("德国住宅9 · 5 accounts")
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 4 to onboard · 1 onboarded")
 
     def test_a_scope_that_cannot_be_read_is_said_and_can_be_retried(self):
@@ -912,12 +921,32 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_the_table_has_four_columns_and_each_row_says_where_it_stands(self):
         self.open()
-        expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["Profile / email", "Own exit", "Onboarding by system", "Actions"])
-        expect(self.row("019").locator("td").first).to_have_text("德国住宅9-019mia.keller@example.test")
+        expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["Email", "Own exit", "Onboarding by system", "Actions"])
+        # An account is its address alone: no name stands over it.
+        expect(self.row("019").locator("td").first).to_have_text("mia.keller@example.test")
         expect(self.row("019").get_by_test_id("rpa-exit")).to_have_text("203.0.113.19proxy assigned by the platform")
-        expect(self.row("016").get_by_test_id("rpa-exit")).to_have_text("Not checkedproxy assigned by the platform")
         expect(self.row("019").locator("[data-system=iwz]")).to_have_text("ClaudeGatewayAlready onboarded")
         expect(self.row("018").locator("[data-system=iwz]")).to_have_text("ClaudeGatewayNot onboarded yet")
+
+    def test_a_proxy_that_failed_its_last_check_is_said_in_red_and_the_row_can_be_onboarded(self):
+        self.open()
+        down = self.row("016").get_by_test_id("rpa-exit").locator("[data-down]")
+        # In place of where it came out; the other rows say nothing of the kind.
+        expect(self.row("016").get_by_test_id("rpa-exit")).to_have_text("Proxy downproxy assigned by the platform")
+        self.assertEqual(down.evaluate("item => getComputedStyle(item).color"), "rgb(242, 85, 90)")
+        expect(self.page.locator("[data-testid=rpa-rows] [data-down]")).to_have_count(1)
+        # Nothing is checked before onboarding: the button is as any other row's, and opens the browser.
+        expect(self.onboard("016")).to_be_enabled()
+        expect(self.onboard("016")).to_have_attribute("title", "Will onboard to: ClaudeGateway")
+        with self.page.expect_response(lambda response: response.url.endswith("/open")):
+            self.onboard("016").click()
+        self.assertIn(("POST", f"{OPEN_ROW}/sample-016/open"), self.asked())
+        expect(self.state_of("016")).to_have_text("Waiting for sign-in…", timeout=6000)
+
+    def test_an_exit_never_learned_says_not_checked(self):
+        self.rows["德国住宅9"][2]["exit_ip"] = None
+        self.open()
+        expect(self.row("017").get_by_test_id("rpa-exit")).to_have_text("Not checkedproxy assigned by the platform")
 
     def test_the_action_column_is_one_button_a_row_at_the_right_edge(self):
         self.open()
@@ -956,7 +985,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.onboard("019")).to_have_attribute("title", "Will onboard to: 1DayAPI")
 
     def test_a_failed_row_offers_retry_and_it_waits_for_new(self):
-        self.rows["de9"][1]["last_results"] = {"iwz": "failed"}
+        self.rows["德国住宅9"][1]["last_results"] = {"iwz": "failed"}
         self.open()
         button = self.row("018").get_by_role("button")
         expect(button).to_have_text("Retry")
@@ -979,7 +1008,7 @@ class RpaOnboardingUI(DesktopUI):
         waiting = self.row("018").get_by_role("button")
         expect(waiting).to_have_text("Opening…")
         expect(waiting).to_be_disabled()
-        expect(waiting).to_have_attribute("title", "Opening this profile’s browser")
+        expect(waiting).to_have_attribute("title", "Opening this account’s browser")
         # The button is as wide as before, and its words fit in it.
         self.assertAlmostEqual(self.box(waiting)["width"], self.box(self.onboard("017"))["width"], delta=1)
         self.assertTrue(waiting.evaluate("item => item.scrollWidth <= item.clientWidth"))
@@ -1075,9 +1104,9 @@ class RpaOnboardingUI(DesktopUI):
             expect(said).to_have_text(text, timeout=6000)
         # The account is created: the server has the row onboarded, and a record of it.
         self.progress["sample-018"]["iwz"] = at("onboarded", order_no="IWZ-ACC-20261130-000001")
-        self.rows["de9"][1]["onboarded"] = ["iwz"]
+        self.rows["德国住宅9"][1]["onboarded"] = ["iwz"]
         self.records.append({
-            "id": 256, "at": "2026-11-30T09:00:00Z", "profile_id": "sample-018", "profile_name": "德国住宅9-018",
+            "id": 256, "at": "2026-11-30T09:00:00Z", "profile_id": "sample-018", "profile_name": "",
             "email": "jonas.weber@example.test", "system": "iwz", "system_name": "ClaudeGateway",
             "order_no": "IWZ-ACC-20261130-000001", "result": "done",
         })
@@ -1090,7 +1119,7 @@ class RpaOnboardingUI(DesktopUI):
         # The record is in the drawer when it is opened.
         self.page.get_by_role("button", name="View onboarding records").click()
         first = self.page.get_by_role("dialog", name="Onboarding records").locator("tbody tr").first
-        expect(first).to_contain_text("德国住宅9-018")
+        expect(first.get_by_test_id("rpa-record-account")).to_have_text("jonas.weber@example.test")
         expect(first.get_by_test_id("rpa-record-order")).to_have_text("IWZ-ACC-20261130-000001")
         expect(first).to_contain_text("Onboarded")
 
@@ -1103,7 +1132,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.state_of("018")).to_have_text("Waiting for sign-in…", timeout=6000)
         # The server closes the browser as soon as it has a result: the row leaves progress.
         self.progress = {}
-        self.rows["de9"][1]["onboarded"] = ["iwz"]
+        self.rows["德国住宅9"][1]["onboarded"] = ["iwz"]
         expect(self.state_of("018")).to_have_text("Already onboarded", timeout=6000)
         expect(self.onboard("018")).to_be_disabled()
 
@@ -1310,10 +1339,11 @@ class RpaOnboardingUI(DesktopUI):
         self.assertAlmostEqual(spot["width"], 720, delta=1)
         self.assertAlmostEqual(spot["y"], 0, delta=1)
         self.assertAlmostEqual(spot["height"], size["height"], delta=1)
-        expect(drawer.locator("thead th")).to_have_text(["Time", "Profile", "System / order", "Result", "Reason"])
+        expect(drawer.locator("thead th")).to_have_text(["Time", "Account", "System / order", "Result", "Reason"])
         expect(self.page.get_by_test_id("rpa-records-total")).to_have_text("255 in all, newest first. Every system and every scope is here.")
         first = drawer.locator("tbody tr").first
-        expect(first).to_contain_text("德国住宅9-018")
+        # A record of an account is its address, with nothing over it.
+        expect(first.get_by_test_id("rpa-record-account")).to_have_text("jonas.weber@example.test")
         # A record names its system as the platform calls it.
         expect(first).to_contain_text("ClaudeGateway")
         expect(first.get_by_test_id("rpa-record-order")).to_have_text("IWZ-ACC-20261129-000123")
@@ -1396,8 +1426,19 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.get_by_test_id("rpa-records-total")).to_have_text("7 in all, newest first. Every system and every scope is here.")
         expect(self.page.get_by_test_id("rpa-records-foot")).to_have_count(0)
 
+    def test_a_record_of_a_deleted_account_is_still_there(self):
+        self.records.append({
+            "id": 256, "at": "2026-11-30T09:00:00Z", "profile_id": "deleted-account", "profile_name": "",
+            "email": "deleted@example.test", "system": "iwz", "system_name": "ClaudeGateway", "order_no": "IWZ-9", "result": "done",
+        })
+        self.open()
+        self.page.get_by_role("button", name="View onboarding records").click()
+        first = self.page.get_by_role("dialog", name="Onboarding records").locator("tbody tr").first
+        expect(first.get_by_test_id("rpa-record-account")).to_have_text("deleted@example.test")
+
     def test_a_record_reads_as_things_were_called_when_it_happened(self):
-        # Neither the profile nor the system is there any more.
+        # From before the account library: neither the profile nor the system is there any more,
+        # and the record still says what the profile was called, over its address.
         self.records.append({
             "id": 256, "at": "2026-11-30T09:00:00Z", "profile_id": "gone", "profile_name": "Former profile",
             "email": "former@example.test", "system": "crm", "system_name": "CRM pool", "order_no": "CRM-7", "result": "done",
@@ -1405,8 +1446,7 @@ class RpaOnboardingUI(DesktopUI):
         self.open()
         self.page.get_by_role("button", name="View onboarding records").click()
         first = self.page.get_by_role("dialog", name="Onboarding records").locator("tbody tr").first
-        expect(first).to_contain_text("Former profile")
-        expect(first).to_contain_text("former@example.test")
+        expect(first.get_by_test_id("rpa-record-account")).to_have_text("Former profileformer@example.test")
         expect(first).to_contain_text("CRM pool")
 
     def test_one_onboarded_while_the_drawer_is_open_does_not_move_what_is_shown(self):
@@ -1482,7 +1522,10 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.locator("main h2")).to_have_text(["RPA 平台连接", "接入系统", "配置范围"])
         expect(self.system("iwz").get_by_test_id("rpa-system-state")).to_have_count(0)
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("所选范围：待上号 3 · 已上号 1")
-        expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["配置 / 邮箱", "原出口", "各系统的上号情况", "操作"])
+        expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["邮箱", "原出口", "各系统的上号情况", "操作"])
+        expect(self.group().locator("option")).to_have_text(["德国住宅9 · 4 个账号", "英国住宅3 · 2 个账号"])
+        expect(self.page.get_by_test_id("rpa-counts")).to_contain_text("账号 4")
+        expect(self.row("016").get_by_test_id("rpa-exit")).to_contain_text("代理不通")
         expect(self.row("019").get_by_test_id("rpa-exit")).to_contain_text("接入代理由平台分配")
         expect(self.row("018").get_by_role("button", name="上号")).to_have_attribute("title", "将上：ClaudeGateway")
         expect(self.fx()).to_have_text("Firefox")
@@ -1492,7 +1535,7 @@ class RpaOnboardingUI(DesktopUI):
         self.row("018").get_by_role("button", name="上号").click()
         waiting = self.row("018").get_by_role("button")
         expect(waiting).to_have_text("正在打开…")
-        expect(waiting).to_have_attribute("title", "正在打开这个配置的浏览器")
+        expect(waiting).to_have_attribute("title", "正在打开这个账号的浏览器")
         self.assertTrue(waiting.evaluate("item => item.scrollWidth <= item.clientWidth"))
         self.page.unroute(f"**/api/v1{OPEN_ROW}/sample-018/open")
         held[0].fallback()

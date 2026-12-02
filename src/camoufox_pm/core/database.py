@@ -40,6 +40,13 @@ def _deserialize_proxy(data: dict) -> ProxyConfig:
     return ProxyConfig(**data)
 
 
+# The tables whose rows a running browser holds, each with `locked_by` and
+# `lock_expires`: a profile, and an account of the account library, whose
+# browser RPA onboarding opens (core/account_browser.py). The session manager
+# knows only ids, so renewing and handing back look in both.
+_LEASED = ("profiles", "account_library")
+
+
 class EmailTaken(ValueError):
     """The address already belongs to another profile."""
 
@@ -1216,16 +1223,20 @@ class DatabaseManager:
         if not profile_ids:
             return 0
         placeholders = ",".join("?" for _ in profile_ids)
-        cursor = self._connection.execute(
-            f"""
-            UPDATE profiles
-               SET lock_expires = datetime('now', '+' || ? || ' seconds')
-             WHERE id IN ({placeholders}) AND locked_by = ?
-            """,
-            (ttl_seconds, *profile_ids, holder),
-        )
+        renewed = 0
+        # An id is a profile's or an account's of the account library, whose
+        # browser this process runs and renews in the same way: see _LEASED.
+        for table in _LEASED:
+            renewed += self._connection.execute(
+                f"""
+                UPDATE {table}
+                   SET lock_expires = datetime('now', '+' || ? || ' seconds')
+                 WHERE id IN ({placeholders}) AND locked_by = ?
+                """,
+                (ttl_seconds, *profile_ids, holder),
+            ).rowcount
         self._connection.commit()
-        return cursor.rowcount
+        return renewed
 
     async def release_lease(self, profile_id: str, holder: str) -> bool:
         """Hand the lease back, but only if we still hold it.
@@ -1233,13 +1244,15 @@ class DatabaseManager:
         Guarded on the holder id so a slow teardown cannot clear the lease of
         whoever took the profile over after ours expired.
         """
-        cursor = self._connection.execute(
-            "UPDATE profiles SET locked_by = NULL, lock_expires = NULL "
-            "WHERE id = ? AND locked_by = ?",
-            (profile_id, holder),
-        )
+        released = 0
+        for table in _LEASED:
+            released += self._connection.execute(
+                f"UPDATE {table} SET locked_by = NULL, lock_expires = NULL "
+                "WHERE id = ? AND locked_by = ?",
+                (profile_id, holder),
+            ).rowcount
         self._connection.commit()
-        return cursor.rowcount > 0
+        return released > 0
 
     async def force_release_lease(self, profile_id: str) -> str | None:
         """Clear a lease whoever holds it; returns the holder it was taken from.

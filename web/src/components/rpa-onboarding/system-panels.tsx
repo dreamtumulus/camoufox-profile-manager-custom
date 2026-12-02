@@ -121,7 +121,7 @@ export function SystemPanels({
                 {!system.open && <span className="text-danger" data-testid="rpa-system-state">{t('Not open on the platform')}</span>}
                 {lacking > 0 && <span className="text-warn" data-testid="rpa-system-lacking">{t('{count} parameters not filled in', { count: lacking })}</span>}
                 <span className="ml-auto tabular-nums text-ink-dim" data-testid="rpa-system-counts">
-                  {rows.length ? t('Chosen scope: {pending} to onboard · {done} onboarded', counts) : t('Chosen scope: no profiles')}
+                  {rows.length ? t('Chosen scope: {pending} to onboard · {done} onboarded', counts) : t('Chosen scope: no accounts')}
                 </span>
               </button>
             </div>

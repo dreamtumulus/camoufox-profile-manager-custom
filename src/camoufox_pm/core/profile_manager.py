@@ -1266,6 +1266,13 @@ class ProfileManager:
                 await run_file_operation(
                     profile_cache.remove_startup_cache, profile_data_path(self, profile)
                 )
+            else:
+                # The browser of an account of the account library, which is no profile.
+                from . import account_browser
+
+                folder = account_browser.data_folder(self, profile_id)
+                if folder is not None:
+                    await run_file_operation(profile_cache.remove_startup_cache, folder)
         except Exception as exc:  # noqa: BLE001 - housekeeping must never break teardown
             logger.warning(f"Could not clear the startup cache of {profile_id}: {exc}")
 

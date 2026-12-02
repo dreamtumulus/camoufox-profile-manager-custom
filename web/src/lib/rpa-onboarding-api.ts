@@ -38,10 +38,10 @@ export interface RpaSystems {
   problem: string | null
 }
 
-/** The configuration scope: the groups to choose from, and the profiles of the one that is chosen. */
+/** The configuration scope: the groups of the account library, and the accounts of the one that is chosen. */
 export interface RpaScope {
   groups: ScopeGroup[]
-  /** The group whose profiles `rows` are; null when there is no group to choose. */
+  /** The group whose accounts `rows` are; null when there is no group to choose. */
   group: string | null
   rows: ScopeRow[]
 }
@@ -70,9 +70,9 @@ export const rpaOnboardingAPI = {
   /** Takes the place of what was saved for this system. */
   saveParams: (code: string, values: Record<string, string>) =>
     apiRequest<{ code: string; values: Record<string, string> }>(`${PREFIX}/systems/${encodeURIComponent(code)}/params`, { method: 'PUT', body: JSON.stringify({ values }) }),
-  /** This installation's own profiles; the platform is not asked. */
+  /** The account library's groups and accounts; the platform is not asked. */
   scope: () => apiRequest<RpaScope>(`${PREFIX}/scope`),
-  /** One scope for every system, kept by the server. Answers with the chosen group's profiles. */
+  /** One scope for every system, kept by the server. Answers with the chosen group's accounts. */
   chooseScope: (group: string) => apiRequest<RpaScope>(`${PREFIX}/scope`, { method: 'PUT', body: JSON.stringify({ group }) }),
   /** Whether the built-in browser for casual use is open. One for the whole installation. */
   firefox: () => apiRequest<{ state: FirefoxState }>(`${PREFIX}/firefox`),

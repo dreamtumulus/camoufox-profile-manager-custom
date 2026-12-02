@@ -23,7 +23,7 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  *
  * Three blocks, in this order: the RPA platform's address and key; the
  * systems accounts can be onboarded to, one panel each, ticked to choose
- * them; and the configuration scope with its profiles, whose heading carries
+ * them; and the configuration scope with its accounts, whose heading carries
  * the button that opens the records in a drawer on the right.
  *
  * All three blocks are real. The address and key are kept by the server,
@@ -31,13 +31,13 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  * systems are the platform's own, read when the page is opened and again on
  * Refresh, never in between; which are ticked and what is filled in for each
  * is kept by the server. The scope is this installation's own: the groups
- * that have profiles with an email address, the one chosen, which the server
- * keeps, and its profiles. The records are the server's too, read by the
+ * of the account library, the one chosen, which the server
+ * keeps, and its accounts. The records are the server's too, read by the
  * drawer when it is opened.
  *
  * Onboarding is built a step at a time. Pressing Onboard on a row does its
- * first step: the row's own browser is opened, as Run on the profiles page
- * opens it, on claude.ai. The rest happens on the server by itself: when that
+ * first step: the account's own browser is opened, from what its row in the
+ * account library holds, on claude.ai. The rest happens on the server by itself: when that
  * browser goes from the sign-in page to onboarding, an authorize link is had
  * from the platform for each system and opened in a new tab; when the person
  * has authorized there and presses the page's Copy code button, the code is
@@ -62,7 +62,7 @@ export default function RpaOnboardingPage() {
   const [open, setOpen] = useState<string | null>(null)
   const [values, setValues] = useState<ParamValues>({})
   const [scope, setScope] = useState<RpaScope | null>(null)
-  // The group whose profiles are being read, while they are.
+  // The group whose accounts are being read, while they are.
   const [choosing, setChoosing] = useState<string | null>(null)
   const [records, setRecords] = useState(false)
   const [firefox, setFirefox] = useState<FirefoxState>('closed')
@@ -294,7 +294,7 @@ export default function RpaOnboardingPage() {
     setRefreshing(true)
     readFirefox()
     readProgress()
-    // The profiles are read again too, whatever the platform answers. Best effort: what is shown stays otherwise.
+    // The accounts are read again too, whatever the platform answers. Best effort: what is shown stays otherwise.
     const asked = ++scopeAsked.current
     rpaOnboardingAPI.scope().then(read => { if (asked === scopeAsked.current) setScope(read) }).catch(() => {})
     try {
@@ -333,7 +333,7 @@ export default function RpaOnboardingPage() {
     return null
   }
 
-  /** Choose the group that is the scope. The server keeps it and answers with its profiles. */
+  /** Choose the group that is the scope. The server keeps it and answers with its accounts. */
   async function choose(group: string) {
     const asked = ++scopeAsked.current
     setChoosing(group)
@@ -375,7 +375,7 @@ export default function RpaOnboardingPage() {
     }
   }
 
-  // While another group's profiles are being read, the ones on screen are not shown under its name.
+  // While another group's accounts are being read, the ones on screen are not shown under its name.
   const rows = choosing === null ? scope.rows : []
   const listed = systems ?? []
   const chosen = chosenSystems(connection, listed, picked)
@@ -419,7 +419,7 @@ export default function RpaOnboardingPage() {
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
       <p className="rounded-md border border-dashed border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn" role="note" data-testid="rpa-sample-note">
-        {t('Onboard opens the profile’s browser on claude.ai. Once it goes from sign-in to onboarding, each system’s authorize link is opened in a new tab; authorize there and press Copy code, and the account is created.')}
+        {t('Onboard opens the account’s browser on claude.ai. Once it goes from sign-in to onboarding, each system’s authorize link is opened in a new tab; authorize there and press Copy code, and the account is created.')}
       </p>
 
       <section aria-labelledby="rpa-block-connection">

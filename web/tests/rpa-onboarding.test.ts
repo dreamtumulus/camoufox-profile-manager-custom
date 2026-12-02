@@ -46,7 +46,7 @@ const withParams = system('np', {
 })
 const unshowable = system('un', { params_supported: false })
 const closed = system('cl', { open: false })
-const row = (onboarded: string[] = []): ScopeRow => ({ profile_id: 'p', name: 'P', email: 'p@example.test', exit_ip: null, onboarded })
+const row = (onboarded: string[] = []): ScopeRow => ({ profile_id: 'p', email: 'p@example.test', exit_ip: null, proxy_ok: true, onboarded })
 
 test('only a platform on this computer may be reached without TLS', () => {
   assert.equal(addressProblem('http://127.0.0.1:18000'), null)

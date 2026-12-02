@@ -1,7 +1,7 @@
 """The connection to the RPA platform over the API: the key never comes back."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -12,9 +12,8 @@ from camoufox_pm.config import get_settings
 from camoufox_pm.core import auth
 from camoufox_pm.core.app_settings import set_authentik_password, set_automation_enabled
 from camoufox_pm.core.browser_session import BrowserSessionManager
-from camoufox_pm.core.models import ProxyCheckRecord
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
-from tests.support import rpa
+from tests.support import accounts, rpa
 from tests.support.rpa import INITIAL, KEY, SECOND, URL
 
 BASE = "/api/v1/rpa-onboarding"
@@ -494,24 +493,24 @@ async def test_one_read_the_platform_cannot_answer_gives_no_systems_at_all(clien
 # --- the configuration scope -------------------------------------------------------
 
 
-async def group(client, name):
-    return (await client.post("/api/v1/groups", json={"name": name})).json()["id"]
+def library():
+    """What the account library's rows are put into: the manager, with its storage and folder."""
+    return dependencies.get_profile_manager()
 
 
-async def account(client, group_id, name, email, exit_ip="203.0.113.18", reachable=True):
-    """A profile in a group, with an email address and a proxy that was checked."""
+def account(group, email, exit_ip="203.0.113.18", ok=True, **more):
+    """An account of the account library, in a group, with a proxy that was checked."""
+    return accounts.put(library(), group, email, exit_ip=exit_ip, ok=ok, **more)
+
+
+async def profile_with_email(client, name, email):
+    """A profile of the profiles page in a group, with an address: what was onboarded before the library."""
+    group_id = (await client.post("/api/v1/groups", json={"name": "Old"})).json()["id"]
     created = (await client.post("/api/v1/profiles", json={"name": name, "group": group_id})).json()
-    storage = dependencies.get_storage_manager()
-    if exit_ip:
-        await storage.set_proxy_check(
-            created["id"],
-            ProxyCheckRecord(
-                checked_at=datetime.now(timezone.utc), reachable=reachable, ip=exit_ip
-            ),
-        )
-    if email:
-        current = (await client.get(f"/api/v1/profiles/{created['id']}")).json()
-        await storage.db.set_profile_email(created["id"], email, current["row_version"])
+    current = (await client.get(f"/api/v1/profiles/{created['id']}")).json()
+    await dependencies.get_storage_manager().db.set_profile_email(
+        created["id"], email, current["row_version"]
+    )
     return created
 
 
@@ -529,44 +528,47 @@ def onboard(profile, email, system):
     RpaStore(dependencies.get_storage_manager()).record_onboarded(profile["id"], email, system)
 
 
-async def test_with_no_profile_to_onboard_there_is_no_scope(client, remote):
-    await account(client, None, "Ungrouped", "loose@example.com")
-    await account(client, await group(client, "Bare"), "No address", None)
+async def test_with_no_account_in_the_library_there_is_no_scope(client, remote):
+    assert await scope_of(client) == {"groups": [], "group": None, "rows": []}
+
+
+async def test_a_profile_is_no_account_and_is_not_offered(client, remote):
+    # A profile in a group with an address was a row before the account library.
+    await profile_with_email(client, "UK 17", "user17@example.com")
 
     assert await scope_of(client) == {"groups": [], "group": None, "rows": []}
 
 
-async def test_every_group_with_an_address_is_offered_and_one_is_listed(client, remote):
-    uk = await group(client, "UK")
-    await group(client, "Empty")
-    bare = await group(client, "Bare")
-    first = await account(client, uk, "UK 17", "User17@Example.com", exit_ip="203.0.113.17")
-    second = await account(client, uk, "UK 18", "user18@example.com", exit_ip=None)
-    await account(client, uk, "UK no address", None)
-    await account(client, bare, "Bare 1", None)
-    await account(client, None, "Ungrouped", "loose@example.com")
+async def test_every_group_of_the_library_is_offered_and_one_is_listed(client, remote):
+    first = account("UK", "User17@Example.com", exit_ip="203.0.113.17")
+    second = account("UK", "user18@example.com", exit_ip="203.0.113.18")
+    account("DE", "de1@example.com")
 
     scope = await scope_of(client)
 
     # No connection is saved: the scope is this installation's own, not the platform's.
     assert remote.asked == []
-    assert scope["groups"] == [{"id": uk, "name": "UK", "size": 2}]
-    assert scope["group"] == uk
-    assert scope["rows"] == [
+    # A group is told by its name; the one added to last comes first.
+    assert scope["groups"] == [
+        {"id": "DE", "name": "DE", "size": 1},
+        {"id": "UK", "name": "UK", "size": 2},
+    ]
+    assert scope["group"] == "DE"
+    assert (await choose(client, "UK")).json()["rows"] == [
         {
             "profile_id": second["id"],
-            "name": "UK 18",
             "email": "user18@example.com",
-            "exit_ip": None,
+            "exit_ip": "203.0.113.18",
+            "proxy_ok": True,
             "onboarded": [],
             "last_results": {},
             "last_reasons": {},
         },
         {
             "profile_id": first["id"],
-            "name": "UK 17",
             "email": "User17@Example.com",
             "exit_ip": "203.0.113.17",
+            "proxy_ok": True,
             "onboarded": [],
             "last_results": {},
             "last_reasons": {},
@@ -575,50 +577,69 @@ async def test_every_group_with_an_address_is_offered_and_one_is_listed(client, 
 
 
 async def test_a_group_with_nothing_left_to_onboard_is_still_offered(client, remote):
-    uk = await group(client, "UK")
-    only = await account(client, uk, "UK 17", "user17@example.com")
+    only = account("UK", "user17@example.com")
     onboard(only, "user17@example.com", "iwz")
 
     scope = await scope_of(client)
 
-    assert scope["groups"] == [{"id": uk, "name": "UK", "size": 1}]
+    assert scope["groups"] == [{"id": "UK", "name": "UK", "size": 1}]
     assert scope["rows"][0]["onboarded"] == ["iwz"]
 
 
-async def test_an_exit_whose_check_failed_is_not_known(client, remote):
-    uk = await group(client, "UK")
-    await account(client, uk, "UK 17", "user17@example.com", reachable=False)
+async def test_a_proxy_that_failed_its_last_check_is_said_and_keeps_its_exit(client, remote):
+    account("UK", "user17@example.com", ok=False)
 
-    assert (await scope_of(client))["rows"][0]["exit_ip"] is None
+    row = (await scope_of(client))["rows"][0]
+
+    assert (row["proxy_ok"], row["exit_ip"]) == (False, "203.0.113.18")
 
 
 async def test_an_account_is_onboarded_system_by_system(client, remote):
-    uk = await group(client, "UK")
-    both = await account(client, uk, "UK 17", "user17@example.com")
-    one = await account(client, uk, "UK 18", "user18@example.com")
+    both = account("UK", "user17@example.com")
+    one = account("UK", "user18@example.com")
     onboard(both, "User17@Example.com ", "oneday")
     onboard(both, "user17@example.com", "iwz")
     onboard(both, "user17@example.com", "iwz")
     onboard(one, "user18@example.com", "iwz")
 
-    rows = {row["name"]: row["onboarded"] for row in (await scope_of(client))["rows"]}
+    rows = {row["email"]: row["onboarded"] for row in (await scope_of(client))["rows"]}
 
-    assert rows == {"UK 17": ["iwz", "oneday"], "UK 18": ["iwz"]}
+    assert rows == {"user17@example.com": ["iwz", "oneday"], "user18@example.com": ["iwz"]}
 
 
-async def test_what_was_onboarded_under_another_address_is_another_account(client, remote):
-    uk = await group(client, "UK")
-    profile = await account(client, uk, "UK 17", "user17@example.com")
-    # Told by profile and address together: this one was onboarded as someone else.
-    onboard(profile, "former@example.com", "iwz")
+async def test_the_same_address_in_another_group_is_another_account(client, remote):
+    british = account("UK", "user17@example.com")
+    account("DE", "user17@example.com")
+    onboard(british, "user17@example.com", "iwz")
+
+    assert (await choose(client, "UK")).json()["rows"][0]["onboarded"] == ["iwz"]
+    assert (await choose(client, "DE")).json()["rows"][0]["onboarded"] == []
+
+
+async def test_an_account_deleted_and_added_again_is_not_onboarded(client, remote):
+    first = account("UK", "user17@example.com")
+    onboard(first, "user17@example.com", "iwz")
+    record(first, email="user17@example.com")
+
+    accounts.remove(library(), first["id"])
+    again = account("UK", "user17@example.com")
+    row = (await scope_of(client))["rows"][0]
+
+    assert row["profile_id"] == again["id"] != first["id"]
+    assert (row["onboarded"], row["last_results"]) == ([], {})
+
+
+async def test_what_a_profile_was_onboarded_to_is_no_accounts(client, remote):
+    profile = await profile_with_email(client, "UK 17", "user17@example.com")
+    onboard(profile, "user17@example.com", "iwz")
+    account("UK", "user17@example.com")
 
     assert (await scope_of(client))["rows"][0]["onboarded"] == []
 
 
-async def test_the_chosen_group_is_kept_and_its_profiles_are_listed(client, remote):
-    uk, de = await group(client, "UK"), await group(client, "DE")
-    await account(client, uk, "UK 17", "user17@example.com")
-    german = await account(client, de, "DE 1", "de1@example.com")
+async def test_the_chosen_group_is_kept_and_its_accounts_are_listed(client, remote):
+    account("UK", "user17@example.com")
+    german = account("DE", "de1@example.com")
     before = await scope_of(client)
     other = next(item["id"] for item in before["groups"] if item["id"] != before["group"])
 
@@ -627,39 +648,44 @@ async def test_the_chosen_group_is_kept_and_its_profiles_are_listed(client, remo
     assert chosen.status_code == 200
     assert chosen.json()["group"] == other
     assert chosen.json() == await scope_of(client)
-    assert {item["id"] for item in chosen.json()["groups"]} == {uk, de}
-    assert (await choose(client, de)).json()["rows"][0]["profile_id"] == german["id"]
+    assert {item["id"] for item in chosen.json()["groups"]} == {"UK", "DE"}
+    assert (await choose(client, "DE")).json()["rows"][0]["profile_id"] == german["id"]
     assert remote.asked == []
 
 
-@pytest.mark.parametrize("which", ["gone", "empty", "bare"])
-async def test_a_group_with_nothing_to_list_cannot_be_chosen(client, remote, which):
-    uk = await group(client, "UK")
-    await account(client, uk, "UK 17", "user17@example.com")
-    bare = await group(client, "Bare")
-    await account(client, bare, "Bare 1", None)
-    groups = {"gone": "no-such-group", "empty": await group(client, "Empty"), "bare": bare}
-    await choose(client, uk)
+async def test_a_group_the_library_does_not_have_cannot_be_chosen(client, remote):
+    account("UK", "user17@example.com")
+    # A group of the profiles page is none of the library's, whatever it holds.
+    old = (await client.post("/api/v1/groups", json={"name": "Old"})).json()["id"]
+    await choose(client, "UK")
 
-    refused = await choose(client, groups[which])
+    for group in ("no-such-group", old, "Old"):
+        refused = await choose(client, group)
 
-    assert refused.status_code == 404
-    assert refused.json()["error"]["code"] == "rpa_scope_unavailable"
-    assert (await scope_of(client))["group"] == uk
+        assert refused.status_code == 404
+        assert refused.json()["error"]["code"] == "rpa_scope_unavailable"
+    assert (await scope_of(client))["group"] == "UK"
 
 
 async def test_a_chosen_group_that_has_nothing_left_gives_way_to_the_first(client, remote):
-    uk, de = await group(client, "UK"), await group(client, "DE")
-    await account(client, uk, "UK 17", "user17@example.com")
-    german = await account(client, de, "DE 1", "de1@example.com")
-    await choose(client, de)
+    account("UK", "user17@example.com")
+    german = account("DE", "de1@example.com")
+    await choose(client, "DE")
 
-    await client.delete(f"/api/v1/profiles/{german['id']}")
+    accounts.remove(library(), german["id"])
     scope = await scope_of(client)
 
-    assert [item["id"] for item in scope["groups"]] == [uk]
-    assert scope["group"] == uk
-    assert [row["name"] for row in scope["rows"]] == ["UK 17"]
+    assert [item["id"] for item in scope["groups"]] == ["UK"]
+    assert scope["group"] == "UK"
+    assert [row["email"] for row in scope["rows"]] == ["user17@example.com"]
+
+
+async def test_a_scope_saved_before_the_library_gives_way_to_the_first(client, remote):
+    # What was saved then is a profile group's id, which is no group's name.
+    RpaStore(dependencies.get_storage_manager()).set_scope("grp_3f9a1c")
+    account("UK", "user17@example.com")
+
+    assert (await scope_of(client))["group"] == "UK"
 
 
 @pytest.mark.parametrize("body", [{}, {"group": ""}, {"group": "g" * 121}, {"group": 7}])
@@ -671,11 +697,14 @@ async def test_what_is_not_a_group_id_is_refused(client, remote, body):
 
 
 def record(profile, result="done", system="iwz", order="IWZ-ACC-1", email=None, reason=None):
-    """Note an onboarding, as onboarding will once it exists; returns the record's id."""
+    """Note an onboarding, as onboarding does; returns the record's id.
+
+    Of an account, which has no name, or of a profile from before the library.
+    """
     return RpaStore(dependencies.get_storage_manager()).add_record(
         profile["id"],
         profile["name"],
-        email or f"{profile['id']}@example.com",
+        email or profile.get("email") or f"{profile['id']}@example.com",
         system,
         {"iwz": "ClaudeGateway"}.get(system, system),
         result,
@@ -696,10 +725,9 @@ async def test_there_are_no_records_before_anything_is_onboarded(client, remote)
 
 
 async def test_a_record_says_who_was_onboarded_where_and_what_came_of_it(client, remote):
-    uk = await group(client, "UK")
-    profile = await account(client, uk, "UK 17", "user17@example.com")
-    first = record(profile, "failed", order=None, email="user17@example.com")
-    second = record(profile, "unknown", order="IWZ-ACC-20261130-000002", email="user17@example.com")
+    profile = account("UK", "user17@example.com")
+    first = record(profile, "failed", order=None)
+    second = record(profile, "unknown", order="IWZ-ACC-20261130-000002")
 
     read = await records_of(client)
 
@@ -710,7 +738,8 @@ async def test_a_record_says_who_was_onboarded_where_and_what_came_of_it(client,
     assert newest == {
         "id": second,
         "profile_id": profile["id"],
-        "profile_name": "UK 17",
+        # An account is called by its address alone.
+        "profile_name": "",
         "email": "user17@example.com",
         "system": "iwz",
         "system_name": "ClaudeGateway",
@@ -722,8 +751,7 @@ async def test_a_record_says_who_was_onboarded_where_and_what_came_of_it(client,
 
 
 async def test_records_come_a_page_at_a_time_from_the_newest(client, remote):
-    uk = await group(client, "UK")
-    profile = await account(client, uk, "UK 17", "user17@example.com")
+    profile = account("UK", "user17@example.com")
     ids = [record(profile, order=f"IWZ-ACC-{number}") for number in range(1, 251)]
 
     first = await records_of(client)
@@ -747,12 +775,26 @@ async def test_records_come_a_page_at_a_time_from_the_newest(client, remote):
     ]
 
 
-async def test_a_record_outlasts_its_profile_being_renamed_or_deleted(client, remote):
-    uk = await group(client, "UK")
-    renamed = await account(client, uk, "UK 17", "user17@example.com")
-    deleted = await account(client, uk, "UK 18", "user18@example.com")
-    record(renamed)
+async def test_a_record_outlasts_its_account_being_deleted(client, remote):
+    kept = account("UK", "user17@example.com")
+    deleted = account("UK", "user18@example.com")
+    record(kept)
     record(deleted)
+    accounts.remove(library(), deleted["id"])
+
+    read = await records_of(client)
+
+    assert [(item["profile_id"], item["email"]) for item in read["records"]] == [
+        (deleted["id"], "user18@example.com"),
+        (kept["id"], "user17@example.com"),
+    ]
+
+
+async def test_a_record_from_before_the_library_is_kept_with_its_profile_name(client, remote):
+    renamed = await profile_with_email(client, "UK 17", "user17@example.com")
+    deleted = await profile_with_email(client, "UK 18", "user18@example.com")
+    record(renamed, email="user17@example.com")
+    record(deleted, email="user18@example.com")
     current = (await client.get(f"/api/v1/profiles/{renamed['id']}")).json()
     changed = await client.put(
         f"/api/v1/profiles/{renamed['id']}",
@@ -760,10 +802,15 @@ async def test_a_record_outlasts_its_profile_being_renamed_or_deleted(client, re
     )
     assert changed.status_code == 200, changed.text
     await client.delete(f"/api/v1/profiles/{deleted['id']}")
+    record(account("UK", "user19@example.com"))
 
     read = await records_of(client)
 
-    assert [item["profile_name"] for item in read["records"]] == ["UK 18", "UK 17"]
+    assert [(item["profile_name"], item["email"]) for item in read["records"]] == [
+        ("", "user19@example.com"),
+        ("UK 18", "user18@example.com"),
+        ("UK 17", "user17@example.com"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1068,11 +1115,18 @@ class Tab:
 
 
 class RowBrowser:
-    """Stands in for the browser a profile's launch starts: its tabs, and how often it started."""
+    """Stands in for the browser an account's launch starts: its tabs, and how often it started.
+
+    And for the network a launch asks where the account's proxy comes out now.
+    """
 
     def __init__(self):
         self.started: list[dict] = []
         self.fail: Exception | None = None
+        # Where every proxy comes out now, how often that was asked, and whether any answers.
+        self.exit = "198.51.100.7"
+        self.exit_asked = 0
+        self.proxy_down = False
         self.tabs = [Tab()]
         self.listeners: dict[str, list] = {}
         browser = self
@@ -1121,22 +1175,27 @@ class RowBrowser:
 
 @pytest.fixture
 def row_browser(monkeypatch):
-    from camoufox_pm.core import browser_session, fingerprint_store, host_device
+    from camoufox_pm.core import browser_session, host_device, proxy_check
 
     stand_in = RowBrowser()
     monkeypatch.setattr(browser_session, "CAMOUFOX_AVAILABLE", True)
     monkeypatch.setattr(browser_session, "AsyncCamoufox", stand_in.launch)
-    # Resolving reads the installed browser, which a test machine may not have:
-    # the machine a first launch would pin is given outright.
-    pin = {
-        "navigator.userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:158.0) Gecko/20100101 Firefox/158.0",
-        "navigator.platform": "MacIntel",
-        "screen.width": 1920,
-        "screen.height": 1080,
-        "window.outerWidth": 1280,
-        "webGl:renderer": "Apple M1, or similar",
-    }
-    monkeypatch.setattr(fingerprint_store, "resolve", lambda *_a, **_k: dict(pin))
+
+    async def exit_of(_proxy, timeout=None):
+        stand_in.exit_asked += 1
+        if stand_in.proxy_down:
+            raise ConnectionError("The proxy did not answer in time.")
+        return stand_in.exit, 42
+
+    # The machine is the row's own (accounts.PIN): nothing is resolved at a launch.
+    monkeypatch.setattr(proxy_check, "resolve_exit_ip", exit_of)
+    monkeypatch.setattr(
+        proxy_check,
+        "locate",
+        lambda ip: proxy_check.ProxyLocation(
+            ip=ip, country="US", timezone="America/Chicago", latitude=41.8, longitude=-87.6
+        ),
+    )
     monkeypatch.setattr(host_device, "host_os", lambda: "macos")
     monkeypatch.setattr(host_device, "screen", lambda: (1440, 900))
     return stand_in
@@ -1154,8 +1213,8 @@ async def shown(row_browser):
         await asyncio.sleep(0.01)
 
 
-async def a_row(client, name="UK 17", email="user17@example.com"):
-    return await account(client, await group(client, "UK"), name, email, exit_ip=None)
+async def a_row(client, email="user17@example.com", **more):
+    return account("UK", email, **more)
 
 
 async def test_onboarding_a_row_opens_its_browser_on_claude(client, remote, row_browser):
@@ -1173,13 +1232,19 @@ async def test_onboarding_a_row_opens_its_browser_on_claude(client, remote, row_
         "systems": [],
     }
     (options,) = row_browser.started
-    # The profile's own browser: its data folder, with a window.
-    assert profile["id"] in options["user_data_dir"] and options["headless"] is False
-    # Maximized, as every profile's window opens now: no size is asked for, and the
-    # screen and the card are this computer's rather than the pinned machine's.
+    # The account's own browser: its data folder in the library's, with a window.
+    folder = Path(library().data_dir) / "account-library" / f"account_{profile['id']}"
+    assert Path(options["user_data_dir"]) == folder.resolve() and options["headless"] is False
+    # Through the account's own proxy, placed by where that comes out now.
+    assert options["proxy"]["server"] == "http://192.0.2.1:8000"
+    assert options["geoip"] == "198.51.100.7"
+    assert options["locale"] == "en-US,en"
+    # Maximized: no size is asked for, and the screen and the card are this
+    # computer's rather than the machine's of the row.
     assert "window" not in options
     assert not [key for key in options["config"] if key.startswith(("screen.", "window.", "webGl"))]
     assert options["config"]["navigator.platform"] == "MacIntel"
+    assert options["config"]["navigator.hardwareConcurrency"] == 8
     assert [tab.went for tab in row_browser.tabs] == [["https://claude.ai"]]
     # The first step asks the platform nothing, and writes no record.
     assert remote.asked == []
@@ -1281,25 +1346,97 @@ async def test_the_address_is_entered_only_with_automation_on(
     assert entered == ([("user17@example.com", "shared-secret")] if on else [])
 
 
-@pytest.mark.parametrize("which", ["no_email", "no_group", "deleted", "unknown"])
-async def test_a_profile_that_is_no_row_is_not_opened(client, remote, row_browser, which):
-    uk = await group(client, "UK")
-    profile = {
-        "no_email": lambda: account(client, uk, "Bare", None, exit_ip=None),
-        "no_group": lambda: account(client, None, "Loose", "loose@example.com", exit_ip=None),
-        "deleted": lambda: account(client, uk, "Gone", "gone@example.com", exit_ip=None),
-        "unknown": lambda: asyncio.sleep(0, {"id": "no-such-profile"}),
-    }[which]
-    profile = await profile()
-    if which == "deleted":
-        await client.delete(f"/api/v1/profiles/{profile['id']}")
+@pytest.mark.parametrize("which", ["profile", "deleted", "unknown"])
+async def test_what_is_no_account_is_not_opened(client, remote, row_browser, which):
+    if which == "profile":
+        # A profile in a group with an address was a row before the account library.
+        profile = await profile_with_email(client, "UK 17", "user17@example.com")
+    elif which == "deleted":
+        profile = await a_row(client)
+        accounts.remove(library(), profile["id"])
+    else:
+        profile = {"id": "no-such-account"}
 
-    refused = await open_row(client, profile)
+    for step in ("open", "retry"):
+        refused = await client.post(f"{BASE}/rows/{profile['id']}/{step}")
 
-    assert refused.status_code == 409
-    assert refused.json()["error"]["code"] == "rpa_row_unavailable"
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "rpa_row_unavailable"
     assert row_browser.started == []
     assert audited("open_rpa_row") == []
+
+
+async def test_an_account_whose_proxy_failed_its_last_check_is_opened_all_the_same(
+    client, remote, row_browser
+):
+    profile = await a_row(client, ok=False)
+
+    opened = await open_row(client, profile)
+
+    assert opened.status_code == 200, opened.text
+    assert len(row_browser.started) == 1
+    # Asked once where it comes out, to place the browser. That is no check: what the
+    # account library says of the proxy is left as its last check left it.
+    assert row_browser.exit_asked == 1
+    assert (await scope_of(client))["rows"][0]["proxy_ok"] is False
+
+
+@pytest.mark.parametrize(
+    ("last", "placed"),
+    [
+        # Where it came out when last checked is where the browser is placed.
+        ({"exit_ip": "203.0.113.18"}, {"geoip": "203.0.113.18"}),
+        # Never placed: the timezone that check found, and nothing asked of the address.
+        (
+            {"exit_ip": None, "proxy_zone": "Europe/London"},
+            {"geoip": False, "zone": "Europe/London"},
+        ),
+        # The timezone chosen for the account stands, whatever the proxy.
+        (
+            {"exit_ip": None, "zone": "Asia/Tokyo", "proxy_zone": "Europe/London"},
+            {"geoip": False, "zone": "Asia/Tokyo"},
+        ),
+    ],
+)
+async def test_a_proxy_that_does_not_answer_now_does_not_keep_the_browser_from_opening(
+    client, remote, row_browser, last, placed
+):
+    profile = await a_row(client, **last)
+    row_browser.proxy_down = True
+
+    opened = await open_row(client, profile)
+
+    assert opened.status_code == 200, opened.text
+    (options,) = row_browser.started
+    assert options["geoip"] == placed["geoip"]
+    if "zone" in placed:
+        assert options["config"]["timezone"] == placed["zone"]
+
+
+async def test_an_account_being_onboarded_is_taken_and_cannot_be_deleted(
+    client, remote, row_browser
+):
+    profile = await a_row(client)
+    manager = library()
+    assert accounts.holder(manager, profile["id"]) is None
+
+    await open_row(client, profile)
+    await shown(row_browser)
+
+    assert accounts.holder(manager, profile["id"]) == manager.lease_holder
+    listed = (await client.get("/api/v1/account-library")).json()["accounts"]
+    assert [(item["id"], item["busy"]) for item in listed] == [(profile["id"], True)]
+    refused = await client.post("/api/v1/account-library/delete", json={"ids": [profile["id"]]})
+    assert refused.json() == {"deleted": [], "skipped": [{"id": profile["id"], "reason": "busy"}]}
+    # The heartbeat that renews a profile's lease renews the row's too.
+    assert await manager.storage.renew_lease([profile["id"]], manager.lease_holder, 600) == 1
+
+    # Closed, the row is handed back and can be deleted.
+    await manager.browser_sessions.close_and_release(profile["id"])
+
+    assert accounts.holder(manager, profile["id"]) is None
+    gone = await client.post("/api/v1/account-library/delete", json={"ids": [profile["id"]]})
+    assert gone.json() == {"deleted": [profile["id"]], "skipped": []}
 
 
 async def test_a_browser_that_does_not_start_is_said_as_a_launch_says_it(
@@ -1315,15 +1452,21 @@ async def test_a_browser_that_does_not_start_is_said_as_a_launch_says_it(
     # An administrator is told what the manager said.
     assert "no display" in refused.json()["error"]["message"]
     assert audited("open_rpa_row") == []
-    # Nothing is left held: the next press starts it.
+    # Nothing is left held: the row is handed back, and the next press starts it.
+    assert accounts.holder(library(), profile["id"]) is None
     row_browser.fail = None
     assert (await open_row(client, profile)).json()["browser"] == "launched"
 
 
-async def test_a_profile_open_on_another_instance_is_said(client, remote, row_browser):
+async def test_an_account_open_on_another_instance_is_said(client, remote, row_browser):
     profile = await a_row(client)
-    storage = dependencies.get_storage_manager()
-    assert await storage.acquire_lease(profile["id"], "another-instance", 600)
+    connection = dependencies.get_storage_manager().db._connection
+    with connection:
+        connection.execute(
+            "UPDATE account_library SET locked_by = 'another-instance', "
+            "lock_expires = datetime('now', '+600 seconds') WHERE id = ?",
+            (profile["id"],),
+        )
 
     refused = await open_row(client, profile)
 
@@ -1629,7 +1772,7 @@ async def test_copy_code_onboards_the_account_and_closes_the_tab(client, remote,
         record["reason"],
     ) == (
         profile["id"],
-        "UK 17",
+        "",
         "user17@example.com",
         "iwz",
         "ClaudeGateway",
@@ -1638,6 +1781,8 @@ async def test_copy_code_onboards_the_account_and_closes_the_tab(client, remote,
         None,
     )
     assert audited("submit_rpa_auth_code") == [("submit_rpa_auth_code", profile["id"])]
+    # The browser is closed with the result, and the account's row handed back.
+    assert accounts.holder(library(), profile["id"]) is None
     # The code is in no table and in no answer.
     code = remote.code_for(number)
     dump = "\n".join(dependencies.get_storage_manager().db._connection.iterdump())
@@ -1870,44 +2015,56 @@ async def test_an_operator_saves_and_refreshes_the_connection(client, remote, mo
     assert [item["picked"] for item in (await systems_of(client))["systems"]] == [True]
 
 
-async def test_an_operator_chooses_among_the_profiles_granted(client, remote, monkeypatch):
-    uk, de = await group(client, "UK"), await group(client, "DE")
-    mine = await account(client, uk, "UK 17", "user17@example.com")
-    await account(client, uk, "UK 18", "user18@example.com")
-    await account(client, de, "DE 1", "de1@example.com")
-    # The administrator chose a group the operator has nothing in.
-    await choose(client, de)
+async def test_an_operator_sees_every_account(client, remote, monkeypatch):
+    first = account("UK", "user17@example.com")
+    second = account("UK", "user18@example.com")
+    account("DE", "de1@example.com")
+    await choose(client, "UK")
+    # Nothing is granted: an account is no profile, and no right to one is asked for.
     await sign_in(client, "operator", monkeypatch)
-    await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
 
     scope = await scope_of(client)
 
-    assert scope["groups"] == [{"id": uk, "name": "UK", "size": 1}]
-    assert scope["group"] == uk
-    assert [row["profile_id"] for row in scope["rows"]] == [mine["id"]]
-    assert (await choose(client, de)).status_code == 404
-    assert (await choose(client, uk)).status_code == 200
+    assert scope["groups"] == [
+        {"id": "DE", "name": "DE", "size": 1},
+        {"id": "UK", "name": "UK", "size": 2},
+    ]
+    assert scope["group"] == "UK"
+    assert [row["profile_id"] for row in scope["rows"]] == [second["id"], first["id"]]
+    assert (await choose(client, "DE")).status_code == 200
 
 
-async def test_an_operator_reads_the_records_of_the_profiles_granted(client, remote, monkeypatch):
-    uk = await group(client, "UK")
-    mine = await account(client, uk, "UK 17", "user17@example.com")
-    other = await account(client, uk, "UK 18", "user18@example.com")
-    ids = [record(mine), record(other), record(other), record(mine), record(other)]
+async def test_an_operator_does_not_enter_the_account_library_itself(client, remote, monkeypatch):
+    account("UK", "user17@example.com")
+    await sign_in(client, "operator", monkeypatch)
+
+    assert (await client.get("/api/v1/account-library")).status_code == 403
+
+
+async def test_an_operator_reads_every_account_s_records_and_the_granted_profiles(
+    client, remote, monkeypatch
+):
+    mine = await profile_with_email(client, "UK 17", "user17@example.com")
+    other = await profile_with_email(client, "UK 18", "user18@example.com")
+    kept = account("UK", "user19@example.com")
+    deleted = account("UK", "user20@example.com")
+    ids = [record(mine), record(other), record(kept), record(other), record(deleted)]
+    accounts.remove(library(), deleted["id"])
     await sign_in(client, "operator", monkeypatch)
     await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
 
-    first = await records_of(client, limit=1)
-    second = await records_of(client, limit=1, before=first["records"][0]["id"])
+    first = await records_of(client, limit=2)
+    second = await records_of(client, limit=2, before=first["records"][-1]["id"])
 
+    # Every account's, deleted or not; of the profiles from before, only the one granted.
     assert ([item["id"] for item in first["records"]], first["total"], first["left"]) == (
-        [ids[3]],
-        2,
+        [ids[4], ids[2]],
+        3,
         1,
     )
     assert ([item["id"] for item in second["records"]], second["total"], second["left"]) == (
         [ids[0]],
-        2,
+        3,
         0,
     )
 
@@ -1921,35 +2078,34 @@ async def test_an_operator_opens_and_closes_the_casual_browser(
     assert (await client.post(f"{BASE}/firefox/close")).json() == {"state": "closed"}
 
 
-async def test_an_operator_opens_only_the_rows_granted_for_launching(
-    client, remote, row_browser, monkeypatch
-):
-    uk = await group(client, "UK")
-    mine = await account(client, uk, "UK 17", "user17@example.com", exit_ip=None)
-    other = await account(client, uk, "UK 18", "user18@example.com", exit_ip=None)
+async def test_an_operator_opens_any_row(client, remote, row_browser, monkeypatch):
+    mine = account("UK", "user17@example.com")
     await sign_in(client, "operator", monkeypatch)
-    await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
 
-    assert (await open_row(client, mine)).status_code == 200
-    refused = await open_row(client, other)
+    opened = await open_row(client, mine)
 
-    assert refused.status_code in (403, 404)
+    assert opened.status_code == 200, opened.text
     assert len(row_browser.started) == 1
+    connection = dependencies.get_storage_manager().db._connection
+    assert [
+        tuple(row)
+        for row in connection.execute(
+            "SELECT actor_username, object_id FROM audit_events WHERE action = 'open_rpa_row'"
+        )
+    ] == [("member", mine["id"])]
 
 
-async def test_an_operator_sees_the_progress_of_the_rows_granted_only(
+async def test_an_operator_sees_the_progress_of_every_row(
     client, remote, row_browser, fast, monkeypatch
 ):
     await ready(client)
-    uk = await group(client, "UK")
-    mine = await account(client, uk, "UK 17", "user17@example.com", exit_ip=None)
-    other = await account(client, uk, "UK 18", "user18@example.com", exit_ip=None)
+    mine = account("UK", "user17@example.com")
+    other = account("UK", "user18@example.com")
     await open_row(client, other)
     await sign_in(client, "operator", monkeypatch)
-    await dependencies.get_storage_manager().set_profile_grant("member", mine["id"])
     await open_row(client, mine)
 
-    assert set(await progress_of(client)) == {mine["id"]}
+    assert set(await progress_of(client)) == {mine["id"], other["id"]}
     # The order an operator's press leads to is taken in the operator's name.
     await sign_in_to_onboarding(row_browser)
     await settled(client, mine, "opened")
@@ -2081,7 +2237,8 @@ async def test_auto_onboarding_starts_with_the_groups_rows_and_is_readable(
     assert queue.started is not None
     rows, group = queue.started
     assert rows == [(profile["id"], "user17@example.com")]
-    assert group
+    # The scope is a group of the account library, told by its name.
+    assert group == "UK"
 
     read = await client.get(f"{BASE}/auto")
     assert read.status_code == 200

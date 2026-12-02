@@ -115,20 +115,23 @@ class ParamsData(BaseModel):
 
 
 class ScopeGroup(BaseModel):
+    #: A group of the account library is told by its name: `id` and `name` are the same.
     id: str
     name: str
-    #: Profiles of the group that have an email address, among those the caller may see.
+    #: How many accounts the group has.
     size: int
 
 
 class ScopeRow(BaseModel):
+    #: The id of the account's row in the account library. Named as the
+    #: onboarding tables name it, where it was a profile's before the library.
     profile_id: str
-    name: str
     email: str
-    #: Where the profile's own proxy came out when last checked; None when it
-    #: was never checked or the check failed.
+    #: Where the account's proxy came out when last checked.
     exit_ip: str | None = None
-    #: The codes of the systems this profile's account is on already.
+    #: Whether that check passed. An account whose proxy failed can be onboarded all the same.
+    proxy_ok: bool = True
+    #: The codes of the systems this account is on already.
     onboarded: list[str]
     #: The newest result for each system that has a record; "failed" or
     #: "unknown" with the system not onboarded is what a retry is offered for.
@@ -139,7 +142,7 @@ class ScopeRow(BaseModel):
 
 class ScopeData(BaseModel):
     groups: list[ScopeGroup]
-    #: The group whose profiles `rows` are; None when there is no group to choose.
+    #: The group whose accounts `rows` are; None when there is no group to choose.
     group: str | None = None
     rows: list[ScopeRow]
 
@@ -184,8 +187,11 @@ class RecordData(BaseModel):
     #: Runs in the order the onboardings happened; what `before` takes.
     id: int
     at: datetime
+    #: The account's row in the account library, still there or not; for a
+    #: record from before the library, the profile.
     profile_id: str
-    #: What the profile and the system were called when it happened.
+    #: Empty for an account of the account library, which is called by its
+    #: address alone; for a record from before it, what the profile was called then.
     profile_name: str
     email: str
     system: str
@@ -254,5 +260,5 @@ class SystemProgress(BaseModel):
 
 
 class ProgressData(BaseModel):
-    #: { profile id: { system code: how far it has come } }, for the rows being watched.
+    #: { account id: { system code: how far it has come } }, for the rows being watched.
     rows: dict[str, dict[str, SystemProgress]]

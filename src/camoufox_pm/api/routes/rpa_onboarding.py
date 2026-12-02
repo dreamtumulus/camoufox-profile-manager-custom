@@ -8,11 +8,13 @@ The systems are read from the platform each time they are asked for; none is
 kept here. What is kept is which are ticked and what is filled in for each.
 No route here opens or closes a system: that is done on the platform.
 
-The configuration scope is this installation's own: one group, shared by every
-system, and its profiles that have an email address.
+The configuration scope is this installation's own: one group of the account
+library, shared by every system, and its accounts. A row is an account of the
+library, told by its id there. Administrators and operators alike see every
+account; no profile is read, and no right to a profile is asked for.
 
 Onboarding a row is built a step at a time. Its first step opens the row's own
-browser, as Run on the profiles page opens it, on claude.ai. Its second watches
+browser, from what the account's row holds, on claude.ai. Its second watches
 that browser: when a tab goes from the sign-in page to onboarding, an order
 number and the authorize link are asked of the platform for each chosen
 system, and the link is opened in a new tab. The third hands the code back and
@@ -35,7 +37,6 @@ from camoufox_pm.api.access import (
     is_admin,
     record_audit,
     require_onboarding,
-    require_profile_access,
     visible_profile_ids,
 )
 from camoufox_pm.api.dependencies import get_profile_manager, get_storage_manager
@@ -62,7 +63,7 @@ from camoufox_pm.api.models.rpa_onboarding import (
     SystemsData,
 )
 from camoufox_pm.api.principal import Principal
-from camoufox_pm.core import onboarding_queue
+from camoufox_pm.core import account_browser, onboarding_queue
 from camoufox_pm.core.app_settings import authentik_password, automation_enabled, human_level
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
@@ -239,23 +240,17 @@ async def save_params(code: SystemCode, request: ParamsRequest):
     return ParamsData(code=code, values=request.values)
 
 
-async def _scope(store: RpaStore, groups: list[dict]) -> ScopeData:
-    """The groups to choose from, and the profiles of the one that is chosen.
+def _scope(store: RpaStore, groups: list[dict]) -> ScopeData:
+    """The groups to choose from, and the accounts of the one that is chosen.
 
-    The saved group counts while the caller can still choose it. When it is
-    gone, or has no profile left that the caller may see, the first group
+    The saved group counts while it can still be chosen. When it has no
+    account left, or was saved before the account library, the first group
     stands in for it, and what is saved is left as it is.
     """
     ids = [group["id"] for group in groups]
     saved = store.scope()
     chosen = saved if saved in ids else (ids[0] if ids else None)
-    rows = (
-        await scope.list_rows(
-            get_profile_manager(), chosen, await visible_profile_ids(), store.onboarded()
-        )
-        if chosen
-        else []
-    )
+    rows = scope.list_rows(get_profile_manager(), chosen, store.onboarded()) if chosen else []
     latest = (
         store.latest_results([(row["profile_id"], row["email"]) for row in rows]) if rows else {}
     )
@@ -276,19 +271,18 @@ async def _scope(store: RpaStore, groups: list[dict]) -> ScopeData:
     "/rpa-onboarding/scope",
     response_model=ScopeData,
     operation_id="read_rpa_onboarding_scope",
-    summary="Read the configuration scope: the groups, and the chosen group's profiles.",
+    summary="Read the configuration scope: the groups, and the chosen group's accounts.",
     description=(
-        "Every group with a profile that has an email address, with how many it has, and "
-        "the profiles of the chosen group that have one, newest first and not paginated. "
-        "Each profile comes with where its own proxy came out when last checked and the "
-        "systems its account is on already. Only profiles the caller may see count. "
-        "`group` is the saved group, or the first one when none is saved or the saved one "
-        "can no longer be chosen; null when there is none."
+        "Every group of the account library, with how many accounts it has, the group "
+        "added to last first, and the accounts of the chosen group, newest first and not "
+        "paginated. Each account comes with where its proxy came out when last checked, "
+        "whether that check passed, and the systems it is on already. Every caller sees "
+        "every account. `group` is the saved group, or the first one when none is saved or "
+        "the saved one can no longer be chosen; null when the library is empty."
     ),
 )
 async def read_scope():
-    groups = await scope.list_groups(get_profile_manager(), await visible_profile_ids())
-    return await _scope(_store(), groups)
+    return _scope(_store(), scope.list_groups(get_profile_manager()))
 
 
 @router.put(
@@ -298,20 +292,18 @@ async def read_scope():
     summary="Choose the group that is the configuration scope.",
     description=(
         "One scope for every system, kept on this installation. Answers as reading the "
-        "scope does, for the group just chosen. 404 `rpa_scope_unavailable` for a group "
-        "that is gone or has no profile with an email address the caller may see; what "
+        "scope does, for the group just chosen. A group is told by its name. 404 "
+        "`rpa_scope_unavailable` for a group the account library does not have; what "
         "was chosen before then stays."
     ),
 )
 async def choose_scope(request: ScopeRequest):
-    groups = await scope.list_groups(get_profile_manager(), await visible_profile_ids())
+    groups = scope.list_groups(get_profile_manager())
     if request.group not in {group["id"] for group in groups}:
-        raise OnboardingError(
-            "This group has no profile with an email address", 404, "rpa_scope_unavailable"
-        )
+        raise OnboardingError("This group has no account", 404, "rpa_scope_unavailable")
     store = _store()
     store.set_scope(request.group)
-    return await _scope(store, groups)
+    return _scope(store, groups)
 
 
 @router.get(
@@ -321,10 +313,13 @@ async def choose_scope(request: ScopeRequest):
     summary="Read the onboarding records, newest first, a page at a time.",
     description=(
         "One record for each onboarding of one account to one system, whatever the system "
-        "and the scope, with what the profile and the system were called then. `before` is "
-        "the `id` of the last record of the page before; without it the newest are returned. "
-        "`total` counts every record and `left` those older than this page's last. Only "
-        "records of profiles the caller may see are returned or counted."
+        "and the scope, with the address and what the system was called then. A record "
+        "stays when its account is deleted from the account library. Records from before "
+        "the library are kept and carry what the profile was called (`profile_name`); "
+        "of those, only records of profiles the caller may see are returned or counted. "
+        "`before` is the `id` of the last record of the page before; without it the newest "
+        "are returned. `total` counts every record and `left` those older than this page's "
+        "last."
     ),
 )
 async def list_records(
@@ -408,6 +403,16 @@ async def close_firefox():
 CLAUDE = "https://claude.ai"
 
 
+def _account(account_id: str) -> account_browser.Account:
+    """The account of a row, as the account library has it now."""
+    account = account_browser.find(get_profile_manager(), account_id)
+    if account is None:
+        raise OnboardingError(
+            "This account is not in the account library", 409, "rpa_row_unavailable"
+        )
+    return account
+
+
 async def _launch_row(profile_id: str) -> bool:
     """Make sure the row's browser runs; True when this call launched it.
 
@@ -418,19 +423,23 @@ async def _launch_row(profile_id: str) -> bool:
     if manager.browser_sessions.is_running(profile_id):
         return False
     try:
-        await manager.launch_browser(profile_id, headless=False)
+        await account_browser.open(manager, profile_id)
     except ProfileLocked as exc:
         raise OnboardingError(
-            str(exc) if is_admin() else "Profile operation failed", 409, "rpa_browser_locked"
+            f"Account {profile_id} is open in another instance"
+            if is_admin()
+            else "Account operation failed",
+            409,
+            "rpa_browser_locked",
         ) from exc
-    except ValueError as exc:
+    except account_browser.AccountNotFound as exc:
         raise OnboardingError(
-            str(exc) if is_admin() else "Profile operation failed", 404, "rpa_row_unavailable"
+            str(exc) if is_admin() else "Account operation failed", 404, "rpa_row_unavailable"
         ) from exc
     except Exception as exc:
-        logger.error(f"Failed to open the browser to onboard profile {profile_id}: {exc}")
+        logger.error(f"Failed to open the browser to onboard account {profile_id}: {exc}")
         raise OnboardingError(
-            str(exc) if is_admin() else "Profile operation failed", 500, "rpa_browser_failed"
+            str(exc) if is_admin() else "Account operation failed", 500, "rpa_browser_failed"
         ) from exc
     return True
 
@@ -441,36 +450,32 @@ async def _launch_row(profile_id: str) -> bool:
     operation_id="open_rpa_onboarding_row",
     summary="Onboarding, step one: open the row's browser on claude.ai.",
     description=(
-        "Starts the browser of this profile as launching the profile does, with its own "
-        "data, proxy and pinned fingerprint, and sends it to claude.ai. A browser already "
-        "running for the profile is used as it is: a tab it has on claude.ai is brought to "
+        "`profile_id` is the id of an account of the account library. Starts the "
+        "account's browser from what its row holds: its own data, proxy and fingerprint, "
+        "with the screen and the window left to this computer, and sends it to claude.ai. "
+        "The proxy is not checked first: an account whose proxy failed its last check is "
+        "opened all the same. While the browser runs the account's row is taken and "
+        "cannot be deleted. A browser already "
+        "running for the account is used as it is: a tab it has on claude.ai is brought to "
         "the front, and one is opened only when it has none. With automation on in "
-        "Settings, the profile's address is entered on a sign-in page that was just "
+        "Settings, the account's address is entered on a sign-in page that was just "
         "opened, as after a launch. The browser is then watched for the systems that are "
         "ticked, open on the platform and not yet onboarded (`systems`): each time one of "
         "its tabs goes from claude.ai/login to claude.ai/onboarding, an order number and "
         "the authorize link are asked of the platform for each in turn and the link is "
         "opened in a new tab; `GET /rpa-onboarding/progress` says how far that has come. "
         "A system that failed is gone through again by calling this once more while a tab "
-        "is on the onboarding page. Needs the right "
-        "to launch the profile. 409 `rpa_row_unavailable` for a profile that is in no "
-        "group or has no email address, 409 `rpa_browser_locked` when another instance "
-        "has the profile open, 500 `rpa_browser_failed` when the browser does not start."
+        "is on the onboarding page. 409 `rpa_row_unavailable` for an id that is no "
+        "account's, as after it was deleted, 409 `rpa_browser_locked` when another instance "
+        "has the account open, 500 `rpa_browser_failed` when the browser does not start."
     ),
 )
 async def open_row(profile_id: str):
-    await require_profile_access(profile_id, "launch")
     manager = get_profile_manager()
-    profile = await manager.get_profile(profile_id)
-    if profile is None or profile.deleted_at is not None or not profile.email or not profile.group:
-        raise OnboardingError(
-            "Only a profile in a group with an email address can be onboarded",
-            409,
-            "rpa_row_unavailable",
-        )
+    account = _account(profile_id)
     # With automation on, the sign-in after Claude's SSO is done with the shared
     # Authentik password. Missing, it is said before any browser is opened.
-    trail.begin(profile_id, profile.name, profile.email, "onboard")
+    trail.begin(profile_id, account.name, account.email, "onboard")
     automated = automation_enabled(manager.storage)
     sso_password = authentik_password(manager.storage) if automated else None
     trail.log(
@@ -494,7 +499,7 @@ async def open_row(profile_id: str):
     # comes to onboarding nothing stands between it and the link but the two calls.
     start = trail.started()
     with trail.acting(profile_id):
-        targets = await _targets(profile)
+        targets = await _targets(account)
     trail.log(
         profile_id,
         "press",
@@ -508,7 +513,7 @@ async def open_row(profile_id: str):
     # Watched before the page is opened, so that no address it passes is missed.
     onboarding = watch.of(manager)
     watching = (
-        onboarding.watch(profile_id, profile.email, targets, current_principal(), profile.name)
+        onboarding.watch(profile_id, account.email, targets, current_principal(), account.name)
         if targets
         else None
     )
@@ -529,7 +534,7 @@ async def open_row(profile_id: str):
     if shown:
         trail.log(profile_id, "start_page", "existing_tab_shown", url=CLAUDE)
     if not retried and not shown:
-        email = profile.email if automated else None
+        email = account.email if automated else None
         trail.log(profile_id, "start_page", "opening", url=CLAUDE, fill_email=email is not None)
         # The page's sign-in runs in a task of its own, which writes to this row's trail.
         with trail.acting(profile_id):
@@ -563,28 +568,21 @@ async def open_row(profile_id: str):
         "reach claude.ai/new in time. A sign-in redirect is waited on for up to ten "
         "minutes. Nothing is asked of the platform before the page has loaded; then a new "
         "order and authorize link are taken for the failed systems and opened in a new tab. "
-        "`GET /rpa-onboarding/progress` says how far that has come. Needs the right to "
-        "launch the profile. 409 `rpa_retry_not_available` when no chosen system has a "
+        "`GET /rpa-onboarding/progress` says how far that has come. "
+        "409 `rpa_retry_not_available` when no chosen system has a "
         "failed or unknown record, 409 `rpa_retry_busy` while another round is under way, "
         "and the launch errors of step one."
     ),
 )
 async def retry_row(profile_id: str):
-    await require_profile_access(profile_id, "launch")
     manager = get_profile_manager()
-    profile = await manager.get_profile(profile_id)
-    if profile is None or profile.deleted_at is not None or not profile.email or not profile.group:
-        raise OnboardingError(
-            "Only a profile in a group with an email address can be onboarded",
-            409,
-            "rpa_row_unavailable",
-        )
-    trail.begin(profile_id, profile.name, profile.email, "retry")
+    account = _account(profile_id)
+    trail.begin(profile_id, account.name, account.email, "retry")
     trail.log(profile_id, "press", "pressed")
     start = trail.started()
     with trail.acting(profile_id):
-        targets = await _targets(profile)
-    latest = _store().latest_results([(profile.id, profile.email)]).get(profile.id, {})
+        targets = await _targets(account)
+    latest = _store().latest_results([(account.id, account.email)]).get(account.id, {})
     failed = [target for target in targets if latest.get(target.code) in ("failed", "unknown")]
     trail.log(
         profile_id,
@@ -602,7 +600,7 @@ async def retry_row(profile_id: str):
     launched = await _launch_logged(profile_id)
     onboarding = watch.of(manager)
     watching = onboarding.watch(
-        profile_id, profile.email, failed, current_principal(), profile.name
+        profile_id, account.email, failed, current_principal(), account.name
     )
     if watching is None:
         trail.log(profile_id, "press", "refused", level="WARNING", reason="rpa_browser_gone")
@@ -646,9 +644,9 @@ async def _launch_logged(profile_id: str) -> bool:
     return launched
 
 
-async def _targets(profile) -> list[watch.Target]:
+async def _targets(account) -> list[watch.Target]:
     """The systems to onboard this row to now, as the platform has them at this moment."""
-    return await targets_for(get_profile_manager(), profile)
+    return await targets_for(get_profile_manager(), account)
 
 
 @router.get(
@@ -662,12 +660,11 @@ async def _targets(profile) -> list[watch.Target]:
         "to onboarding, `applying` for an order number, `fetching` the authorize link, "
         "`queued` behind another order, `opened` once the link is open in a tab of the "
         "browser, or `failed` with `reason`. A row whose browser was closed is no longer "
-        "reported. Kept in memory: nothing is watched after a restart. Only rows of "
-        "profiles the caller may see."
+        "reported. Kept in memory: nothing is watched after a restart. Keyed by the "
+        "account's id."
     ),
 )
 async def read_progress():
-    allowed = await visible_profile_ids()
     rows = watch.of(get_profile_manager()).progress()
     return ProgressData(
         rows={
@@ -681,7 +678,6 @@ async def read_progress():
                 for code, progress in systems.items()
             }
             for profile_id, systems in rows.items()
-            if allowed is None or profile_id in allowed
         }
     )
 
@@ -692,7 +688,7 @@ async def read_progress():
     operation_id="start_rpa_auto_onboarding",
     summary="Onboard the group's rows one after another.",
     description=(
-        "Starts the auto-onboarding queue for the profiles of the chosen scope: one row "
+        "Starts the auto-onboarding queue for the accounts of the chosen scope: one row "
         "at a time, its own browser, human-like sign-in, then the authorize link and code. "
         "A failed row is skipped; pausing takes effect between rows; stopping closes the "
         "row that is running. Needs automation on (409 `rpa_automation_off`), a saved "
@@ -718,8 +714,7 @@ async def start_auto():
         raise OnboardingError(
             "The systems could not be read", 409, "rpa_systems_unreadable"
         ) from exc
-    groups = await scope.list_groups(manager, await visible_profile_ids())
-    data = await _scope(store, groups)
+    data = _scope(store, scope.list_groups(manager))
     rows = [(row.profile_id, row.email) for row in data.rows]
     try:
         started = await onboarding_queue.of(manager).start(rows, data.group or "")
