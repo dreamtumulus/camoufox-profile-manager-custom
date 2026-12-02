@@ -1230,6 +1230,40 @@ for a link that was opened and `submit_rpa_auth_code` for a code that came to
 a result, with `failure` when the account was not created, both for whoever
 pressed Onboard on the row.
 
+## RPA onboarding: automation
+
+The first block of the RPA onboarding page: what the program does inside an
+account's browser on its own. These are the same three settings as
+`/api/v1/system/automation`, `/system/human-level` and
+`/system/rpa-authentik-password`, kept in the same place; these routes open
+them to operators, who cannot call the Settings ones. Administrators and
+operators may call these; a viewer gets `403`.
+
+```http
+GET /api/v1/rpa-onboarding/automation                     the three settings, without the password
+PUT /api/v1/rpa-onboarding/automation                     {"enabled": true}: the master switch
+PUT /api/v1/rpa-onboarding/automation/human-level         {"level": "off" | "basic" | "realistic"}
+PUT /api/v1/rpa-onboarding/automation/authentik-password  {"password": "…"}: save or replace it
+```
+
+Every one of them answers with all three as they are afterwards:
+
+```json
+{"enabled": true, "locked": false, "human_level": "realistic", "password_saved": true}
+```
+
+`locked` says that `CPM_AUTOMATION_ENABLED` decides the switch; changing it is
+then refused with `409` `rpa_automation_locked`. The password is stored as
+typed and no route returns it: `password_saved` only says that there is one.
+A body that is not exactly the one field is `422`. Each change is audited
+under the same names as the Settings routes use: `enable_automation` or
+`disable_automation`, `set_human_level`, `set_rpa_authentik_password`.
+
+With the switch off, `POST /rpa-onboarding/auto` is refused and a running
+queue pauses between rows; a row's own `open` still works and leaves the
+browser alone. With the switch on and no password saved, a row's `open` is
+refused with `409` `rpa_sso_password_missing` before any browser is opened.
+
 ## RPA onboarding: the casual browser
 
 The Firefox button of the RPA onboarding page opens the bundled browser for
@@ -1321,7 +1355,9 @@ or container healthcheck sees the failure without parsing anything.
 `/api/v1/system/config` reports whether encryption, the API key and user login
 are on, the bind address, the database path and whether the browser is
 installed — it never returns the values of secrets. It backs the Settings
-screen. `automation_enabled` is the master switch for what the program does
+screen, which no longer shows the three automation settings: they are the
+first block of the RPA onboarding page, read and saved through
+`/api/v1/rpa-onboarding/automation`. `automation_enabled` is the master switch for what the program does
 inside a profile's browser on its own, and `automation_locked` says that
 `CPM_AUTOMATION_ENABLED` decides it. `rpa_authentik_password_saved` says
 whether the shared Authentik password is saved; the password itself is never

@@ -42,6 +42,10 @@ from camoufox_pm.api.access import (
 from camoufox_pm.api.dependencies import get_profile_manager, get_storage_manager
 from camoufox_pm.api.models.rpa_onboarding import (
     AutoData,
+    AutomationHumanLevelRequest,
+    AutomationPasswordRequest,
+    AutomationSettings,
+    AutomationSwitchRequest,
     ConnectionData,
     ConnectionRequest,
     ConnectionSavedData,
@@ -64,7 +68,15 @@ from camoufox_pm.api.models.rpa_onboarding import (
 )
 from camoufox_pm.api.principal import Principal
 from camoufox_pm.core import account_browser, onboarding_queue
-from camoufox_pm.core.app_settings import authentik_password, automation_enabled, human_level
+from camoufox_pm.core.app_settings import (
+    authentik_password,
+    automation_enabled,
+    automation_locked,
+    human_level,
+    set_authentik_password,
+    set_automation_enabled,
+    set_human_level,
+)
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
 from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, trail, watch
@@ -97,6 +109,84 @@ def _connection(store: RpaStore) -> ConnectionData:
         refused_at=saved.refused_at,
         encrypted=saved.encrypted,
     )
+
+
+def _automation() -> AutomationSettings:
+    storage = get_storage_manager()
+    return AutomationSettings(
+        enabled=automation_enabled(storage),
+        locked=automation_locked(),
+        human_level=human_level(storage),
+        password_saved=authentik_password(storage) is not None,
+    )
+
+
+@router.get(
+    "/rpa-onboarding/automation",
+    response_model=AutomationSettings,
+    operation_id="get_rpa_onboarding_automation",
+    summary="Report the automation switch, the human level and whether the password is saved.",
+    description=(
+        "What the page's first block shows. `locked` says that CPM_AUTOMATION_ENABLED "
+        "decides the switch. Never the password, only whether one is saved."
+    ),
+)
+async def get_automation():
+    return _automation()
+
+
+@router.put(
+    "/rpa-onboarding/automation",
+    response_model=AutomationSettings,
+    operation_id="set_rpa_onboarding_automation",
+    summary="Turn automation on or off.",
+    description=(
+        "The same switch as `PUT /system/automation`, open to operators too. Saved, and "
+        "applied to browsers opened from then on; a running auto-onboarding queue pauses "
+        "between rows once it is off. 409 `rpa_automation_locked` while "
+        "CPM_AUTOMATION_ENABLED decides it."
+    ),
+)
+async def set_automation(request: AutomationSwitchRequest):
+    try:
+        set_automation_enabled(get_storage_manager(), request.enabled)
+    except PermissionError as exc:
+        raise OnboardingError(str(exc), 409, "rpa_automation_locked") from exc
+    await record_audit("enable_automation" if request.enabled else "disable_automation", None)
+    return _automation()
+
+
+@router.put(
+    "/rpa-onboarding/automation/human-level",
+    response_model=AutomationSettings,
+    operation_id="set_rpa_onboarding_human_level",
+    summary="Choose how human-like the automation acts inside a page.",
+    description=(
+        "The same choice as `PUT /system/human-level`, open to operators too: `off`, "
+        "`basic` or `realistic`. Saved; applies to the next sign-in or onboarding."
+    ),
+)
+async def set_automation_human_level(request: AutomationHumanLevelRequest):
+    set_human_level(get_storage_manager(), request.level)
+    await record_audit("set_human_level", None)
+    return _automation()
+
+
+@router.put(
+    "/rpa-onboarding/automation/authentik-password",
+    response_model=AutomationSettings,
+    operation_id="set_rpa_onboarding_authentik_password",
+    summary="Save the shared Authentik password used after Claude's SSO.",
+    description=(
+        "The same password as `PUT /system/rpa-authentik-password`, open to operators "
+        "too. Replaces the one before it. Kept as typed in this installation's settings "
+        "and never returned by any route: the answer only says that one is saved."
+    ),
+)
+async def set_automation_password(request: AutomationPasswordRequest):
+    set_authentik_password(get_storage_manager(), request.password)
+    await record_audit("set_rpa_authentik_password", None)
+    return _automation()
 
 
 @router.get(
@@ -457,8 +547,8 @@ async def _launch_row(profile_id: str) -> bool:
         "opened all the same. While the browser runs the account's row is taken and "
         "cannot be deleted. A browser already "
         "running for the account is used as it is: a tab it has on claude.ai is brought to "
-        "the front, and one is opened only when it has none. With automation on in "
-        "Settings, the account's address is entered on a sign-in page that was just "
+        "the front, and one is opened only when it has none. With automation on, "
+        "the account's address is entered on a sign-in page that was just "
         "opened, as after a launch. The browser is then watched for the systems that are "
         "ticked, open on the platform and not yet onboarded (`systems`): each time one of "
         "its tabs goes from claude.ai/login to claude.ai/onboarding, an order number and "
@@ -491,7 +581,7 @@ async def open_row(profile_id: str):
             profile_id, "press", "refused", level="WARNING", reason="rpa_sso_password_missing"
         )
         raise OnboardingError(
-            "Set the Authentik password in Settings first",
+            "Set the Authentik password first",
             409,
             "rpa_sso_password_missing",
         )

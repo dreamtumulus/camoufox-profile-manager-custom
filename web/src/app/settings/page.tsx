@@ -31,10 +31,6 @@ export default function SettingsPage() {
   const [status, setStatus] = useState<SystemStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [key, setKey] = useState('')
-  const [switching, setSwitching] = useState(false)
-  const [savingLevel, setSavingLevel] = useState(false)
-  const [authentikPassword, setAuthentikPassword] = useState('')
-  const [savingAuthentik, setSavingAuthentik] = useState(false)
   const toast = useToast()
 
   useEffect(() => {
@@ -63,50 +59,6 @@ export default function SettingsPage() {
     )
   }
 
-  async function saveAuthentikPassword(event: React.FormEvent) {
-    event.preventDefault()
-    if (savingAuthentik || !authentikPassword) return
-    setSavingAuthentik(true)
-    try {
-      const saved = await systemAPI.setRpaAuthentikPassword(authentikPassword)
-      setConfig((current) => current && { ...current, rpa_authentik_password_saved: saved.saved })
-      setAuthentikPassword('')
-      toast('ok', t('Authentik password saved'), t('Used the next time a just-opened login page goes to Authentik.'))
-    } catch (err) {
-      toast('error', t('Could not save the Authentik password'), err instanceof Error ? t(err.message) : String(err))
-    } finally {
-      setSavingAuthentik(false)
-    }
-  }
-
-  async function switchAutomation(enabled: boolean) {
-    if (switching) return
-    setSwitching(true)
-    try {
-      const saved = await systemAPI.setAutomation(enabled)
-      setConfig((current) => current && { ...current, automation_enabled: saved.enabled, automation_locked: saved.locked })
-      toast('ok', saved.enabled ? t('Automation turned on') : t('Automation turned off'), t('Applies to browsers opened from now on.'))
-    } catch {
-      toast('error', t('Could not change automation'), t('Reload the page and try again.'))
-    } finally {
-      setSwitching(false)
-    }
-  }
-
-  async function chooseHumanLevel(level: string) {
-    if (savingLevel || level === config?.human_level) return
-    setSavingLevel(true)
-    try {
-      const saved = await systemAPI.setHumanLevel(level as 'off' | 'basic' | 'realistic')
-      setConfig((current) => current && { ...current, human_level: saved.level })
-      toast('ok', t('Human level saved'), t('Applies to the next sign-in or onboarding.'))
-    } catch {
-      toast('error', t('Could not save the human level'), t('Reload the page and try again.'))
-    } finally {
-      setSavingLevel(false)
-    }
-  }
-
   return (
     <>
       <header className="sticky top-0 z-20 flex h-[52px] items-center gap-3 border-b border-line bg-canvas/85 px-5 backdrop-blur">
@@ -122,82 +74,6 @@ export default function SettingsPage() {
           <BrowserSetup />
           <UpdateSettings />
           <SyncSettings />
-
-          <Group
-            title={t('Automation')}
-            note={t('One switch for everything the app does inside a browser on its own. Schedules and workflows you set up yourself are not affected.')}
-          >
-            <div className="flex gap-4 px-4 py-2.5">
-              <span id="automation-switch-label" className="w-[150px] shrink-0 text-ink-dim">{t('Master switch')}</span>
-              <span className="flex flex-1 items-start gap-3">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={config.automation_enabled === true}
-                  aria-labelledby="automation-switch-label"
-                  aria-describedby="automation-switch-help"
-                  disabled={switching || config.automation_locked === true}
-                  onClick={() => switchAutomation(config.automation_enabled !== true)}
-                  className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${config.automation_enabled ? 'border-signal bg-signal' : 'border-line bg-canvas'}`}
-                >
-                  <span aria-hidden className={`absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all ${config.automation_enabled ? 'left-[18px] bg-white' : 'left-0.5 bg-ink-faint'}`} />
-                </button>
-                <span id="automation-switch-help" className="flex flex-col gap-1">
-                  <span className={config.automation_enabled ? '' : 'text-ink-dim'}>
-                    {config.automation_enabled
-                      ? t("On. A browser opened with Run enters the profile's email address on the start page and presses its SSO button.")
-                      : t('Off. A browser opened with Run is left alone: nothing is entered or pressed for you.')}
-                  </span>
-                  {config.automation_locked && <span className="text-ink-faint">{t('Set by CPM_AUTOMATION_ENABLED in the environment. Change it there and restart.')}</span>}
-                </span>
-              </span>
-            </div>
-            <div className="flex gap-4 border-t border-line px-4 py-2.5">
-              <label htmlFor="human-level" className="w-[150px] shrink-0 text-ink-dim">{t('Human level')}</label>
-              <span className="flex flex-1 flex-col gap-1">
-                <select
-                  id="human-level"
-                  className="field max-w-[240px]"
-                  value={config.human_level ?? 'basic'}
-                  disabled={savingLevel}
-                  onChange={(event) => chooseHumanLevel(event.target.value)}
-                  data-testid="human-level-select"
-                >
-                  <option value="off">{t('Off (fastest, least human-like)')}</option>
-                  <option value="basic">{t('Basic')}</option>
-                  <option value="realistic">{t('Realistic')}</option>
-                </select>
-                <span className="text-ink-faint">{t('How the automation moves and types inside a page. Applies to the next sign-in or onboarding.')}</span>
-              </span>
-            </div>
-          </Group>
-
-          <Group
-            title={t('RPA automatic onboarding')}
-            note={t('The shared Authentik password used after Claude’s SSO button when automation is on.')}
-          >
-            <form onSubmit={saveAuthentikPassword} className="flex flex-col gap-2 px-4 py-2.5" data-testid="authentik-password-form">
-              <label htmlFor="authentik-password" className="text-ink-dim">{t('Authentik password')}</label>
-              <span className="flex flex-1 gap-2">
-                <input
-                  id="authentik-password"
-                  type="password"
-                  className="field"
-                  value={authentikPassword}
-                  onChange={(event) => setAuthentikPassword(event.target.value)}
-                  placeholder={config.rpa_authentik_password_saved ? t('Saved; enter a new one to replace it') : t('Not saved yet')}
-                  autoComplete="new-password"
-                />
-                <button type="submit" className="btn btn-default shrink-0" disabled={savingAuthentik || !authentikPassword}>
-                  {t('Save password')}
-                </button>
-              </span>
-              <span className="text-[11px] text-ink-faint" data-testid="authentik-password-status">
-                {config.rpa_authentik_password_saved ? t('Saved') : t('Not saved')} ·{' '}
-                {t('Kept in this installation’s settings, not encrypted, and never returned by the API.')}
-              </span>
-            </form>
-          </Group>
 
           {/* Security first: these two decide whether this instance is safe to expose. */}
           <Group

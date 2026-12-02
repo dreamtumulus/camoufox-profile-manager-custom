@@ -2334,3 +2334,153 @@ async def test_a_busy_queue_is_refused(client, remote, monkeypatch):
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "rpa_auto_busy"
+
+
+# --- automation: the page's first block ----------------------------------------------
+
+
+@pytest.fixture
+def automation_environment(monkeypatch):
+    def use(value: str | None) -> None:
+        if value is None:
+            monkeypatch.delenv("CPM_AUTOMATION_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("CPM_AUTOMATION_ENABLED", value)
+        get_settings.cache_clear()
+
+    use(None)
+    yield use
+    use(None)
+
+
+async def automation_of(client):
+    response = await client.get(f"{BASE}/automation")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_automation_is_off_with_nothing_saved_at_first(client, automation_environment):
+    assert await automation_of(client) == {
+        "enabled": False,
+        "locked": False,
+        "human_level": "basic",
+        "password_saved": False,
+    }
+
+
+async def test_the_switch_is_saved_and_says_which_way_it_went(client, automation_environment):
+    on = await client.put(f"{BASE}/automation", json={"enabled": True})
+
+    assert on.status_code == 200 and on.json()["enabled"] is True
+    assert (await automation_of(client))["enabled"] is True
+    # The Settings page reads the same switch.
+    assert (await client.get("/api/v1/system/config")).json()["data"]["automation_enabled"] is True
+
+    off = await client.put(f"{BASE}/automation", json={"enabled": False})
+
+    assert off.json()["enabled"] is False
+    assert [action for action, _ in audited("%able_automation")] == [
+        "enable_automation",
+        "disable_automation",
+    ]
+
+
+@pytest.mark.parametrize("named,effective", [("true", True), ("false", False)])
+async def test_the_environment_decides_the_switch_and_a_change_is_refused(
+    client, automation_environment, named, effective
+):
+    automation_environment(named)
+
+    state = await automation_of(client)
+    assert (state["enabled"], state["locked"]) == (effective, True)
+    refused = await client.put(f"{BASE}/automation", json={"enabled": not effective})
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "rpa_automation_locked"
+    assert (await automation_of(client))["enabled"] is effective
+
+
+@pytest.mark.parametrize("level", ["off", "basic", "realistic"])
+async def test_the_human_level_is_saved(client, automation_environment, level):
+    response = await client.put(f"{BASE}/automation/human-level", json={"level": level})
+
+    assert response.status_code == 200 and response.json()["human_level"] == level
+    assert (await automation_of(client))["human_level"] == level
+    assert (await client.get("/api/v1/system/config")).json()["data"]["human_level"] == level
+    assert audited("set_human_level") == [("set_human_level", None)]
+
+
+async def test_the_password_is_saved_but_never_returned(client, automation_environment):
+    response = await client.put(
+        f"{BASE}/automation/authentik-password", json={"password": "shared-secret"}
+    )
+
+    assert response.status_code == 200 and response.json()["password_saved"] is True
+    assert "shared-secret" not in response.text
+    read = await client.get(f"{BASE}/automation")
+    assert read.json()["password_saved"] is True and "shared-secret" not in read.text
+    assert audited("set_rpa_authentik_password") == [("set_rpa_authentik_password", None)]
+
+
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        ("automation", {}),
+        ("automation", {"enabled": "maybe"}),
+        ("automation", {"enabled": True, "scope": "all"}),
+        ("automation/human-level", {}),
+        ("automation/human-level", {"level": "superhuman"}),
+        ("automation/authentik-password", {}),
+        ("automation/authentik-password", {"password": ""}),
+        ("automation/authentik-password", {"password": "x", "extra": 1}),
+    ],
+)
+async def test_each_automation_setting_takes_one_plain_answer(
+    client, automation_environment, path, body
+):
+    response = await client.put(f"{BASE}/{path}", json=body)
+
+    assert response.status_code == 422
+    assert await automation_of(client) == {
+        "enabled": False,
+        "locked": False,
+        "human_level": "basic",
+        "password_saved": False,
+    }
+
+
+async def test_an_operator_reads_and_changes_the_automation(
+    client, automation_environment, monkeypatch
+):
+    await sign_in(client, "operator", monkeypatch)
+
+    # The Settings routes stay the administrator's; the page does not need them.
+    assert (await client.get("/api/v1/system/config")).status_code == 403
+    assert (await automation_of(client))["enabled"] is False
+    assert (await client.put(f"{BASE}/automation", json={"enabled": True})).status_code == 200
+    assert (
+        await client.put(f"{BASE}/automation/human-level", json={"level": "realistic"})
+    ).status_code == 200
+    assert (
+        await client.put(f"{BASE}/automation/authentik-password", json={"password": "shared"})
+    ).status_code == 200
+    assert await automation_of(client) == {
+        "enabled": True,
+        "locked": False,
+        "human_level": "realistic",
+        "password_saved": True,
+    }
+
+
+async def test_a_viewer_has_no_business_with_the_automation(
+    client, automation_environment, monkeypatch
+):
+    await sign_in(client, "viewer", monkeypatch)
+
+    for method, path, body in (
+        ("get", "automation", {}),
+        ("put", "automation", {"json": {"enabled": True}}),
+        ("put", "automation/human-level", {"json": {"level": "off"}}),
+        ("put", "automation/authentik-password", {"json": {"password": "x"}}),
+    ):
+        response = await getattr(client, method)(f"{BASE}/{path}", **body)
+        assert response.status_code == 403, f"{method} {path}"

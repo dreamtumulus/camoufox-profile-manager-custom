@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ConnectionData(BaseModel):
@@ -260,3 +260,30 @@ class SystemProgress(BaseModel):
 class ProgressData(BaseModel):
     #: { account id: { system code: how far it has come } }, for the rows being watched.
     rows: dict[str, dict[str, SystemProgress]]
+
+
+class AutomationSettings(BaseModel):
+    """What the program may do inside an account's browser on its own, and how."""
+
+    #: The master switch.
+    enabled: bool
+    #: CPM_AUTOMATION_ENABLED decides the switch; it cannot be changed here.
+    locked: bool
+    human_level: Literal["off", "basic", "realistic"]
+    #: Whether the shared Authentik password is saved. The password is never returned.
+    password_saved: bool
+
+
+class AutomationSwitchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+class AutomationHumanLevelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    level: Literal["off", "basic", "realistic"]
+
+
+class AutomationPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(..., min_length=1, max_length=500)

@@ -348,20 +348,21 @@ class AccountLibraryUI(DesktopUI):
     def menu(self):
         return self.page.locator("aside nav a").all_inner_texts()
 
-    def test_the_menu_is_the_account_library_rpa_onboarding_and_settings(self):
+    def test_the_menu_is_the_account_library_and_rpa_onboarding(self):
         self.open()
-        self.assertEqual(self.menu(), ["Account library", "RPA onboarding", "Settings"])
+        self.assertEqual(self.menu(), ["Account library", "RPA onboarding"])
         link = self.page.get_by_role("link", name="Account library", exact=True)
         expect(link).to_have_attribute("aria-current", "page")
         # Profiles, the proxy library and groups are out of the menu and still
-        # at their addresses; so is Templates, which stage_two_ui.py opens. The
+        # at their addresses; so are Templates, which stage_two_ui.py opens, and
+        # Settings, which stage_one_ui.py opens. The
         # stand-in server those pages are tested with keeps its proxies where
         # this one keeps its accounts.
         self.library = []
         for address, heading in (("/", "Profiles"), ("/proxies/", "Proxy library"), ("/groups/", "Groups")):
             self.page.goto(f"{self.origin}{address}")
             expect(self.page.get_by_role("heading", name=heading, exact=True)).to_be_visible()
-            self.assertEqual(self.menu(), ["Account library", "RPA onboarding", "Settings"])
+            self.assertEqual(self.menu(), ["Account library", "RPA onboarding"])
             expect(self.page.locator("aside nav a[aria-current]")).to_have_count(0)
 
     def test_an_operator_has_the_page_as_an_administrator_does_and_a_viewer_does_not(self):

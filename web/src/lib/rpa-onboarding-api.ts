@@ -165,6 +165,29 @@ export interface RpaAuto {
 }
 
 /** The auto-onboarding queue: the whole configuration scope, one row at a time. */
+export const HUMAN_LEVELS = ['off', 'basic', 'realistic'] as const
+export type HumanLevel = typeof HUMAN_LEVELS[number]
+
+/** What the app does inside an account's browser on its own, as the page's first block shows it. */
+export interface RpaAutomation {
+  /** The master switch. */
+  enabled: boolean
+  /** CPM_AUTOMATION_ENABLED decides the switch; it is shown without being offered. */
+  locked: boolean
+  human_level: HumanLevel
+  /** Whether the shared Authentik password is saved. The password itself never reaches the browser. */
+  password_saved: boolean
+}
+
+/** Each change answers with all three settings as they are afterwards. Open to operators, unlike Settings. */
+export const rpaAutomationAPI = {
+  read: () => apiRequest<RpaAutomation>(`${PREFIX}/automation`),
+  /** 409 `rpa_automation_locked` while the environment decides the switch. */
+  setEnabled: (enabled: boolean) => apiRequest<RpaAutomation>(`${PREFIX}/automation`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  setHumanLevel: (level: HumanLevel) => apiRequest<RpaAutomation>(`${PREFIX}/automation/human-level`, { method: 'PUT', body: JSON.stringify({ level }) }),
+  setPassword: (password: string) => apiRequest<RpaAutomation>(`${PREFIX}/automation/authentik-password`, { method: 'PUT', body: JSON.stringify({ password }) }),
+}
+
 export const rpaAutoAPI = {
   read: () => apiRequest<RpaAuto>(`${PREFIX}/auto`),
   /** Needs automation on and a connection the platform answers; 409 otherwise. */

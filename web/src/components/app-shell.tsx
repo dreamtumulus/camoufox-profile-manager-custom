@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { BookUser, LogOut, Settings, Workflow } from 'lucide-react'
+import { BookUser, LogOut, Workflow } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
 import { LanguageSelector } from '@/components/language-selector'
@@ -14,13 +14,14 @@ import { barePath, mayEnter } from '@/lib/pages'
 // Profiles, the proxy library, templates and groups have no entry here: the
 // account library took their place, and RPA onboarding reads it. Neither have
 // extensions, auto onboarding, Claude Team onboarding, schedules, trash and
-// access. All their pages are still served at their own addresses, but the
-// menu does not lead to them. The app opens on the account library, not on
+// access. Settings has none either: its automation switch, human level and
+// Authentik password are the first block of RPA onboarding, and what is left
+// of the page is the administrator's. All their pages are still served at
+// their own addresses, but the menu does not lead to them. The app opens on the account library, not on
 // Profiles at the bare address: see FIRST_PAGE in lib/pages.
 const NAV = [
   { href: '/account-library/', label: 'Account library', icon: BookUser },
   { href: '/rpa-onboarding/', label: 'RPA onboarding', icon: Workflow },
-  { href: '/settings/', label: 'Settings', icon: Settings },
 ]
 
 /** Fixed rail + scrollable work area. The rail never scrolls. */

@@ -13,7 +13,7 @@ library with their accounts, one of whose proxy failed its last check, and
 keeps the one chosen. So
 are the records: the stand-in has 255 of them, as if accounts had been
 onboarded, and hands them out a hundred at a time. What is checked is
-the page: its three blocks, the address and key, choosing and opening systems,
+the page: its four blocks, the automation settings, the address and key, choosing and opening systems,
 their parameters, the scope and its table, and the records drawer.
 
 Set RPA_ONBOARDING_SHOTS to a directory to have pictures of the page saved there.
@@ -42,6 +42,7 @@ FIREFOX = "/rpa-onboarding/firefox"
 OPEN_ROW = "/rpa-onboarding/rows"
 PROGRESS = "/rpa-onboarding/progress"
 AUTO = "/rpa-onboarding/auto"
+AUTOMATION = "/rpa-onboarding/automation"
 SYSTEM_CONFIG = "/system/config"
 # When the first of the stand-in's records was made; one every seven minutes since.
 STARTED = datetime(2026, 11, 28, 6, 0)
@@ -163,6 +164,14 @@ class RpaOnboardingUI(DesktopUI):
         # Every onboarding recorded so far, oldest first; set the flag to have reading them fail.
         self.records = records()
         self.records_fail = False
+        # The first block: the switch, the level and whether a password is saved; never the password.
+        self.automation = {"enabled": True, "locked": False, "human_level": "basic", "password_saved": True}
+        # Set to have saving any of the three fail.
+        self.automation_fails = False
+        # The whole-group queue as the server reports it.
+        self.auto = {"state": "idle", "pause_reason": None, "run": None, "rows": []}
+        # What was asked of the server outside this page's own routes.
+        self.elsewhere = []
 
     def scope_data(self):
         groups = [{**group, "size": len(self.rows[group["id"]])} for group in GROUPS if self.rows.get(group["id"])]
@@ -201,8 +210,27 @@ class RpaOnboardingUI(DesktopUI):
                 "can_manage_access": self.role == "administrator",
             })
         if not path.startswith("/rpa-onboarding/"):
+            self.elsewhere.append((request.method, path))
             return super().route(route)
         self.requests.append((request.method, path, request.post_data))
+        if path == AUTOMATION and request.method == "GET":
+            return route.fulfill(json=self.automation)
+        if path.startswith(AUTOMATION) and request.method == "PUT":
+            body = request.post_data_json
+            if self.automation_fails:
+                return route.fulfill(status=500, json={"error": {"code": "internal_error", "message": "The server could not save it"}})
+            if path == AUTOMATION:
+                if self.automation["locked"]:
+                    return route.fulfill(status=409, json={"error": {"code": "rpa_automation_locked", "message": "Automation is set by CPM_AUTOMATION_ENABLED"}})
+                self.automation["enabled"] = body["enabled"]
+                # A running queue pauses between rows once automation is off.
+                if not body["enabled"] and self.auto["state"] == "running":
+                    self.auto = {**self.auto, "state": "paused", "pause_reason": "automation_off"}
+            elif path == f"{AUTOMATION}/human-level":
+                self.automation["human_level"] = body["level"]
+            else:
+                self.automation["password_saved"] = True
+            return route.fulfill(json=self.automation)
         if path == "/rpa-onboarding/connection" and request.method == "GET":
             return route.fulfill(json=self.connection())
         if path == "/rpa-onboarding/connection" and request.method == "PUT":
@@ -257,9 +285,7 @@ class RpaOnboardingUI(DesktopUI):
             return route.fulfill(json={"profile_id": profile, "browser": "already_running" if was else "launched",
                                        "url": "https://claude.ai/new", "systems": sorted(self.picked)})
         if path == AUTO and request.method == "GET":
-            return route.fulfill(json={"state": "idle", "pause_reason": None, "run": None, "rows": []})
-        if path == SYSTEM_CONFIG and request.method == "GET":
-            return route.fulfill(json={"data": {"automation_enabled": True}})
+            return route.fulfill(json=self.auto)
         if path == PROGRESS and request.method == "GET":
             return route.fulfill(json={"rows": self.progress})
         if path == SCOPE and request.method == "GET":
@@ -363,8 +389,8 @@ class RpaOnboardingUI(DesktopUI):
         return [call[:2] for call in self.requests if method is None or call[0] == method]
 
     def rpa_asked(self):
-        """The rpa-onboarding requests, without the new queue/config reads."""
-        return [call for call in self.asked() if call[1] not in {AUTO, SYSTEM_CONFIG}]
+        """The rpa-onboarding requests, without the reads of the queue and of the first block."""
+        return [call for call in self.asked() if call[1] != AUTO and call != ("GET", AUTOMATION)]
 
     def change(self, key, url=None):
         """Open the form, type an address and a key, and save."""
@@ -377,28 +403,195 @@ class RpaOnboardingUI(DesktopUI):
 
     # --- the page as a whole -------------------------------------------------------
 
-    def test_three_blocks_in_order_and_no_title(self):
+    def test_four_blocks_in_order_and_no_title(self):
         self.open()
-        expect(self.page.locator("main h2")).to_have_text(["RPA platform connection", "Systems to onboard to", "Configuration scope"])
-        tops = [self.box(self.page.locator("main h2").nth(index))["y"] for index in range(3)]
+        expect(self.page.locator("main h2")).to_have_text(["Automation", "RPA platform connection", "Systems to onboard to", "Configuration scope"])
+        tops = [self.box(self.page.locator("main h2").nth(index))["y"] for index in range(4)]
+        # Each heading is numbered as it stands.
+        self.assertEqual(self.page.locator("main h2").evaluate_all("items => items.map(item => item.previousElementSibling.textContent)"), ["1", "2", "3", "4"])
         self.assertEqual(tops, sorted(tops))
         # The title is there for a screen reader only, and nothing introduces the page.
         heading = self.page.locator("main h1")
         expect(heading).to_have_text("RPA onboarding")
         self.assertLessEqual(self.box(heading)["width"], 1)
         expect(self.page.locator("main header")).to_have_count(0)
-        note = self.page.get_by_test_id("rpa-sample-note")
-        expect(note).to_have_text(
-            "Onboard opens the account’s browser on claude.ai. Once it goes from sign-in to onboarding, "
-            "each system’s authorize link is opened in a new tab; authorize there and press Copy code, "
-            "and the account is created."
+        # No note says what Onboard does: the first thing on the page is its first block.
+        expect(self.page.get_by_role("note")).to_have_count(0)
+        self.assertEqual(self.page.locator("main h1 + *").evaluate("item => item.getAttribute('aria-labelledby')"), "rpa-block-automation")
+
+    # --- the automation block -------------------------------------------------------
+
+    def automation_block(self):
+        return self.page.get_by_test_id("rpa-automation")
+
+    def switch(self):
+        return self.page.get_by_test_id("rpa-automation-switch")
+
+    def level(self):
+        return self.page.get_by_test_id("rpa-human-level")
+
+    def password(self):
+        return self.automation_block().get_by_label("Authentik password")
+
+    def automation_saved(self, path=AUTOMATION):
+        return [json.loads(body) for method, asked, body in self.requests if method == "PUT" and asked == path]
+
+    def test_the_automation_block_shows_the_three_settings_in_one_row_without_a_sentence(self):
+        self.automation.update(enabled=True, human_level="realistic", password_saved=True)
+        self.open()
+        block = self.automation_block()
+        expect(self.switch()).to_have_attribute("aria-checked", "true")
+        expect(self.level()).to_have_value("realistic")
+        expect(self.level().locator("option")).to_have_text(["Off (fastest, least human-like)", "Basic", "Realistic"])
+        expect(self.password()).to_have_attribute("placeholder", "Saved; enter a new one to replace it")
+        expect(self.password()).to_have_value("")
+        expect(block.get_by_role("button", name="Save password")).to_be_disabled()
+        # One row: the switch, the level and the password box are side by side.
+        tops = [self.box(item)["y"] for item in (self.switch(), self.level(), self.password())]
+        lefts = [self.box(item)["x"] for item in (self.switch(), self.level(), self.password())]
+        self.assertLess(max(tops) - min(tops), 12)
+        self.assertEqual(lefts, sorted(lefts))
+        # The card says nothing beyond its three labels and the button.
+        self.assertEqual(
+            [line for line in block.inner_text().splitlines() if line.strip() and line not in ("Off (fastest, least human-like)", "Basic", "Realistic")],
+            ["Master switch", "Human level", "Authentik password", "Save password"],
         )
+
+    def test_the_three_settings_are_each_on_their_own_row_in_a_narrow_window(self):
+        self.page.set_viewport_size({"width": 560, "height": 900})
+        self.open()
+        tops = [self.box(item)["y"] for item in (self.switch(), self.level(), self.password())]
+        self.assertEqual(tops, sorted(tops))
+        self.assertGreater(tops[1] - tops[0], 30)
+        self.assertGreater(tops[2] - tops[1], 30)
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 560)
+
+    def test_the_switch_is_saved_as_it_is_pressed_and_decides_auto_onboarding(self):
+        self.automation["enabled"] = False
+        self.open()
+        start = self.page.get_by_test_id("rpa-auto-start")
+        expect(self.switch()).to_have_attribute("aria-checked", "false")
+        expect(start).to_be_disabled()
+        expect(start).to_have_attribute("title", "Turn automation on to use auto onboarding.")
+        # A row can be onboarded all the same: its browser is opened and left alone.
+        expect(self.onboard("018")).to_be_enabled()
+
+        self.switch().click()
+
+        expect(self.switch()).to_have_attribute("aria-checked", "true")
+        expect(self.page.get_by_role("status").filter(has_text="Automation turned on")).to_be_visible()
+        expect(start).to_be_enabled()
+        self.assertIsNone(start.get_attribute("title"))
+        self.switch().click()
+        expect(self.switch()).to_have_attribute("aria-checked", "false")
+        expect(self.page.get_by_role("status").filter(has_text="Automation turned off")).to_be_visible()
+        expect(start).to_be_disabled()
+        self.assertEqual(self.automation_saved(), [{"enabled": True}, {"enabled": False}])
+
+    def test_a_switch_the_environment_decides_is_shown_but_not_offered(self):
+        self.automation.update(enabled=True, locked=True)
+        self.open()
+        expect(self.switch()).to_have_attribute("aria-checked", "true")
+        expect(self.switch()).to_be_disabled()
+        expect(self.switch()).to_have_attribute("title", "Set by CPM_AUTOMATION_ENABLED in the environment. Change it there and restart.")
+        self.assertEqual(self.automation_saved(), [])
+
+    def test_a_switch_that_cannot_be_saved_stays_as_it_was(self):
+        self.automation["enabled"] = False
+        self.automation_fails = True
+        self.open()
+        self.switch().click()
+        expect(self.page.get_by_role("status").filter(has_text="Could not change automation")).to_be_visible()
+        expect(self.switch()).to_have_attribute("aria-checked", "false")
+        expect(self.page.get_by_test_id("rpa-auto-start")).to_be_disabled()
+
+    def test_the_human_level_is_saved_as_it_is_chosen(self):
+        self.open()
+        expect(self.level()).to_have_value("basic")
+        self.level().select_option("realistic")
+        expect(self.page.get_by_role("status").filter(has_text="Human level saved")).to_be_visible()
+        expect(self.level()).to_have_value("realistic")
+        self.assertEqual(self.automation_saved(f"{AUTOMATION}/human-level"), [{"level": "realistic"}])
+        self.automation_fails = True
+        self.level().select_option("off")
+        expect(self.page.get_by_role("status").filter(has_text="Could not save the human level")).to_be_visible()
+        expect(self.level()).to_have_value("realistic")
+
+    def test_the_password_is_saved_on_its_button_and_never_shown(self):
+        self.automation["password_saved"] = False
+        self.open()
+        save = self.automation_block().get_by_role("button", name="Save password")
+        expect(self.password()).to_have_attribute("placeholder", "Not saved yet")
+        expect(self.password()).to_have_attribute("type", "password")
+        self.password().fill("shared-secret")
+        self.assertEqual(self.automation_saved(f"{AUTOMATION}/authentik-password"), [], "typing saves nothing")
+        save.click()
+        expect(self.page.get_by_role("status").filter(has_text="Authentik password saved")).to_be_visible()
+        expect(self.password()).to_have_value("")
+        expect(self.password()).to_have_attribute("placeholder", "Saved; enter a new one to replace it")
+        expect(save).to_be_disabled()
+        self.assertEqual(self.automation_saved(f"{AUTOMATION}/authentik-password"), [{"password": "shared-secret"}])
+        self.assertNotIn("shared-secret", self.page.content())
+
+    def test_a_row_refused_for_the_missing_password_leads_to_the_password_box(self):
+        self.automation["password_saved"] = False
+        self.launch_problem = (409, "rpa_sso_password_missing", "Set the Authentik password first")
+        self.open()
+        self.onboard("018").click()
+        toast = self.page.get_by_role("status").filter(has_text="Could not launch browser")
+        expect(toast).to_contain_text("Set the Authentik password first")
+        expect(self.password()).to_be_focused()
+        self.assertEqual(self.running, set())
+
+    def test_a_paused_queue_cannot_be_resumed_while_automation_is_off(self):
+        rows = [{"position": 0, "profile_id": "sample-018", "email": "jonas.weber@example.test", "state": "done", "reason": None},
+                {"position": 1, "profile_id": "sample-017", "email": "lena.fischer@example.test", "state": "queued", "reason": None}]
+        self.auto = {"state": "running", "pause_reason": None, "run": None, "rows": rows}
+        self.open()
+        expect(self.page.get_by_test_id("rpa-auto-pause")).to_be_visible()
+
+        self.switch().click()
+
+        # The run stops between two rows; it is the server that pauses it.
+        resume = self.page.get_by_test_id("rpa-auto-resume")
+        expect(resume).to_be_visible(timeout=6000)
+        expect(resume).to_be_disabled()
+        expect(resume).to_have_attribute("title", "Turn automation on to use auto onboarding.")
+        expect(self.page.get_by_test_id("rpa-auto-status")).to_contain_text("Paused")
+        expect(self.page.get_by_test_id("rpa-auto-stop")).to_be_enabled()
+        self.switch().click()
+        expect(resume).to_be_enabled()
+
+    def test_an_operator_has_the_block_and_the_page_never_reads_settings(self):
+        self.role = "operator"
+        self.automation["enabled"] = False
+        self.open()
+        expect(self.switch()).to_be_enabled()
+        self.switch().click()
+        expect(self.switch()).to_have_attribute("aria-checked", "true")
+        self.level().select_option("off")
+        expect(self.level()).to_have_value("off")
+        self.password().fill("shared")
+        self.automation_block().get_by_role("button", name="Save password").click()
+        expect(self.page.get_by_role("status").filter(has_text="Authentik password saved")).to_be_visible()
+        # Settings is the administrator's: asking it as an operator would be refused.
+        self.assertEqual([call for call in self.elsewhere if call[1].startswith("/system/")], [])
+
+    def test_the_menu_has_no_settings_and_the_page_does_not_name_it(self):
+        self.automation["enabled"] = False
+        self.open()
+        self.assertEqual(
+            self.page.locator("nav a").evaluate_all("items => items.map(item => item.textContent.trim())"),
+            ["Account library", "RPA onboarding"],
+        )
+        expect(self.page.get_by_role("link", name="Settings")).to_have_count(0)
+        self.assertNotIn("Settings", self.page.locator("main").inner_text())
+        self.assertNotIn("Settings", self.page.get_by_test_id("rpa-auto-start").get_attribute("title"))
 
     def test_nothing_of_the_old_way_of_working_is_on_the_page(self):
         self.open()
-        # The note at the top says what Onboard does now, and may name the authorize link;
-        # what must not come back are the old page's buttons and its box for a code.
-        text = self.page.locator("main").inner_text().replace(self.page.get_by_test_id("rpa-sample-note").inner_text(), "")
+        # What must not come back are the old page's buttons and its box for a code.
+        text = self.page.locator("main").inner_text()
         for word in ["Run", "Stop", "authorize link", "Authorization code", "Finish authorizing", "Close browser", "Submit"]:
             self.assertNotIn(word, text)
         for name in ["Run", "Stop", "Generate authorize link", "Finish authorizing", "Submit"]:
@@ -614,7 +807,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.toggle("oneday")).to_contain_text("1DayAPI")
         expect(self.system("oneday").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 4 to onboard · 0 onboarded")
         # Nothing is written beside the block's heading.
-        expect(self.page.locator("#rpa-block-systems").locator("xpath=..")).to_have_text("2Systems to onboard to")
+        expect(self.page.locator("#rpa-block-systems").locator("xpath=..")).to_have_text("3Systems to onboard to")
 
     def test_nothing_is_said_of_a_system_the_platform_has_open(self):
         self.open()
@@ -856,7 +1049,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.get_by_test_id("rpa-group").locator("option")).to_have_text(["德国住宅9 · 4 accounts", "英国住宅3 · 2 accounts"])
         # The records button, then the auto-onboarding button on its right.
         expect(self.page.locator("#rpa-block-scope").locator("xpath=..")).to_have_text(
-            "3Configuration scopeView onboarding recordsAuto onboarding"
+            "4Configuration scopeView onboarding recordsAuto onboarding"
         )
 
     def test_changing_the_scope_changes_the_table_and_every_systems_counts(self):
@@ -1165,7 +1358,7 @@ class RpaOnboardingUI(DesktopUI):
         self.assertEqual(self.state_of("018").evaluate("item => getComputedStyle(item).color"), "rgb(242, 85, 90)")
         # To be verified in the system itself: a warning, and the row can be onboarded again.
         expect(self.state_of("017")).to_have_text("Result unknown, to be verified")
-        self.assertEqual(self.state_of("017").evaluate("item => getComputedStyle(item).color"), self.page.locator("[data-testid=rpa-sample-note]").evaluate("item => getComputedStyle(item).color"))
+        self.assertEqual(self.state_of("017").evaluate("item => getComputedStyle(item).color"), "rgb(216, 161, 58)")
         expect(self.onboard("017")).to_be_enabled()
         expect(self.onboard("018")).to_be_enabled()
         expect(self.state_of("016")).to_have_text("The page shows no code for this link.")
@@ -1212,7 +1405,7 @@ class RpaOnboardingUI(DesktopUI):
 
     # --- the Firefox button --------------------------------------------------------
 
-    def test_the_firefox_button_is_at_the_right_of_the_first_heading(self):
+    def test_the_firefox_button_is_at_the_right_of_the_connection_heading(self):
         self.open()
         expect(self.fx()).to_have_text("Firefox")
         heading, panel = self.box(self.page.locator("#rpa-block-connection")), self.box(self.block())
@@ -1225,7 +1418,7 @@ class RpaOnboardingUI(DesktopUI):
         self.assertAlmostEqual(spot["x"] + spot["width"], rightmost["x"] + rightmost["width"], delta=1)
         self.assertAlmostEqual(spot["height"], rightmost["height"], delta=1)
         # Nothing is written beside the heading but the button, and nothing under the button.
-        expect(self.page.locator("#rpa-block-connection").locator("xpath=..")).to_have_text("1RPA platform connectionFirefox")
+        expect(self.page.locator("#rpa-block-connection").locator("xpath=..")).to_have_text("2RPA platform connectionFirefox")
         expect(self.fx()).to_have_attribute("title", "Open the built-in Firefox browser")
         expect(self.fx()).to_have_attribute("aria-pressed", "false")
         expect(self.page.get_by_test_id("rpa-firefox-dot")).to_have_count(0)
@@ -1538,7 +1731,10 @@ class RpaOnboardingUI(DesktopUI):
         self.page.set_viewport_size({"width": 1280, "height": 1240})
         self.open()
         expect(self.page.get_by_role("link", name="RPA 上号", exact=True)).to_be_visible()
-        expect(self.page.locator("main h2")).to_have_text(["RPA 平台连接", "接入系统", "配置范围"])
+        expect(self.page.locator("main h2")).to_have_text(["自动化", "RPA 平台连接", "接入系统", "配置范围"])
+        expect(self.automation_block()).to_contain_text("总开关")
+        expect(self.automation_block()).to_contain_text("拟人程度")
+        expect(self.automation_block().get_by_role("button", name="保存密码")).to_be_visible()
         expect(self.system("iwz").get_by_test_id("rpa-system-state")).to_have_count(0)
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("所选范围：待上号 3 · 已上号 1")
         expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["邮箱", "原出口", "各系统的上号情况", "操作"])

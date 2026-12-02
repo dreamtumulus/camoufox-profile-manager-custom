@@ -5,15 +5,15 @@ import { Workflow } from 'lucide-react'
 
 import { EmptyState } from '@/components/empty-state'
 import { useI18n } from '@/components/i18n-provider'
+import { AutomationBlock } from '@/components/rpa-onboarding/automation-block'
 import { ConnectionRow } from '@/components/rpa-onboarding/connection-row'
 import { FirefoxButton } from '@/components/rpa-onboarding/firefox-button'
 import { RecordsDrawer } from '@/components/rpa-onboarding/records-drawer'
 import { ScopeTable } from '@/components/rpa-onboarding/scope-table'
 import { SystemPanels } from '@/components/rpa-onboarding/system-panels'
 import { useToast } from '@/components/toast'
-import { systemAPI } from '@/lib/api'
 import { chosenSystems, defaultOpen, FIREFOX_WATCH_MS, PROGRESS_WATCH_MS, progressMoving, type FirefoxState, type ParamValues, type RowsProgress } from '@/lib/rpa-onboarding'
-import { connectionErrorSaid, firefoxErrorSaid, rpaAutoAPI, rpaOnboardingAPI, type RpaAuto, type RpaConnection, type RpaScope, type RpaSystem } from '@/lib/rpa-onboarding-api'
+import { connectionErrorSaid, firefoxErrorSaid, rpaAutoAPI, rpaAutomationAPI, rpaOnboardingAPI, type RpaAuto, type RpaAutomation, type RpaConnection, type RpaScope, type RpaSystem } from '@/lib/rpa-onboarding-api'
 
 /** The server's codes for a failure in which the platform, not the form, had the last word. */
 const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_response_invalid'])
@@ -21,12 +21,15 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
 /**
  * RPA onboarding.
  *
- * Three blocks, in this order: the RPA platform's address and key; the
- * systems accounts can be onboarded to, one panel each, ticked to choose
- * them; and the configuration scope with its accounts, whose heading carries
- * the button that opens the records in a drawer on the right.
+ * Four blocks, in this order: what the app does inside an account's browser
+ * on its own (the master switch, the human level and the shared Authentik
+ * password, which administrators and operators alike may change); the RPA
+ * platform's address and key; the systems accounts can be onboarded to, one
+ * panel each, ticked to choose them; and the configuration scope with its
+ * accounts, whose heading carries the button that opens the records in a
+ * drawer on the right.
  *
- * All three blocks are real. The address and key are kept by the server,
+ * All four blocks are real. The address and key are kept by the server,
  * which asks the platform whether it accepts the key before saving. The
  * systems are the platform's own, read when the page is opened and again on
  * Refresh, never in between; which are ticked and what is filled in for each
@@ -45,7 +48,7 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  * system's line in the row says how far that has come, and each result is a
  * record in the drawer.
  *
- * The heading of the first block carries the Firefox button, which opens the
+ * The heading of the connection block carries the Firefox button, which opens the
  * built-in browser for casual use and closes it again. It has nothing to do
  * with the platform: it works whatever the connection is.
  */
@@ -70,9 +73,11 @@ export default function RpaOnboardingPage() {
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set())
   // How far the rows whose browser is watched have come with each system.
   const [progress, setProgress] = useState<RowsProgress>({})
-  // The whole-group queue: how far it has come, and whether automation is on.
+  // The whole-group queue: how far it has come.
   const [auto, setAuto] = useState<RpaAuto | null>(null)
-  const [automation, setAutomation] = useState<boolean | null>(null)
+  // The first block's three settings; the switch also decides whether the queue may start.
+  const [automation, setAutomation] = useState<RpaAutomation | null>(null)
+  const passwordRef = useRef<HTMLInputElement | null>(null)
   const [autoActing, setAutoActing] = useState(false)
   // True while this page is itself opening or closing the browser: what is read meanwhile is not shown.
   const firefoxActing = useRef(false)
@@ -81,15 +86,6 @@ export default function RpaOnboardingPage() {
   // What is filled in, as of now: a field's blur saves what was typed up to that moment.
   const valuesRef = useRef(values)
   useEffect(() => { valuesRef.current = values }, [values])
-
-  // Whether automation is on decides whether the auto-onboarding button may be pressed.
-  useEffect(() => {
-    let cancelled = false
-    systemAPI.config()
-      .then(config => { if (!cancelled) setAutomation(config.automation_enabled === true) })
-      .catch(() => { /* the switch is left unknown; the server still decides */ })
-    return () => { cancelled = true }
-  }, [])
 
   // The queue is read while the page is open: another tab may have started it.
   useEffect(() => {
@@ -131,8 +127,9 @@ export default function RpaOnboardingPage() {
       setError(null)
       const asked = ++scopeAsked.current
       // The scope is this installation's own, and is there whether or not a platform is connected.
-      const [saved, read] = await Promise.all([rpaOnboardingAPI.connection(), rpaOnboardingAPI.scope()])
+      const [saved, read, settings] = await Promise.all([rpaOnboardingAPI.connection(), rpaOnboardingAPI.scope(), rpaAutomationAPI.read()])
       setConnection(saved)
+      setAutomation(settings)
       if (asked === scopeAsked.current) setScope(read)
       if (saved.saved) await readSystems()
     } catch (err) {
@@ -242,7 +239,7 @@ export default function RpaOnboardingPage() {
       />
     )
   }
-  if (!connection || !scope) return <p className="px-5 py-8 text-ink-faint">{t('Loading…')}</p>
+  if (!connection || !scope || !automation) return <p className="px-5 py-8 text-ink-faint">{t('Loading…')}</p>
 
   const said = (err: unknown) => {
     const told = connectionErrorSaid(err)
@@ -281,6 +278,8 @@ export default function RpaOnboardingPage() {
     } catch (err) {
       // What stood in the way is the launch's own sentence, as on the profiles page.
       toast('error', t(retry ? 'Could not retry' : 'Could not launch browser'), err instanceof Error ? t(err.message) : String(err))
+      // The missing password is asked for where it is typed.
+      if ((err as { code?: string }).code === 'rpa_sso_password_missing') passwordRef.current?.focus()
     } finally {
       setOpening(current => {
         const next = new Set(current)
@@ -294,6 +293,8 @@ export default function RpaOnboardingPage() {
     setRefreshing(true)
     readFirefox()
     readProgress()
+    // Someone else may have changed the first block meanwhile. Best effort, like the rest.
+    rpaAutomationAPI.read().then(setAutomation).catch(() => {})
     // The accounts are read again too, whatever the platform answers. Best effort: what is shown stays otherwise.
     const asked = ++scopeAsked.current
     rpaOnboardingAPI.scope().then(read => { if (asked === scopeAsked.current) setScope(read) }).catch(() => {})
@@ -387,7 +388,8 @@ export default function RpaOnboardingPage() {
   const currentAutoIndex = currentAutoRow
     ? currentAutoRow.position + 1
     : Math.min(auto?.rows.length ?? 0, finishedAutoRows + 1)
-  const canStartAuto = automation === true && problem === null && systems !== null && rows.length > 0
+  const canStartAuto = automation.enabled && problem === null && systems !== null && rows.length > 0
+  const needAutomation = automation.enabled ? undefined : t('Turn automation on to use auto onboarding.')
 
 
   /** Start, pause, resume or stop the whole-group queue; the server decides whether it may. */
@@ -407,8 +409,7 @@ export default function RpaOnboardingPage() {
       toast('error', t('Could not change the auto onboarding queue'), err instanceof Error ? t(err.message) : String(err))
       // The button is disabled while automation is off; the server is asked for the truth.
       try {
-        const config = await systemAPI.config()
-        setAutomation(config.automation_enabled === true)
+        setAutomation(await rpaAutomationAPI.read())
       } catch { /* leave the switch as it was read */ }
     } finally {
       setAutoActing(false)
@@ -418,19 +419,20 @@ export default function RpaOnboardingPage() {
   return (
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
-      <p className="rounded-md border border-dashed border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-warn" role="note" data-testid="rpa-sample-note">
-        {t('Onboard opens the account’s browser on claude.ai. Once it goes from sign-in to onboarding, each system’s authorize link is opened in a new tab; authorize there and press Copy code, and the account is created.')}
-      </p>
+      <section aria-labelledby="rpa-block-automation">
+        <BlockHead number={1} id="rpa-block-automation" title={t('Automation')} />
+        <AutomationBlock automation={automation} onChange={setAutomation} passwordRef={passwordRef} />
+      </section>
 
       <section aria-labelledby="rpa-block-connection">
-        <BlockHead number={1} id="rpa-block-connection" title={t('RPA platform connection')}>
+        <BlockHead number={2} id="rpa-block-connection" title={t('RPA platform connection')}>
           <FirefoxButton state={firefox} onPress={toggleFirefox} />
         </BlockHead>
         <ConnectionRow connection={connection} refreshing={refreshing} onRefresh={refresh} onSave={save} />
       </section>
 
       <section aria-labelledby="rpa-block-systems">
-        <BlockHead number={2} id="rpa-block-systems" title={t('Systems to onboard to')} />
+        <BlockHead number={3} id="rpa-block-systems" title={t('Systems to onboard to')} />
         <SystemPanels
           connection={connection}
           systems={systems}
@@ -455,14 +457,14 @@ export default function RpaOnboardingPage() {
       </section>
 
       <section aria-labelledby="rpa-block-scope">
-        <BlockHead number={3} id="rpa-block-scope" title={t('Configuration scope')}>
+        <BlockHead number={4} id="rpa-block-scope" title={t('Configuration scope')}>
           <button type="button" className="btn btn-default ml-auto whitespace-nowrap" aria-haspopup="dialog" onClick={() => setRecords(true)}>
             {t('View onboarding records')}
           </button>
           {autoRunning ? (
             <>
               {auto?.state === 'paused' ? (
-                <button type="button" className="btn btn-default whitespace-nowrap" disabled={autoActing} onClick={() => actOnQueue('resume')} data-testid="rpa-auto-resume">
+                <button type="button" className="btn btn-default whitespace-nowrap" disabled={autoActing || !automation.enabled} title={needAutomation} onClick={() => actOnQueue('resume')} data-testid="rpa-auto-resume">
                   {t('Resume')}
                 </button>
               ) : (
@@ -479,7 +481,7 @@ export default function RpaOnboardingPage() {
               type="button"
               className="btn btn-default whitespace-nowrap"
               disabled={!canStartAuto || autoActing}
-              title={automation === false ? t('Turn automation on in Settings to use auto onboarding.') : undefined}
+              title={needAutomation}
               onClick={() => actOnQueue('start')}
               data-testid="rpa-auto-start"
             >

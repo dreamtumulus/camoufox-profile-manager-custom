@@ -512,7 +512,7 @@ class StageTwoUI(DesktopUI):
     def test_stage_two_extension_library_is_not_in_the_menu(self):
         self.open_profiles()
         menu = self.page.locator("aside nav")
-        expect(menu.get_by_role("link", name="Settings", exact=True)).to_be_visible()
+        expect(menu.get_by_role("link", name="RPA onboarding", exact=True)).to_be_visible()
         expect(menu.get_by_role("link", name="Extensions", exact=True)).to_have_count(0)
         expect(menu.locator("a[href*=extensions]")).to_have_count(0)
 
