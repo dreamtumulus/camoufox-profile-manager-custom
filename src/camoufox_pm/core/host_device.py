@@ -20,9 +20,15 @@ another by its screen, so its browser shows the screen of its own machine, in
 a window that fits both that screen and this computer's display and opens in
 the middle. Its card follows this computer like any other. See
 `keep_its_screen`.
+
+So the card a page is shown and the cores and the screen it is shown come from
+two places, and together they can be a machine that was never made: ten cores
+beside the card of an Intel Mac. A machine drawn for a new account is therefore
+asked first whether it could have this computer's card: `fits_this_computer`.
 """
 
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -339,3 +345,79 @@ def remember_gpu(folder: Path) -> None:
     host_gpu.remembering = True  # type: ignore[attr-defined]
     host_gpu.asks = ask  # type: ignore[attr-defined]
     utils.host_gpu = host_gpu
+
+
+def card(folder: Path) -> tuple[str, str] | None:
+    """The graphics card a page is shown on this computer: its vendor and its name.
+
+    Asked the way Camoufox asks on its way to a launch, about the browser a
+    launch starts, so a card read before is told from `folder`, and one not
+    read yet is read now and kept there. None for a computer without one, and
+    when it cannot be read.
+    """
+    remember_gpu(folder)
+    try:
+        from camoufox import pkgman, utils
+
+        found = utils.host_gpu(pkgman.launch_path(), False, dict(os.environ), {})
+    except Exception as exc:  # noqa: BLE001 - a card that is not known holds nothing up
+        logger.warning(f"This computer's graphics card could not be read: {type(exc).__name__}")
+        return None
+    if (
+        not isinstance(found, tuple | list)
+        or len(found) != 2
+        or not all(isinstance(part, str) for part in found)
+    ):
+        return None
+    return found[0], found[1]
+
+
+#: Camoufox's rules about which cores and screens a Mac with a given card has.
+_HARDWARE_RULES = frozenset({"intel-mac-hardware", "apple-silicon-cores"})
+
+
+def fits_this_computer(
+    folder: Path, pinned_os: str | None, cores: Any, width: Any, height: Any
+) -> bool:
+    """Whether a machine with these cores and this screen could have this computer's card.
+
+    A machine of this computer's system is shown this computer's card, whatever
+    card it was drawn with. Camoufox knows which Macs were made: one drawing on
+    an Intel card has 2, 4, 6, 8, 12 or 16 cores and no notched panel, one with
+    Apple's own card has eight cores or more. It reports a machine that breaks
+    this and repairs nothing, leaving whoever drew the machine to draw another.
+
+    Only Macs are known that well, so everything else fits: a machine of
+    another system, which keeps the card of its own pin; any machine on a
+    computer that is no Mac; and one on a computer whose card is not known, is
+    drawn in software, or was never seen with Firefox, since Camoufox then
+    gives the page a card of its own choosing.
+    """
+    if pinned_os != "macos" or host_os() != "macos":
+        return True
+    found = card(folder)
+    if found is None:
+        return True
+    try:
+        from camoufox import coherence
+        from camoufox.host_rendering import renders_on_hardware
+        from camoufox.webgl import firefox_gpus
+
+        if not renders_on_hardware(found) or found not in firefox_gpus("mac"):
+            return True
+        broken = coherence.validate(
+            {
+                "webGl:vendor": found[0],
+                "webGl:renderer": found[1],
+                "navigator.hardwareConcurrency": cores,
+                "screen.width": width,
+                "screen.height": height,
+            },
+            "mac",
+        )
+    except Exception as exc:  # noqa: BLE001 - a Camoufox without these rules holds nothing up
+        logger.warning(
+            f"Whether a machine fits this computer was not checked: {type(exc).__name__}"
+        )
+        return True
+    return not any(violation.rule in _HARDWARE_RULES for violation in broken)

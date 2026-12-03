@@ -6,6 +6,9 @@ import pytest
 
 from camoufox_pm.core import host_device
 
+# The real one: every test starts with it replaced, so that none reads a card.
+this_computers_card = getattr(host_device, "card", None)
+
 PIN = {
     "navigator.userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:158.0) Gecko/20100101 Firefox/158.0",
     "navigator.platform": "MacIntel",
@@ -576,3 +579,144 @@ def test_camoufox_still_asks_the_way_this_relies_on():
         "prefs",
     ]
     assert "host_gpu(" in inspect.getsource(utils.launch_options)
+
+
+# --- the card a page is shown on this computer -----------------------------------
+
+
+@pytest.fixture
+def browser_in_use(monkeypatch):
+    from camoufox import pkgman
+
+    monkeypatch.setattr(pkgman, "launch_path", lambda browser_path=None: "/browsers/158/camoufox")
+    monkeypatch.setattr(host_device.sys, "platform", "darwin")
+
+
+def test_this_computers_card_is_the_one_remembered_for_the_browser_in_use(
+    tmp_path, asked, browser_in_use
+):
+    (tmp_path / "host-gpu.json").write_text(
+        json.dumps({"cards": {"/browsers/158/camoufox|any": list(CARD)}})
+    )
+
+    assert this_computers_card(tmp_path) == CARD
+    assert asked.calls == []
+
+
+def test_a_card_not_read_yet_is_read_without_a_window_and_remembered(
+    tmp_path, asked, browser_in_use
+):
+    assert this_computers_card(tmp_path) == CARD
+    assert this_computers_card(tmp_path) == CARD
+
+    assert asked.calls == [("/browsers/158/camoufox", True)]
+    assert cards(tmp_path) == {"/browsers/158/camoufox|any": list(CARD)}
+
+
+def test_a_computer_without_a_card_has_none(tmp_path, asked, browser_in_use):
+    asked.answer = None
+
+    assert this_computers_card(tmp_path) is None
+
+
+def test_a_card_that_cannot_be_read_is_not_known(tmp_path, browser_in_use, monkeypatch):
+    from camoufox import utils
+
+    def broken(executable_path, headless, env, prefs):
+        raise RuntimeError("the browser did not start")
+
+    monkeypatch.setattr(utils, "host_gpu", broken)
+
+    assert this_computers_card(tmp_path) is None
+
+
+# --- a machine that could have this computer's card -------------------------------
+
+APPLE = ("Apple", "Apple M1, or similar")
+
+
+@pytest.fixture
+def having(monkeypatch):
+    """This computer, by its system and the card its pages are shown."""
+
+    def having(card, platform="darwin"):
+        asked_for = []
+        monkeypatch.setattr(host_device.sys, "platform", platform)
+        monkeypatch.setattr(host_device, "card", lambda folder: asked_for.append(folder) or card)
+        return asked_for
+
+    return having
+
+
+@pytest.mark.parametrize(
+    ("cores", "screen", "fits"),
+    [
+        (8, (1440, 900), True),
+        (2, (1920, 1080), True),
+        (12, (2560, 1440), True),
+        # No Mac drawing on an Intel card has ten cores, or a notched panel.
+        (10, (2560, 1440), False),
+        (8, (1512, 982), False),
+        (10, (1728, 1117), False),
+    ],
+)
+def test_a_mac_with_an_intel_card_has_its_own_cores_and_screens(
+    having, tmp_path, cores, screen, fits
+):
+    having(CARD)
+
+    assert host_device.fits_this_computer(tmp_path, "macos", cores, *screen) is fits
+
+
+@pytest.mark.parametrize(
+    ("cores", "screen", "fits"),
+    [
+        (10, (1512, 982), True),
+        (8, (1440, 900), True),
+        # Apple's own processors start at eight cores.
+        (2, (1920, 1080), False),
+    ],
+)
+def test_a_mac_with_an_apple_card_has_its_own_cores(having, tmp_path, cores, screen, fits):
+    having(APPLE)
+
+    assert host_device.fits_this_computer(tmp_path, "macos", cores, *screen) is fits
+
+
+@pytest.mark.parametrize("pinned_os", ["windows", "linux", None])
+def test_a_machine_of_another_system_is_not_held_to_this_card(having, tmp_path, pinned_os):
+    # It keeps the card of its own pin, so this computer's is not asked for.
+    asked_for = having(CARD)
+
+    assert host_device.fits_this_computer(tmp_path, pinned_os, 10, 1512, 982) is True
+    assert asked_for == []
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_on_a_computer_that_is_no_mac_every_mac_fits(having, tmp_path, platform):
+    asked_for = having(CARD, platform)
+
+    assert host_device.fits_this_computer(tmp_path, "macos", 10, 1512, 982) is True
+    assert asked_for == []
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        None,
+        # Drawn in software, or a card Firefox was never seen with on a Mac:
+        # Camoufox then gives the page a card of its own choosing, that fits.
+        ("Mesa", "llvmpipe (LLVM 15.0.7, 256 bits)"),
+        ("Somebody", "A card nobody recorded"),
+    ],
+)
+def test_without_a_card_of_its_own_to_show_every_machine_fits(having, tmp_path, card):
+    having(card)
+
+    assert host_device.fits_this_computer(tmp_path, "macos", 10, 1512, 982) is True
+
+
+def test_a_machine_whose_cores_or_screen_are_not_known_fits(having, tmp_path):
+    having(CARD)
+
+    assert host_device.fits_this_computer(tmp_path, "macos", None, None, None) is True

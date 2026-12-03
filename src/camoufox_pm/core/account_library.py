@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 
 from loguru import logger
 
-from . import fingerprint_store, proxy_check
+from . import fingerprint_store, host_device, proxy_check
 from .models import (
     BrowserSettings,
     Profile,
@@ -66,7 +66,11 @@ FOLDER = "account-library"
 OS_NAMES = ("windows", "macos", "linux")
 SOURCES = ("fpgen", "preset")
 _LANGUAGE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*")
-_FPGEN_ATTEMPTS = 12
+# How many machines are drawn for one account before it is left waiting. One
+# drawn may be a machine another account has, or one this computer's graphics
+# card cannot belong to: on a Mac with an Intel card two of three are, and of
+# 200 accounts added there three took more than twelve draws, the most 18.
+_FPGEN_ATTEMPTS = 30
 
 
 class LibraryError(Exception):
@@ -407,6 +411,14 @@ class _Identity:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _screen_size(screen: Any) -> tuple[int | None, int | None]:
+    """The width and the height of a screen written as `1440x900`."""
+    width, _, height = str(screen or "").partition("x")
+    if width.isdecimal() and height.isdecimal():
+        return int(width), int(height)
+    return None, None
 
 
 def _whole(value: Any) -> int | None:
@@ -824,6 +836,16 @@ class AccountLibrary:
             drawn, sample = await self.manager.fingerprint_generator.generate_device(
                 {"os": options.os}, any_gpu=True
             )
+            # The page is shown this computer's card, not the one drawn: a
+            # machine that card cannot belong to is drawn again.
+            if not await asyncio.to_thread(
+                host_device.fits_this_computer,
+                self.manager.data_dir,
+                options.os,
+                drawn.hardware_concurrency,
+                *_screen_size(drawn.screen),
+            ):
+                continue
             settings = BrowserSettings(
                 **{**drawn.model_dump(), **chosen, "fingerprint_source": "fpgen"}
             )

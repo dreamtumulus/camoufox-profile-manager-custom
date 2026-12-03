@@ -158,6 +158,17 @@ async def profile_manager(tmp_path, monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def _no_card_is_read_for_a_test(monkeypatch):
+    """Adding an account asks which graphics card this computer has, which can start a browser.
+
+    No test does: the card is not known unless the test says which it is.
+    """
+    from camoufox_pm.core import host_device
+
+    monkeypatch.setattr(host_device, "card", lambda folder: None, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _camoufoxs_own_gpu_question():
     """A launch has Camoufox's `host_gpu` replaced for the life of the process: undo it per test."""
     yield

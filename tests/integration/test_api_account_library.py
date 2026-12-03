@@ -15,7 +15,13 @@ from cryptography.fernet import Fernet
 
 from camoufox_pm.api import dependencies
 from camoufox_pm.config import get_settings
-from camoufox_pm.core import auth, fingerprint_generator, fingerprint_store, proxy_check
+from camoufox_pm.core import (
+    auth,
+    fingerprint_generator,
+    fingerprint_store,
+    host_device,
+    proxy_check,
+)
 from camoufox_pm.core.account_library import FOLDER
 
 BASE = "/api/v1/account-library"
@@ -687,6 +693,95 @@ async def test_generated_accounts_may_have_the_same_card(library, monkeypatch):
     assert {json.loads(row[1])["gpu"]["renderer"] for row in rows} == {"Apple M1, or similar"}
     # Nothing was drawn to be thrown away for its card.
     assert drawn == 7
+
+
+INTEL = ("Intel Inc.", "Intel(R) HD Graphics, or similar")
+
+
+def mac(cores, width, height, number):
+    return {
+        "os": "MacOS",
+        "navigator": {"hardwareConcurrency": cores},
+        "screen": {"width": width, "height": height},
+        "gpu": {"renderer": "Apple M1, or similar"},
+        "audio": number,
+    }
+
+
+async def test_a_generated_machine_that_cannot_have_this_computers_card_is_drawn_again(
+    library, monkeypatch
+):
+    # The page is shown this computer's card, whatever card was drawn: ten cores
+    # or a notched panel beside an Intel card is a Mac that was never made.
+    monkeypatch.setattr(host_device.sys, "platform", "darwin")
+    monkeypatch.setattr(host_device, "card", lambda folder: INTEL)
+    machines = iter([(10, 2560, 1440), (8, 1512, 982), (8, 1440, 900), (12, 1920, 1080)])
+    drawn = 0
+
+    def draw(os_name=None):
+        nonlocal drawn
+        drawn += 1
+        return mac(*next(machines), drawn)
+
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", draw)
+
+    done = await submit(library, "g", EMAILS[:2], [A], os="macos")
+
+    assert [email["state"] for email in done["emails"]] == ["added", "added"]
+    samples = [
+        json.loads(row[0])
+        for row in database().execute("SELECT fpgen_sample FROM account_library ORDER BY seq")
+    ]
+    assert [
+        (s["navigator"]["hardwareConcurrency"], s["screen"]["width"], s["screen"]["height"])
+        for s in samples
+    ] == [(8, 1440, 900), (12, 1920, 1080)]
+    assert drawn == 4
+
+
+async def test_an_account_waits_when_no_machine_drawn_can_have_this_computers_card(
+    library, monkeypatch
+):
+    monkeypatch.setattr(host_device.sys, "platform", "darwin")
+    monkeypatch.setattr(host_device, "card", lambda folder: INTEL)
+    drawn = 0
+
+    def draw(os_name=None):
+        nonlocal drawn
+        drawn += 1
+        return mac(10, 1512, 982, drawn)
+
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", draw)
+
+    done = await submit(library, "g", EMAILS[:1], [A], os="macos")
+
+    assert done["emails"][0]["state"] == "waiting"
+    assert done["emails"][0]["problem"] == {"kind": "fingerprint", "line": None}
+    assert await accounts(library) == []
+    assert drawn == 30
+
+
+async def test_a_machine_of_another_system_is_not_held_to_this_computers_card(library, monkeypatch):
+    monkeypatch.setattr(host_device.sys, "platform", "darwin")
+    monkeypatch.setattr(host_device, "card", lambda folder: INTEL)
+    drawn = 0
+
+    def draw(os_name=None):
+        nonlocal drawn
+        drawn += 1
+        return {
+            "os": "Windows",
+            "navigator": {"hardwareConcurrency": 10},
+            "screen": {"width": 1512, "height": 982},
+            "audio": drawn,
+        }
+
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", draw)
+
+    done = await submit(library, "g", EMAILS[:1], [A], os="windows")
+
+    assert [email["state"] for email in done["emails"]] == ["added"]
+    assert drawn == 1
 
 
 async def test_an_account_whose_machine_fails_does_not_stop_the_rest(library, devices, monkeypatch):
