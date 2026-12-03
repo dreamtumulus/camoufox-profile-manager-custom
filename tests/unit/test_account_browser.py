@@ -5,6 +5,7 @@ The browser itself and the network are stood in for.
 """
 
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,14 +138,27 @@ async def test_the_browser_is_started_with_what_the_row_holds(manager):
         "password": "s3cret",
     }
     assert (options["os"], options["locale"]) == ("macos", "ja-JP,ja")
-    # The machine of the row, without what this computer decides: the screen, the
-    # window and, the row being a Mac's on a Mac, the graphics card.
+    # The machine of the row, with its own screen: that tells it from another
+    # account. The graphics card, the row being a Mac's on a Mac, is this computer's.
     config = options["config"]
     assert config["navigator.platform"] == "MacIntel"
     assert config["navigator.hardwareConcurrency"] == 8
     assert config["fonts"] == ["Arial", "Menlo"]
-    assert not [key for key in config if key.startswith(("screen.", "window.", "webGl"))]
+    assert (config["screen.width"], config["screen.height"]) == (1920, 1080)
+    assert not [key for key in config if key.startswith("webGl")]
+    # In a window that fits that screen and this computer's display of 1440 by
+    # 900, and opens in the middle of it.
+    assert (config["window.outerWidth"], config["window.outerHeight"]) == (1280, 729)
     assert "window" not in options and options["no_viewport"] is True
+    assert json.loads((folder / "xulstore.json").read_text())[
+        "chrome://browser/content/browser.xhtml"
+    ]["main-window"] == {
+        "sizemode": "normal",
+        "screenX": "80",
+        "screenY": "85",
+        "width": "1280",
+        "height": "729",
+    }
     # Placed by where the proxy comes out now.
     assert options["geoip"] == "198.51.100.7"
     assert "timezone" not in config and "block_webrtc" not in options

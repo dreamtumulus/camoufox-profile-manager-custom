@@ -237,10 +237,12 @@ async def open(manager: Any, account_id: str) -> dict[str, Any]:  # noqa: A001 -
             raise AccountNotFound(account_id)
         folder.mkdir(parents=True, exist_ok=True)
         options = launch_options(row, folder)
-        # The screen, the window and, on its own system, the graphics card are
-        # this computer's, not the machine's of the row: see host_device.
+        # The screen is the machine's of the row, which tells it from another
+        # account; its window fits this computer's display, in the middle of
+        # it. On its own system the graphics card is this computer's: see
+        # host_device.
         host_device.remember_gpu(manager.data_dir)
-        host_device.leave_to_this_computer(options, fingerprint_store.pinned_os(options["config"]))
+        host_device.keep_its_screen(options, fingerprint_store.pinned_os(options["config"]))
         proxy = _proxy(row)
         await place(row, proxy, options)
         session = await sessions.launch(account_id, options)

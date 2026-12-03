@@ -14,6 +14,12 @@ the processor, the fonts, and what canvas and audio draw with.
 
 The pin itself is not changed. It still holds the screen, the window and the
 card it was made with; they are only not handed to the browser.
+
+An account of the account library is the exception: it is told apart from
+another by its screen, so its browser shows the screen of its own machine, in
+a window that fits both that screen and this computer's display and opens in
+the middle. Its card follows this computer like any other. See
+`keep_its_screen`.
 """
 
 import json
@@ -80,7 +86,9 @@ def window_left(screen: tuple[int, int] | None) -> dict[str, str]:
     return left
 
 
-def write_window(data: Path, screen: tuple[int, int] | None) -> None:
+def write_window(
+    data: Path, screen: tuple[int, int] | None, left: dict[str, str] | None = None
+) -> None:
     """Say in a data folder how its window was left, before the browser reads it.
 
     Firefox reads this before it draws a window, so the window is maximized
@@ -88,6 +96,8 @@ def write_window(data: Path, screen: tuple[int, int] | None) -> None:
     later. Whatever else the browser recorded there is kept. A record that
     cannot be read is replaced: it is the browser's own notes on its layout,
     and it writes them afresh.
+
+    With `left` that is what is said instead of maximized on `screen`.
     """
     file = data / WINDOW_FILE
     try:
@@ -99,7 +109,7 @@ def write_window(data: Path, screen: tuple[int, int] | None) -> None:
     document = record.get(_MAIN_WINDOW[0])
     if not isinstance(document, dict):
         document = record[_MAIN_WINDOW[0]] = {}
-    document[_MAIN_WINDOW[1]] = window_left(screen)
+    document[_MAIN_WINDOW[1]] = window_left(screen) if left is None else left
     data.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps(record), encoding="utf-8")
 
@@ -107,13 +117,17 @@ def write_window(data: Path, screen: tuple[int, int] | None) -> None:
 # --- a profile's pin -----------------------------------------------------------
 
 
-def without_host_values(config: dict[str, Any], pinned_os: str | None) -> dict[str, Any]:
+def without_host_values(
+    config: dict[str, Any], pinned_os: str | None, own_screen: bool = False
+) -> dict[str, Any]:
     """A pinned configuration without what this computer decides.
 
-    The screen and the window always; the graphics card when the pin is of
-    this computer's operating system.
+    The screen and the window, unless the machine keeps its `own_screen`; the
+    graphics card when the pin is of this computer's operating system.
     """
-    left_out = _SCREEN + (_GPU if pinned_os is not None and pinned_os == host_os() else ())
+    left_out = (() if own_screen else _SCREEN) + (
+        _GPU if pinned_os is not None and pinned_os == host_os() else ()
+    )
     return {
         key: value for key, value in config.items() if key in _KEPT or not key.startswith(left_out)
     }
@@ -144,6 +158,106 @@ def leave_to_this_computer(
         except OSError as exc:
             # The browser still starts; its window is then as it last left it.
             logger.warning(f"The window's layout could not be written: {type(exc).__name__}")
+
+
+# --- a machine that keeps its own screen ---------------------------------------
+
+
+#: What is left free of its own screen around the window of a machine that keeps
+#: that screen, so that the window is inside it wherever the system puts it.
+OWN_SCREEN_MARGIN = (40, 40)
+_CORNER = ("window.screenX", "window.screenY")
+
+
+def _size(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
+
+
+def fitted_window(config: dict[str, Any], display: tuple[int, int] | None) -> dict[str, Any]:
+    """A configuration whose window fits its own screen and this computer's display.
+
+    The screen is left as the machine has it; a page is told of that one. The
+    window is the machine's own where it fits. Along a side where it does not,
+    or where the machine has none, it is as large as fits both what the screen
+    says is free, less a margin, and the display, less what is left around a
+    normal window there: a window larger than the screen a page is told of
+    gives the machine away, and one that fills the display is moved by the
+    system until part of it is off the display.
+
+    Its corner is never said. A page learns where the window really is from
+    the pointer, and a corner that says otherwise contradicts it.
+    """
+    fitted = {key: value for key, value in config.items() if key not in _CORNER}
+    for index, (axis, side) in enumerate((("Width", "width"), ("Height", "height"))):
+        free = _size(config.get(f"screen.avail{axis}")) or _size(config.get(f"screen.{side}"))
+        have = _size(display[index]) if display is not None else None
+        bounds = [
+            max(most - margin, most // 2)
+            for most, margin in ((free, OWN_SCREEN_MARGIN[index]), (have, NORMAL_MARGIN[index]))
+            if most is not None
+        ]
+        if not bounds:
+            continue
+        asked = _size(config.get(f"window.outer{axis}"))
+        if asked is None or asked > min(bounds):
+            fitted[f"window.outer{axis}"] = min(bounds)
+    return fitted
+
+
+def window_in_the_middle(
+    config: dict[str, Any], display: tuple[int, int] | None
+) -> dict[str, str] | None:
+    """How a fitted window is said to have been left: not maximized, in the middle.
+
+    In the middle of what this computer's display and the machine's own screen
+    both have room for. On a display larger than that screen, the middle of the
+    display would put the window outside the screen a page is told of. None
+    when the configuration names no size for the window.
+    """
+    width = _size(config.get("window.outerWidth"))
+    height = _size(config.get("window.outerHeight"))
+    if width is None or height is None:
+        return None
+    left = {"sizemode": "normal", "width": str(width), "height": str(height)}
+    sides = (("screenX", "width", width), ("screenY", "height", height))
+    for index, (corner, side, size) in enumerate(sides):
+        own = _size(config.get(f"screen.{side}"))
+        have = _size(display[index]) if display is not None else None
+        rooms = [room for room in (own, have) if room is not None]
+        if rooms:
+            left[corner] = str(max(0, (min(rooms) - size) // 2))
+    return left
+
+
+def keep_its_screen(options: dict[str, Any], pinned_os: str | None) -> None:
+    """Have a browser, about to be started with a window, show the screen of its own machine.
+
+    `options` are the launch options with the pin already in `config`. Two
+    machines that differ in nothing a page can read but the screen are told
+    apart by it, which following this computer's screen would undo. The card
+    follows this computer as in `leave_to_this_computer`; the window is not
+    maximized: it is fitted by `fitted_window` and opens in the middle.
+    """
+    display = screen()
+    config = without_host_values(options.get("config") or {}, pinned_os, own_screen=True)
+    options["config"] = fitted_window(config, display)
+    # Nothing is drawn afresh in place of the card that was left out.
+    options.setdefault("fingerprint_preset", {"screen": {}})
+    # The size is the configuration's, and pages are laid out in the window as it is.
+    options.pop("window", None)
+    options["no_viewport"] = True
+    # Where the window is can only be said in the data folder, in the record
+    # Firefox keeps of how its windows were left: a corner in the configuration
+    # is told to pages and moves nothing. A folder that was last left maximized
+    # says so no longer.
+    data = options.get("user_data_dir")
+    left = window_in_the_middle(options["config"], display)
+    if data and left is not None:
+        try:
+            write_window(Path(data), display, left)
+        except OSError as exc:
+            # The browser still starts; its window is then where it last left it.
+            logger.warning(f"The window's place could not be written: {type(exc).__name__}")
 
 
 # --- this computer's graphics card ---------------------------------------------

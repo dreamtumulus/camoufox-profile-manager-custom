@@ -133,6 +133,219 @@ def test_a_folder_that_cannot_be_written_does_not_stop_the_launch(on, tmp_path):
     assert "screen.width" not in options["config"]
 
 
+# --- a machine that keeps its own screen ---------------------------------------
+
+
+def test_a_machine_that_keeps_its_screen_loses_only_the_card(on):
+    on("macos")
+
+    kept = host_device.without_host_values(PIN, "macos", own_screen=True)
+
+    assert kept == {key: value for key, value in PIN.items() if not key.startswith("webGl")}
+
+
+def test_of_another_system_it_keeps_its_card_too(on):
+    on("macos")
+
+    assert host_device.without_host_values(PIN, "windows", own_screen=True) == PIN
+
+
+def test_a_window_that_fits_its_screen_and_the_display_keeps_its_size():
+    fitted = host_device.fitted_window(PIN, (1440, 900))
+
+    assert (fitted["window.outerWidth"], fitted["window.outerHeight"]) == (1280, 720)
+    assert {key: value for key, value in fitted.items() if key != "window.outerWidth"} == {
+        key: value
+        for key, value in PIN.items()
+        if key not in ("window.outerWidth", "window.screenX")
+    }
+
+
+def test_its_corner_is_never_said():
+    """A page learns where the window really is from the pointer."""
+    config = {**PIN, "window.screenX": 984, "window.screenY": 30}
+
+    fitted = host_device.fitted_window(config, (1440, 900))
+
+    assert "window.screenX" not in fitted and "window.screenY" not in fitted
+    assert fitted["window.history.length"] == 3
+    assert config["window.screenX"] == 984
+
+
+def test_a_window_larger_than_the_display_is_made_to_fit_it():
+    """A 2560 wide window on a 1440 wide display would hang over its edge."""
+    config = {
+        "screen.width": 2560,
+        "screen.height": 1440,
+        "screen.availWidth": 2560,
+        "screen.availHeight": 1364,
+        "window.outerWidth": 2560,
+        "window.outerHeight": 1364,
+    }
+
+    fitted = host_device.fitted_window(config, (1440, 900))
+
+    # The screen is the machine's own; only the window gives way.
+    assert {key: fitted[key] for key in config if key.startswith("screen.")} == {
+        key: value for key, value in config.items() if key.startswith("screen.")
+    }
+    # As a normal window on this display: one that fills it is moved off its edge.
+    assert (fitted["window.outerWidth"], fitted["window.outerHeight"]) == (1280, 729)
+    assert config["window.outerWidth"] == 2560
+
+
+def test_only_the_side_that_does_not_fit_is_changed():
+    config = {
+        "screen.width": 1512,
+        "screen.height": 982,
+        "screen.availHeight": 906,
+        "window.outerWidth": 1200,
+        "window.outerHeight": 906,
+    }
+
+    fitted = host_device.fitted_window(config, (1440, 900))
+
+    assert (fitted["window.outerWidth"], fitted["window.outerHeight"]) == (1200, 729)
+
+
+def test_a_machine_without_a_window_gets_one_inside_its_own_screen():
+    """Left to itself the window would be as wide as this display allows, wider than the screen."""
+    config = {
+        "screen.width": 1280,
+        "screen.height": 720,
+        "screen.availWidth": 1280,
+        "screen.availHeight": 644,
+    }
+
+    fitted = host_device.fitted_window(config, (1440, 900))
+
+    # With a margin: put a few pixels in from the corner, it is still inside the screen.
+    assert (fitted["window.outerWidth"], fitted["window.outerHeight"]) == (1240, 604)
+
+
+def test_a_window_as_large_as_its_own_screen_is_made_to_fit_inside_it():
+    config = {"screen.width": 1280, "screen.height": 720, "window.outerWidth": 1280}
+
+    assert host_device.fitted_window(config, (2560, 1440))["window.outerWidth"] == 1240
+
+
+def test_without_a_display_to_ask_the_window_fits_its_screen_alone():
+    config = {"screen.width": 2560, "screen.height": 1440, "window.outerWidth": 3000}
+
+    fitted = host_device.fitted_window(config, None)
+
+    assert (fitted["window.outerWidth"], fitted["window.outerHeight"]) == (2520, 1400)
+
+
+def test_on_a_small_display_the_window_is_at_least_half_of_it():
+    config = {"screen.width": 1920, "screen.height": 1080}
+
+    fitted = host_device.fitted_window(config, (300, 300))
+
+    assert (fitted["window.outerWidth"], fitted["window.outerHeight"]) == (150, 150)
+
+
+def test_a_machine_without_a_screen_is_left_its_size():
+    assert host_device.fitted_window({"window.outerWidth": 5000}, None) == {
+        "window.outerWidth": 5000
+    }
+
+
+def test_a_launch_is_made_to_show_its_own_screen(on, tmp_path, monkeypatch):
+    on("macos")
+    monkeypatch.setattr(host_device, "screen", lambda: (1440, 900))
+    options = {"config": dict(PIN), "window": (1280, 720), "user_data_dir": str(tmp_path / "data")}
+
+    host_device.keep_its_screen(options, "macos")
+
+    config = options["config"]
+    assert (config["screen.width"], config["screen.height"]) == (1920, 1080)
+    assert (config["window.outerWidth"], config["window.outerHeight"]) == (1280, 720)
+    assert "window.screenX" not in config
+    # The card follows this computer all the same, and nothing is drawn in its place.
+    assert not [key for key in config if key.startswith("webGl")]
+    assert options["fingerprint_preset"] == {"screen": {}}
+    assert "window" not in options and options["no_viewport"] is True
+    # Its window is said to have been left in the middle of the display, not maximized.
+    assert json.loads((tmp_path / "data" / "xulstore.json").read_text()) == {
+        "chrome://browser/content/browser.xhtml": {
+            "main-window": {
+                "sizemode": "normal",
+                "width": "1280",
+                "height": "720",
+                "screenX": "80",
+                "screenY": "90",
+            }
+        }
+    }
+
+
+def test_a_folder_last_left_maximized_says_so_no_longer(on, tmp_path, monkeypatch):
+    """An account opened before followed this computer's screen, maximized."""
+    on("macos")
+    monkeypatch.setattr(host_device, "screen", lambda: (1440, 900))
+    host_device.write_window(tmp_path, (1440, 900))
+    kept = json.loads((tmp_path / "xulstore.json").read_text())
+    kept["chrome://browser/content/browser.xhtml"]["sidebar-box"] = {"width": "300"}
+    (tmp_path / "xulstore.json").write_text(json.dumps(kept))
+    options = {"config": dict(PIN), "user_data_dir": str(tmp_path)}
+
+    host_device.keep_its_screen(options, "macos")
+
+    document = json.loads((tmp_path / "xulstore.json").read_text())[
+        "chrome://browser/content/browser.xhtml"
+    ]
+    assert document["main-window"]["sizemode"] == "normal"
+    assert document["sidebar-box"] == {"width": "300"}
+
+
+def test_a_folder_that_cannot_be_written_does_not_stop_a_launch_with_its_own_screen(on, tmp_path):
+    on("macos")
+    blocked = tmp_path / "file"
+    blocked.write_text("not a folder")
+    options = {"config": dict(PIN), "user_data_dir": str(blocked / "data")}
+
+    host_device.keep_its_screen(options, "macos")
+
+    assert options["config"]["screen.width"] == 1920
+
+
+def test_the_window_is_in_the_middle_of_the_display():
+    config = {"screen.width": 2560, "screen.height": 1440}
+    config.update({"window.outerWidth": 1280, "window.outerHeight": 729})
+
+    assert host_device.window_in_the_middle(config, (1440, 900)) == {
+        "sizemode": "normal",
+        "width": "1280",
+        "height": "729",
+        "screenX": "80",
+        "screenY": "85",
+    }
+
+
+def test_on_a_display_larger_than_its_screen_it_is_in_the_middle_of_that_screen():
+    """The middle of the display would be outside the screen a page is told of."""
+    config = {"screen.width": 1280, "screen.height": 720}
+    config.update({"window.outerWidth": 1240, "window.outerHeight": 604})
+
+    left = host_device.window_in_the_middle(config, (1440, 900))
+
+    assert (left["screenX"], left["screenY"]) == ("20", "58")
+
+
+def test_without_a_display_to_ask_it_is_in_the_middle_of_its_screen():
+    config = {"screen.width": 1920, "screen.height": 1080}
+    config.update({"window.outerWidth": 1280, "window.outerHeight": 720})
+
+    left = host_device.window_in_the_middle(config, None)
+
+    assert (left["screenX"], left["screenY"]) == ("320", "180")
+
+
+def test_a_window_without_a_size_has_no_place_to_be_said():
+    assert host_device.window_in_the_middle({"screen.width": 1920}, (1440, 900)) is None
+
+
 # --- how the window is left ----------------------------------------------------
 
 

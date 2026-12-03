@@ -1227,10 +1227,13 @@ async def test_onboarding_a_row_opens_its_browser_on_claude(client, remote, row_
     assert options["proxy"]["server"] == "http://192.0.2.1:8000"
     assert options["geoip"] == "198.51.100.7"
     assert options["locale"] == "en-US,en"
-    # Maximized: no size is asked for, and the screen and the card are this
-    # computer's rather than the machine's of the row.
+    # The screen is the machine's of the row, which tells it from another
+    # account; the card is this computer's. Where its window is, is not said.
     assert "window" not in options
-    assert not [key for key in options["config"] if key.startswith(("screen.", "window.", "webGl"))]
+    config = options["config"]
+    assert (config["screen.width"], config["screen.height"]) == (1920, 1080)
+    assert not [key for key in config if key.startswith("webGl")]
+    assert "window.screenX" not in config and "window.screenY" not in config
     assert options["config"]["navigator.platform"] == "MacIntel"
     assert options["config"]["navigator.hardwareConcurrency"] == 8
     assert [tab.went for tab in row_browser.tabs] == [["https://claude.ai"]]
