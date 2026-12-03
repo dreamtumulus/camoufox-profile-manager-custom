@@ -2166,6 +2166,13 @@ class FakeAutoQueue:
         return self.data
 
 
+def automation_ready() -> None:
+    """Automation on and the shared password saved: what a queue needs before anything else."""
+    storage = dependencies.get_storage_manager()
+    set_automation_enabled(storage, True)
+    set_authentik_password(storage, "shared-secret")
+
+
 async def test_auto_onboarding_is_refused_while_automation_is_off(client, remote):
     response = await client.post(f"{BASE}/auto")
 
@@ -2173,8 +2180,81 @@ async def test_auto_onboarding_is_refused_while_automation_is_off(client, remote
     assert response.json()["error"]["code"] == "rpa_automation_off"
 
 
-async def test_auto_onboarding_is_refused_without_a_connection(client, remote):
+async def test_auto_onboarding_is_refused_without_the_authentik_password(
+    client, remote, monkeypatch
+):
+    from camoufox_pm.core import onboarding_queue
+
     set_automation_enabled(dependencies.get_storage_manager(), True)
+    await ready(client)
+    await a_row(client)
+    queue = FakeAutoQueue()
+    monkeypatch.setattr(onboarding_queue, "of", lambda _manager: queue)
+
+    response = await client.post(f"{BASE}/auto")
+
+    # Everything else is in place: the password alone keeps the queue from starting.
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_sso_password_missing"
+    assert queue.started is None
+
+
+async def test_auto_onboarding_starts_once_the_authentik_password_is_saved(
+    client, remote, monkeypatch
+):
+    from camoufox_pm.core import onboarding_queue
+
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+    await ready(client)
+    profile = await a_row(client)
+    queue = FakeAutoQueue()
+    monkeypatch.setattr(onboarding_queue, "of", lambda _manager: queue)
+    assert (await client.post(f"{BASE}/auto")).status_code == 409
+
+    saved = await client.put(
+        f"{BASE}/automation/authentik-password", json={"password": "shared-secret"}
+    )
+    assert saved.status_code == 200, saved.text
+    started = await client.post(f"{BASE}/auto")
+
+    assert started.status_code == 200, started.text
+    assert queue.started == ([(profile["id"], "user17@example.com")], "UK")
+
+
+async def test_resuming_is_refused_without_the_authentik_password(client, remote, monkeypatch):
+    from camoufox_pm.core import onboarding_queue
+
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+    resumed = []
+
+    class Paused(FakeAutoQueue):
+        async def resume(self):
+            resumed.append(True)
+            return self.data
+
+    monkeypatch.setattr(onboarding_queue, "of", lambda _manager: Paused())
+
+    response = await client.post(f"{BASE}/auto/resume")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_sso_password_missing"
+    assert resumed == []
+
+    set_authentik_password(dependencies.get_storage_manager(), "shared-secret")
+    assert (await client.post(f"{BASE}/auto/resume")).status_code == 200
+    assert resumed == [True]
+
+
+async def test_resuming_with_automation_off_says_automation_not_the_password(client, remote):
+    # The real queue: with the switch off it is the switch that is named.
+    response = await client.post(f"{BASE}/auto/resume")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "rpa_automation_off"
+
+
+async def test_auto_onboarding_is_refused_without_a_connection(client, remote):
+    automation_ready()
 
     response = await client.post(f"{BASE}/auto")
 
@@ -2183,7 +2263,7 @@ async def test_auto_onboarding_is_refused_without_a_connection(client, remote):
 
 
 async def test_auto_onboarding_is_refused_with_nothing_to_do(client, remote):
-    set_automation_enabled(dependencies.get_storage_manager(), True)
+    automation_ready()
     await save(client)
 
     response = await client.post(f"{BASE}/auto")
@@ -2197,7 +2277,7 @@ async def test_auto_onboarding_starts_with_the_groups_rows_and_is_readable(
 ):
     from camoufox_pm.core import onboarding_queue
 
-    set_automation_enabled(dependencies.get_storage_manager(), True)
+    automation_ready()
     await save(client)
     profile = await a_row(client)
     running = {
@@ -2245,7 +2325,7 @@ async def queued_by_auto(client, monkeypatch):
     """Press auto onboarding with a queue that only notes what it was started with."""
     from camoufox_pm.core import onboarding_queue
 
-    set_automation_enabled(dependencies.get_storage_manager(), True)
+    automation_ready()
     queue = FakeAutoQueue()
     monkeypatch.setattr(onboarding_queue, "of", lambda _manager: queue)
     return queue, await client.post(f"{BASE}/auto")
@@ -2297,7 +2377,7 @@ async def test_a_system_that_is_not_ticked_does_not_keep_an_account_in_the_queue
 
 
 async def test_the_queue_itself_is_not_started_when_every_account_is_onboarded(client, remote):
-    set_automation_enabled(dependencies.get_storage_manager(), True)
+    automation_ready()
     await ready(client)
     profile = await a_row(client)
     onboard(profile, "user17@example.com", "iwz")
@@ -2325,7 +2405,7 @@ async def test_an_account_onboarded_under_another_address_is_queued(client, remo
 async def test_a_busy_queue_is_refused(client, remote, monkeypatch):
     from camoufox_pm.core import onboarding_queue
 
-    set_automation_enabled(dependencies.get_storage_manager(), True)
+    automation_ready()
     await save(client)
     queue = FakeAutoQueue(error=onboarding_queue.QueueError("busy", "rpa_auto_busy"))
     monkeypatch.setattr(onboarding_queue, "of", lambda _manager: queue)

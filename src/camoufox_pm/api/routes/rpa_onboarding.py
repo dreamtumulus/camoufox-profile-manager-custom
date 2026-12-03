@@ -121,6 +121,12 @@ def _automation() -> AutomationSettings:
     )
 
 
+def _require_sso_password(storage) -> None:
+    """The queue signs every row in with the shared Authentik password: none, no queue."""
+    if not authentik_password(storage):
+        raise OnboardingError("Set the Authentik password first", 409, "rpa_sso_password_missing")
+
+
 @router.get(
     "/rpa-onboarding/automation",
     response_model=AutomationSettings,
@@ -784,6 +790,7 @@ async def read_progress():
         "of them already is left out of the queue. "
         "A failed row is skipped; pausing takes effect between rows; stopping closes the "
         "row that is running. Needs automation on (409 `rpa_automation_off`), a saved "
+        "Authentik password (409 `rpa_sso_password_missing`), a saved "
         "connection the platform answers (409 `rpa_connection_missing`/`rpa_key_refused`/"
         "`rpa_systems_unreadable`), no queue already running (409 `rpa_auto_busy`), at "
         "least one row (409 `rpa_no_rows`), and one of them with something left to "
@@ -796,6 +803,7 @@ async def start_auto():
     store = _store()
     if not automation_enabled(manager.storage):
         raise OnboardingError("Automation is off", 409, "rpa_automation_off")
+    _require_sso_password(manager.storage)
     credentials = store.credentials()
     if credentials is None:
         raise OnboardingError("No connection is saved", 409, "rpa_connection_missing")
@@ -860,12 +868,19 @@ async def pause_auto():
     response_model=AutoData,
     operation_id="resume_rpa_auto_onboarding",
     summary="Continue a paused auto-onboarding queue.",
-    description="Refused with 409 `rpa_automation_off` while automation is off.",
+    description=(
+        "Refused with 409 `rpa_automation_off` while automation is off, and with 409 "
+        "`rpa_sso_password_missing` while no Authentik password is saved."
+    ),
 )
 async def resume_auto():
     await require_onboarding()
+    manager = get_profile_manager()
+    if automation_enabled(manager.storage):
+        # With automation off the queue itself refuses, and says so.
+        _require_sso_password(manager.storage)
     try:
-        resumed = await onboarding_queue.of(get_profile_manager()).resume()
+        resumed = await onboarding_queue.of(manager).resume()
     except onboarding_queue.QueueError as exc:
         raise OnboardingError(str(exc), exc.status, exc.code) from exc
     await record_audit("resume_rpa_auto", None)

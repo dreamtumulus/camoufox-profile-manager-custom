@@ -170,6 +170,8 @@ class RpaOnboardingUI(DesktopUI):
         self.automation_fails = False
         # The whole-group queue as the server reports it.
         self.auto = {"state": "idle", "pause_reason": None, "run": None, "rows": []}
+        # Set to (status, code, message) to have starting the queue refused.
+        self.auto_problem = None
         # What was asked of the server outside this page's own routes.
         self.elsewhere = []
 
@@ -286,6 +288,9 @@ class RpaOnboardingUI(DesktopUI):
                                        "url": "https://claude.ai/new", "systems": sorted(self.picked)})
         if path == AUTO and request.method == "GET":
             return route.fulfill(json=self.auto)
+        if path == AUTO and request.method == "POST" and self.auto_problem:
+            status, code, message = self.auto_problem
+            return route.fulfill(status=status, json={"error": {"code": code, "message": message}})
         if path == PROGRESS and request.method == "GET":
             return route.fulfill(json={"rows": self.progress})
         if path == SCOPE and request.method == "GET":
@@ -542,6 +547,63 @@ class RpaOnboardingUI(DesktopUI):
         expect(toast).to_contain_text("Set the Authentik password first")
         expect(self.password()).to_be_focused()
         self.assertEqual(self.running, set())
+
+    def test_auto_onboarding_cannot_start_until_the_password_is_saved(self):
+        self.automation["password_saved"] = False
+        self.open()
+        start = self.page.get_by_test_id("rpa-auto-start")
+        expect(self.switch()).to_have_attribute("aria-checked", "true")
+        expect(start).to_be_disabled()
+        expect(start).to_have_attribute("title", "Set the Authentik password first")
+
+        self.password().fill("shared-secret")
+        self.automation_block().get_by_role("button", name="Save password").click()
+
+        expect(start).to_be_enabled()
+        self.assertIsNone(start.get_attribute("title"))
+
+    def test_with_automation_off_the_auto_button_names_the_switch_not_the_password(self):
+        self.automation.update(enabled=False, password_saved=False)
+        self.open()
+        start = self.page.get_by_test_id("rpa-auto-start")
+        expect(start).to_be_disabled()
+        expect(start).to_have_attribute("title", "Turn automation on to use auto onboarding.")
+        self.switch().click()
+        # On now, and the next thing in the way is said.
+        expect(start).to_be_disabled()
+        expect(start).to_have_attribute("title", "Set the Authentik password first")
+
+    def test_a_paused_queue_cannot_be_resumed_until_the_password_is_saved(self):
+        rows = [{"position": 0, "profile_id": "sample-018", "email": "jonas.weber@example.test", "state": "done", "reason": None},
+                {"position": 1, "profile_id": "sample-017", "email": "lena.fischer@example.test", "state": "queued", "reason": None}]
+        self.auto = {"state": "paused", "pause_reason": "paused", "run": None, "rows": rows}
+        self.automation["password_saved"] = False
+        self.open()
+        resume = self.page.get_by_test_id("rpa-auto-resume")
+        expect(resume).to_be_disabled()
+        expect(resume).to_have_attribute("title", "Set the Authentik password first")
+        expect(self.page.get_by_test_id("rpa-auto-stop")).to_be_enabled()
+
+        self.password().fill("shared-secret")
+        self.automation_block().get_by_role("button", name="Save password").click()
+
+        expect(resume).to_be_enabled()
+
+    def test_a_start_refused_for_the_missing_password_leads_to_the_password_box(self):
+        self.open()
+        start = self.page.get_by_test_id("rpa-auto-start")
+        expect(start).to_be_enabled()
+        # The page was read while a password was saved; the server knows better by now.
+        self.automation["password_saved"] = False
+        self.auto_problem = (409, "rpa_sso_password_missing", "Set the Authentik password first")
+
+        start.click()
+
+        toast = self.page.get_by_role("status").filter(has_text="Could not change the auto onboarding queue")
+        expect(toast).to_contain_text("Set the Authentik password first")
+        expect(self.password()).to_be_focused()
+        expect(self.password()).to_have_attribute("placeholder", "Not saved yet")
+        expect(start).to_be_disabled()
 
     def test_a_paused_queue_cannot_be_resumed_while_automation_is_off(self):
         rows = [{"position": 0, "profile_id": "sample-018", "email": "jonas.weber@example.test", "state": "done", "reason": None},

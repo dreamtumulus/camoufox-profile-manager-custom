@@ -1262,7 +1262,11 @@ under the same names as the Settings routes use: `enable_automation` or
 With the switch off, `POST /rpa-onboarding/auto` is refused and a running
 queue pauses between rows; a row's own `open` still works and leaves the
 browser alone. With the switch on and no password saved, a row's `open` is
-refused with `409` `rpa_sso_password_missing` before any browser is opened.
+refused with `409` `rpa_sso_password_missing` before any browser is opened,
+and so are `POST /rpa-onboarding/auto` and `POST /rpa-onboarding/auto/resume`:
+the queue signs every row in with that password, so it neither starts nor goes
+on without one. With the switch off, both name the switch
+(`rpa_automation_off`), not the password.
 
 ## RPA onboarding: the casual browser
 

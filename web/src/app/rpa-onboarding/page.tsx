@@ -388,8 +388,14 @@ export default function RpaOnboardingPage() {
   const currentAutoIndex = currentAutoRow
     ? currentAutoRow.position + 1
     : Math.min(auto?.rows.length ?? 0, finishedAutoRows + 1)
-  const canStartAuto = automation.enabled && problem === null && systems !== null && rows.length > 0
-  const needAutomation = automation.enabled ? undefined : t('Turn automation on to use auto onboarding.')
+  // The queue signs every row in with the shared password: without one it cannot begin.
+  const needPassword = automation.enabled && !automation.password_saved
+  const canStartAuto = automation.enabled && !needPassword && problem === null && systems !== null && rows.length > 0
+  const needAutomation = !automation.enabled
+    ? t('Turn automation on to use auto onboarding.')
+    : needPassword
+      ? t('Set the Authentik password first')
+      : undefined
 
 
   /** Start, pause, resume or stop the whole-group queue; the server decides whether it may. */
@@ -407,10 +413,12 @@ export default function RpaOnboardingPage() {
       setAuto(answer)
     } catch (err) {
       toast('error', t('Could not change the auto onboarding queue'), err instanceof Error ? t(err.message) : String(err))
-      // The button is disabled while automation is off; the server is asked for the truth.
+      // The button is disabled while automation is off or the password is missing;
+      // the server is asked for the truth.
       try {
         setAutomation(await rpaAutomationAPI.read())
       } catch { /* leave the switch as it was read */ }
+      if ((err as { code?: string }).code === 'rpa_sso_password_missing') passwordRef.current?.focus()
     } finally {
       setAutoActing(false)
     }
@@ -464,7 +472,7 @@ export default function RpaOnboardingPage() {
           {autoRunning ? (
             <>
               {auto?.state === 'paused' ? (
-                <button type="button" className="btn btn-default whitespace-nowrap" disabled={autoActing || !automation.enabled} title={needAutomation} onClick={() => actOnQueue('resume')} data-testid="rpa-auto-resume">
+                <button type="button" className="btn btn-default whitespace-nowrap" disabled={autoActing || !automation.enabled || needPassword} title={needAutomation} onClick={() => actOnQueue('resume')} data-testid="rpa-auto-resume">
                   {t('Resume')}
                 </button>
               ) : (
