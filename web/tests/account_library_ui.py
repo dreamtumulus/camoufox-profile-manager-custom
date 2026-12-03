@@ -440,11 +440,34 @@ class AccountLibraryUI(DesktopUI):
         self.page.get_by_role("button", name="Collapse all").click()
         expect(self.rows()).to_have_count(0)
 
-        # A group that is alone on screen is open by itself and cannot be folded.
+        # A group that is alone on screen is open by itself, and folds when it is pressed.
         self.page.get_by_test_id("accounts-filter").select_option(US)
         expect(self.rows()).to_have_count(3)
         expect(self.page.get_by_role("button", name="Expand all")).to_have_count(0)
+        expect(self.group(US).locator("button[aria-expanded]")).to_have_attribute("aria-expanded", "true")
+        self.assertEqual(self.group(US).evaluate("row => getComputedStyle(row).cursor"), "pointer")
         self.group(US).click()
+        expect(self.rows()).to_have_count(0)
+        expect(self.group(US).locator("button[aria-expanded]")).to_have_attribute("aria-expanded", "false")
+        expect(self.group(US).get_by_test_id("group-count")).to_have_text("3 accounts")
+        # The whole line opens it again, and the button on it folds it for the keyboard.
+        self.group(US).get_by_text("Last added").click()
+        expect(self.rows()).to_have_count(3)
+        self.group(US).locator("button[aria-expanded]").press("Enter")
+        expect(self.rows()).to_have_count(0)
+        # Its checkbox selects its accounts without opening it.
+        self.group(US).get_by_role("checkbox").check()
+        expect(self.rows()).to_have_count(0)
+        expect(self.page.get_by_test_id("accounts-delete-selected")).to_have_text("Delete 3")
+        # Filtered to again, it is open again; back among the others it is closed like them.
+        self.page.get_by_test_id("accounts-filter").select_option(JAPAN)
+        expect(self.rows()).to_have_count(2)
+        self.page.get_by_test_id("accounts-filter").select_option(US)
+        expect(self.rows()).to_have_count(3)
+        self.group(US).click()
+        self.page.get_by_test_id("accounts-filter").select_option("")
+        expect(self.rows()).to_have_count(0)
+        self.page.get_by_test_id("accounts-filter").select_option(US)
         expect(self.rows()).to_have_count(3)
 
     def test_the_list_says_so_when_it_cannot_be_read_and_can_be_asked_for_again(self):

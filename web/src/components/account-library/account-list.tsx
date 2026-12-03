@@ -28,12 +28,15 @@ const SPAN = 5
 /**
  * The accounts, folded by group as the profiles page folds its groups: every
  * group closed until it is pressed, a group that is alone on screen open by
- * itself. A row can only be deleted — there is no Run and no editing; browsers
+ * itself until it is pressed. A row can only be deleted — there is no Run and no editing; browsers
  * are opened by RPA onboarding.
  */
 export function AccountList({ accounts, filter, freshAfter, onFilter, onAdd, onDelete }: Props) {
   const { t } = useI18n()
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  // The group that was folded while it was alone on screen. It is kept apart from
+  // `expanded`, which says nothing of a lone group: that one is open unless it is here.
+  const [foldedAlone, setFoldedAlone] = useState<string | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   // The rows a confirmation is being asked for, while it is.
   const [pending, setPending] = useState<string[] | null>(null)
@@ -48,7 +51,10 @@ export function AccountList({ accounts, filter, freshAfter, onFilter, onAdd, onD
   const one = pending?.length === 1 ? accounts.find(account => account.id === pending[0]) : undefined
 
   function toggle(group: string) {
-    if (single) return
+    if (single) {
+      setFoldedAlone(current => (current === group ? null : group))
+      return
+    }
     setExpanded(current => {
       const next = new Set(current)
       if (next.has(group)) next.delete(group)
@@ -74,6 +80,8 @@ export function AccountList({ accounts, filter, freshAfter, onFilter, onAdd, onD
           value={filter}
           onChange={event => {
             setSelected(new Set())
+            // A group opens by itself each time it is filtered to, folded before or not.
+            setFoldedAlone(null)
             onFilter(event.target.value)
           }}
           data-testid="accounts-filter"
@@ -131,13 +139,12 @@ export function AccountList({ accounts, filter, freshAfter, onFilter, onAdd, onD
           </thead>
           <tbody data-testid="accounts-rows">
             {sections.map(section => {
-              const open = single || expanded.has(section.group)
+              const open = single ? foldedAlone !== section.group : expanded.has(section.group)
               return (
                 <SectionRows
                   key={section.group}
                   section={section}
                   open={open}
-                  foldable={!single}
                   accounts={accounts}
                   selected={selected}
                   freshAfter={freshAfter}
@@ -173,7 +180,6 @@ export function AccountList({ accounts, filter, freshAfter, onFilter, onAdd, onD
 function SectionRows({
   section,
   open,
-  foldable,
   accounts,
   selected,
   freshAfter,
@@ -184,7 +190,6 @@ function SectionRows({
 }: {
   section: Section
   open: boolean
-  foldable: boolean
   accounts: Account[]
   selected: ReadonlySet<string>
   freshAfter: number | null
@@ -200,7 +205,7 @@ function SectionRows({
     <>
       {/* The whole line toggles, as on the profiles page; the button inside is the same action for the keyboard. */}
       <tr
-        className={`border-b border-line bg-surface ${foldable ? 'cursor-pointer hover:bg-raised' : ''}`}
+        className="cursor-pointer border-b border-line bg-surface hover:bg-raised"
         onClick={onToggle}
         data-group={section.group}
         data-open={open}
