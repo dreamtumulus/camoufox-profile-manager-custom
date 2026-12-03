@@ -6,6 +6,55 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-03
+
+### Added
+- **Account library**, the first page of the menu and the one the app opens on.
+  A group, a list of emails and a list of proxies go into one form, are checked
+  and then added in one go, in place of the four dialogs it took to get a profile
+  with an email and a proxy. Emails take the proxies that passed their check in
+  order, round and round; a proxy that fails is checked three rounds before it
+  sits out, and nothing is added when all fail. An email is unique within its
+  group. Accounts are kept in a table of their own, each with its proxy, what the
+  check found and the fingerprint made for it. The list folds by group; a group
+  that is alone on screen is open by itself and folds when it is pressed. An
+  account can only be deleted. Administrators and operators have the page.
+- **RPA onboarding**, a page that puts the accounts of the account library onto
+  the systems of the RPA platform. It holds the platform's address and key, the
+  systems that can be onboarded to with their parameters, and the configuration
+  scope: one group's accounts, each with what the platform says of it and an
+  **Onboard** button. Onboard opens the account's own browser on claude.ai; when
+  that browser reaches onboarding, an authorize link is had from the platform
+  for each chosen system, and the code the page gives is handed to the platform,
+  which creates the account. Every result is kept as a record, with the
+  platform's own words when it refuses. Administrators and operators have the
+  page.
+- **Auto onboarding** on that page. One press queues the accounts of the group
+  that are not yet on every chosen system and onboards them one at a time; the
+  queue can be paused, resumed and stopped, and is kept in the database, so a
+  restart continues where it stopped. It needs automation switched on and an
+  Authentik password saved, and says which is missing.
+- Automation settings as the first block of RPA onboarding: the master switch,
+  the human level of page input (off, basic or realistic) and the shared
+  Authentik password. A Cloudflare challenge met while signing in is left for a
+  person to press, for up to three minutes.
+- A **Firefox** button on RPA onboarding that opens the built-in browser for
+  casual use and closes it again.
+- `rpa-onboarding.log`, beside the database: every step after Onboard is
+  pressed, one JSON object a line, a new file each midnight and the day before
+  kept. A link, a code, a key, a password or an address's query is never written.
+
+### Changed
+- The menu is the account library and RPA onboarding. Profiles, the proxy
+  library, templates, groups, extensions, Auto onboarding, Claude Team
+  onboarding, Schedules, Trash, Access and activity and Settings have no menu
+  entry any more; their pages are still served at their own addresses. A
+  viewer's menu is empty.
+- A profile's browser shows the screen of the computer it is used on, opens
+  maximized and, for a profile of that computer's operating system, shows that
+  computer's graphics card. The three used to be replayed from the machine pinned
+  at the profile's first launch; the rest of that pin is handed over as before.
+
 ## [0.8.1] - 2026-11-28
 
 ### Added
@@ -1239,7 +1288,8 @@ First public release after a comprehensive revamp.
   Camoufox owns fingerprint generation for consistency.
 - Committed profile data, leaked proxy credentials, and duplicate/backup files.
 
-[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.6...v0.8.0
 [0.7.6]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.5...v0.7.6
