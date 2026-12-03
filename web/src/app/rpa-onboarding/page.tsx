@@ -48,9 +48,10 @@ const PLATFORM_SAID = new Set(['rpa_key_refused', 'rpa_unavailable', 'rpa_respon
  * system's line in the row says how far that has come, and each result is a
  * record in the drawer.
  *
- * The heading of the connection block carries the Firefox button, which opens the
- * built-in browser for casual use and closes it again. It has nothing to do
- * with the platform: it works whatever the connection is.
+ * The heading of the automation block, the first on the page, carries the
+ * Firefox button, which opens the built-in browser for casual use and closes it
+ * again. It has nothing to do with automation or the platform: it works
+ * whatever the switch and the connection are.
  */
 export default function RpaOnboardingPage() {
   const { t } = useI18n()
@@ -428,14 +429,14 @@ export default function RpaOnboardingPage() {
     <div className="flex max-w-[1120px] flex-col gap-5 p-5">
       <h1 className="sr-only">{t('RPA onboarding')}</h1>
       <section aria-labelledby="rpa-block-automation">
-        <BlockHead number={1} id="rpa-block-automation" title={t('Automation')} />
+        <BlockHead number={1} id="rpa-block-automation" title={t('Automation')}>
+          <FirefoxButton state={firefox} onPress={toggleFirefox} />
+        </BlockHead>
         <AutomationBlock automation={automation} onChange={setAutomation} passwordRef={passwordRef} />
       </section>
 
       <section aria-labelledby="rpa-block-connection">
-        <BlockHead number={2} id="rpa-block-connection" title={t('RPA platform connection')}>
-          <FirefoxButton state={firefox} onPress={toggleFirefox} />
-        </BlockHead>
+        <BlockHead number={2} id="rpa-block-connection" title={t('RPA platform connection')} />
         <ConnectionRow connection={connection} refreshing={refreshing} onRefresh={refresh} onSave={save} />
       </section>
 

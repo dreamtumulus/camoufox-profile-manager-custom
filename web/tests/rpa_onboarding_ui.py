@@ -1467,10 +1467,10 @@ class RpaOnboardingUI(DesktopUI):
 
     # --- the Firefox button --------------------------------------------------------
 
-    def test_the_firefox_button_is_at_the_right_of_the_connection_heading(self):
+    def test_the_firefox_button_is_at_the_right_of_the_automation_heading(self):
         self.open()
         expect(self.fx()).to_have_text("Firefox")
-        heading, panel = self.box(self.page.locator("#rpa-block-connection")), self.box(self.block())
+        heading, panel = self.box(self.page.locator("#rpa-block-automation")), self.box(self.automation_block())
         spot = self.box(self.fx())
         rightmost = self.box(self.page.get_by_test_id("rpa-auto-start"))
         self.assertAlmostEqual(spot["x"] + spot["width"], panel["x"] + panel["width"], delta=1)
@@ -1480,7 +1480,8 @@ class RpaOnboardingUI(DesktopUI):
         self.assertAlmostEqual(spot["x"] + spot["width"], rightmost["x"] + rightmost["width"], delta=1)
         self.assertAlmostEqual(spot["height"], rightmost["height"], delta=1)
         # Nothing is written beside the heading but the button, and nothing under the button.
-        expect(self.page.locator("#rpa-block-connection").locator("xpath=..")).to_have_text("2RPA platform connectionFirefox")
+        expect(self.page.locator("#rpa-block-automation").locator("xpath=..")).to_have_text("1AutomationFirefox")
+        expect(self.page.locator("#rpa-block-connection").locator("xpath=..")).to_have_text("2RPA platform connection")
         expect(self.fx()).to_have_attribute("title", "Open the built-in Firefox browser")
         expect(self.fx()).to_have_attribute("aria-pressed", "false")
         expect(self.page.get_by_test_id("rpa-firefox-dot")).to_have_count(0)
