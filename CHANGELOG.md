@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-03
+
+### Changed
+- An account of the account library shows the screen of its own machine again,
+  the one made for it when it was added, in place of the screen of the computer
+  it is opened on. Its graphics card still follows that computer. Its window is
+  no longer maximized: it keeps the size its machine was made with where that
+  fits, is otherwise made to fit both its own screen and the computer's display,
+  and opens in the middle. Accounts added before are opened this way as well.
+  Browser profiles are unchanged: they follow the computer and open maximized.
+- When an account is added on a Mac, a machine whose cores or screen that Mac's
+  graphics card cannot belong to is drawn again, up to 30 times an account: an
+  Intel card no longer sits beside the cores or the built-in panel of an
+  Apple-silicon machine, nor the other way round. An account for which no
+  machine fits is left waiting, as one whose machine could not be made already
+  was. Accounts added before keep the machine they have.
+
 ## [0.8.2] - 2026-12-03
 
 ### Added
@@ -1288,7 +1305,8 @@ First public release after a comprehensive revamp.
   Camoufox owns fingerprint generation for consistency.
 - Committed profile data, leaked proxy credentials, and duplicate/backup files.
 
-[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.6...v0.8.0
