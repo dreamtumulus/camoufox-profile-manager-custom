@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-04
+
 ### Added
 - Each onboarding's log is handed to the RPA platform once the onboarding is
   over, whatever came of it: an automatic row when the queue ends it, a press of
@@ -1317,7 +1319,8 @@ First public release after a comprehensive revamp.
   Camoufox owns fingerprint generation for consistency.
 - Committed profile data, leaked proxy credentials, and duplicate/backup files.
 
-[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.0...v0.8.1
