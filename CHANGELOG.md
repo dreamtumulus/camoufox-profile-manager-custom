@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-04
+
+### Changed
+
+- Dropdowns in the account library and RPA onboarding now show an arrow and open a menu as wide as the field. The RPA group picker fills its card, and the add-account form supports both selecting an existing group and typing a new name.
+- The RPA account table now shows a row number to the left of each email. Systems that cannot be selected have a gray checkbox and can still be expanded to view their settings.
+
 ## [0.8.4] - 2026-12-04
 
 ### Added
@@ -1319,7 +1326,8 @@ First public release after a comprehensive revamp.
   Camoufox owns fingerprint generation for consistency.
 - Committed profile data, leaked proxy credentials, and duplicate/backup files.
 
-[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.1...v0.8.2
