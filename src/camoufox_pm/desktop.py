@@ -113,6 +113,11 @@ def run_desktop(host: str = "127.0.0.1", port: int = 0, title: str = "赵露思 
             os.environ["CPM_HOST"] = host
             os.environ["CPM_PORT"] = str(actual_port)
             get_settings.cache_clear()
+            # This process holds the data folder's lock: an onboarding that is in
+            # the log's files and was never uploaded was cut short, and is sent now.
+            from camoufox_pm.core.rpa_onboarding import log_upload
+
+            log_upload.single_instance = True
             from camoufox_pm.main import app
 
             server = uvicorn.Server(

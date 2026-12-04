@@ -2567,3 +2567,126 @@ async def test_a_viewer_has_no_business_with_the_automation(
     ):
         response = await getattr(client, method)(f"{BASE}/{path}", **body)
         assert response.status_code == 403, f"{method} {path}"
+
+
+# --- the log of a press is uploaded once the press is over ----------------------------
+
+
+@pytest.fixture
+async def log_uploads(client, remote, tmp_path, monkeypatch):
+    """The uploads as the app starts them, with next to no wait after a run's end."""
+    from camoufox_pm.core.rpa_onboarding import log_upload, trail
+
+    monkeypatch.setattr(log_upload, "SETTLE_SECONDS", 0.01)
+    monkeypatch.setattr(log_upload, "single_instance", False)
+    trail.open_in(tmp_path / "trail")
+    await log_upload.start(dependencies.get_profile_manager(), tmp_path / "trail")
+    yield remote.client_logs
+    await log_upload.stop()
+    trail.close()
+    trail._runs.clear()
+
+
+async def uploaded(logs, count=1):
+    for _ in range(200):
+        if len(logs) >= count:
+            return list(logs.values())
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{len(logs)} logs were uploaded, not {count}")
+
+
+async def test_a_press_that_is_refused_is_over_at_once_and_its_log_uploaded(
+    client, remote, row_browser, fast, log_uploads
+):
+    await ready(client)
+    profile = await a_row(client)
+    set_automation_enabled(dependencies.get_storage_manager(), True)
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/open")
+    assert response.status_code == 409
+
+    (body,) = await uploaded(log_uploads)
+    assert (body["account"], body["trigger"]) == ("user17@example.com", "onboard")
+    assert (body["result"], body["reason"]) == ("stopped", "rpa_sso_password_missing")
+    assert [(line["step"], line["event"]) for line in body["lines"]] == [
+        ("press", "pressed"),
+        ("press", "refused"),
+    ]
+
+
+async def test_a_retry_that_is_refused_is_uploaded_too(
+    client, remote, row_browser, fast, log_uploads
+):
+    await ready(client)
+    profile = await a_row(client)
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
+    assert response.status_code == 409
+
+    (body,) = await uploaded(log_uploads)
+    assert (body["trigger"], body["result"]) == ("retry", "stopped")
+    assert body["reason"] == "rpa_retry_not_available"
+
+
+async def test_a_press_whose_browser_does_not_start_is_uploaded_with_why(
+    client, remote, row_browser, fast, log_uploads
+):
+    await ready(client)
+    profile = await a_row(client)
+    row_browser.fail = RuntimeError("no display")
+
+    response = await client.post(f"{BASE}/rows/{profile['id']}/open")
+    assert response.status_code == 500
+
+    (body,) = await uploaded(log_uploads)
+    assert (body["result"], body["reason"]) == ("stopped", "rpa_browser_failed")
+    # The system was chosen and never begun: it is listed without a result.
+    assert body["systems"] == [{"system": "iwz", "order_no": None, "result": None, "reason": None}]
+
+
+async def test_a_press_that_is_watched_is_uploaded_when_its_browser_closes(
+    client, remote, row_browser, fast, log_uploads
+):
+    await ready(client)
+    profile = await a_row(client)
+
+    assert (await open_row(client, profile)).status_code == 200
+    await shown(row_browser)
+    await asyncio.sleep(0.1)
+    # The browser is open and watched: the press is not over.
+    assert log_uploads == {}
+
+    row_browser.close()
+
+    (body,) = await uploaded(log_uploads)
+    events = [(line["step"], line["event"]) for line in body["lines"]]
+    assert events[0] == ("press", "pressed") and ("watch", "stopped") in events
+    assert (body["trigger"], body["result"]) == ("onboard", "stopped")
+    # Handed over with the saved key, and the key is nowhere in what was handed over.
+    ((_log_id, request),) = remote.client_log_requests
+    assert request.headers["x-api-key"] == KEY and KEY.encode() not in request.content
+
+
+async def test_a_refused_press_of_a_row_that_is_watched_does_not_end_the_run(
+    client, remote, row_browser, fast, log_uploads
+):
+    from camoufox_pm.core.rpa_onboarding import log_upload
+
+    await ready(client)
+    profile = await a_row(client)
+    assert (await open_row(client, profile)).status_code == 200
+    await shown(row_browser)
+
+    # Nothing failed, so there is nothing to retry: refused, while the browser is watched.
+    response = await client.post(f"{BASE}/rows/{profile['id']}/retry")
+    assert response.status_code == 409
+
+    # The press before it was replaced, and is uploaded; the refused one waits for the browser.
+    (first,) = await uploaded(log_uploads)
+    assert (first["trigger"], first["reason"]) == ("onboard", "pressed_again")
+    await asyncio.sleep(0.1)
+    assert len(log_uploads) == 1 and log_upload._settling == {}
+
+    row_browser.close()
+    _first, second = await uploaded(log_uploads, 2)
+    assert (second["trigger"], second["reason"]) == ("retry", "rpa_retry_not_available")

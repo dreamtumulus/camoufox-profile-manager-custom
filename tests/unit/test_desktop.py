@@ -12,11 +12,14 @@ import pytest
 
 from camoufox_pm import desktop
 from camoufox_pm.config import get_settings
+from camoufox_pm.core.rpa_onboarding import log_upload
 
 
 @pytest.fixture
 def desktop_runtime(monkeypatch, tmp_path):
     monkeypatch.setenv("CPM_DB_PATH", str(tmp_path / "profiles.db"))
+    # The desktop app says it has the data folder to itself; put back after each test.
+    monkeypatch.setattr(log_upload, "single_instance", False)
     monkeypatch.delenv("CPM_SECRET_KEY", raising=False)
     monkeypatch.delenv("CPM_PORT", raising=False)
     monkeypatch.delenv("CPM_HOST", raising=False)
@@ -70,6 +73,8 @@ def test_desktop_chooses_owned_free_port_and_stops_server(desktop_runtime):
     assert server.stopped
     assert server.sockets[0].fileno() == -1
     assert (runtime.directory / "secret.key").exists()
+    # It holds the data folder's lock, so an onboarding cut short may be sent from the files.
+    assert log_upload.single_instance is True
 
 
 def test_occupied_port_never_opens_unrelated_server(desktop_runtime):

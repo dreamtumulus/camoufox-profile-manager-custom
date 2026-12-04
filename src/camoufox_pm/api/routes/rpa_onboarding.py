@@ -79,7 +79,14 @@ from camoufox_pm.core.app_settings import (
 )
 from camoufox_pm.core.leases import ProfileLocked
 from camoufox_pm.core.onboarding import OnboardingError
-from camoufox_pm.core.rpa_onboarding import firefox, platform, scope, trail, watch
+from camoufox_pm.core.rpa_onboarding import (
+    firefox,
+    log_upload,
+    platform,
+    scope,
+    trail,
+    watch,
+)
 from camoufox_pm.core.rpa_onboarding.store import RpaStore
 from camoufox_pm.core.rpa_onboarding.targets import still_to_onboard, targets_for
 
@@ -569,9 +576,26 @@ async def _launch_row(profile_id: str) -> bool:
 async def open_row(profile_id: str):
     manager = get_profile_manager()
     account = _account(profile_id)
+    trail.begin(profile_id, account.name, account.email, "onboard")
+    try:
+        return await _open_row(manager, profile_id, account)
+    finally:
+        _press_over(manager, profile_id)
+
+
+def _press_over(manager, profile_id: str) -> None:
+    """A press that left the row's browser unwatched is over now, and its log is uploaded.
+
+    A press that is watched ends when the watching does. So does one that was
+    refused while an earlier press of the row is still watched.
+    """
+    if profile_id not in watch.of(manager).watches:
+        log_upload.finish(profile_id, "press_ended")
+
+
+async def _open_row(manager, profile_id: str, account) -> RowOpenData:
     # With automation on, the sign-in after Claude's SSO is done with the shared
     # Authentik password. Missing, it is said before any browser is opened.
-    trail.begin(profile_id, account.name, account.email, "onboard")
     automated = automation_enabled(manager.storage)
     sso_password = authentik_password(manager.storage) if automated else None
     trail.log(
@@ -674,6 +698,13 @@ async def retry_row(profile_id: str):
     manager = get_profile_manager()
     account = _account(profile_id)
     trail.begin(profile_id, account.name, account.email, "retry")
+    try:
+        return await _retry_row(manager, profile_id, account)
+    finally:
+        _press_over(manager, profile_id)
+
+
+async def _retry_row(manager, profile_id: str, account) -> RowOpenData:
     trail.log(profile_id, "press", "pressed")
     start = trail.started()
     with trail.acting(profile_id):

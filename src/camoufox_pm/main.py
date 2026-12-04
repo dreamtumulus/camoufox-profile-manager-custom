@@ -95,6 +95,12 @@ async def lifespan(app: FastAPI):
             from camoufox_pm.core.rpa_onboarding import trail as onboarding_trail
 
             onboarding_trail.open_in(Path(settings.db_path).parent)
+            # Each onboarding's log is handed to the RPA platform once it is over.
+            # Begun before the queue goes on, so that no run of this start is
+            # taken for one a forced quit cut short.
+            from camoufox_pm.core.rpa_onboarding import log_upload
+
+            await log_upload.start(profile_manager, Path(settings.db_path).parent)
             sync.set_sync_directory(
                 Path(settings.db_path).expanduser().resolve().parent / "sync-control"
             )
@@ -172,6 +178,11 @@ async def lifespan(app: FastAPI):
                 from camoufox_pm.core.onboarding_queue import of as onboarding_queue_of
 
                 await onboarding_queue_of(profile_manager).shutdown()
+                # After the two above, whose last lines belong to the runs: every
+                # run not packed yet is kept to be sent at the next start.
+                from camoufox_pm.core.rpa_onboarding import log_upload
+
+                await log_upload.stop()
                 # Stop renewal before releasing any of this instance's leases.
                 await profile_manager.browser_sessions.stop_heartbeat()
                 try:

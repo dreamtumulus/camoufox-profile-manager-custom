@@ -174,3 +174,104 @@ async def test_an_onboarding_leaves_its_whole_way_on_the_trail_and_no_credential
     assert remote.code_for(number) not in text
     assert KEY not in text
     assert all("?" not in line.get("url", "") for line in lines)
+
+
+# --- a run keeps its own lines, to be uploaded once it is over -----------------------
+
+
+def test_a_run_s_id_is_one_the_platform_takes(written):
+    run_id = trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+
+    # Sixteen characters at least, of letters and digits: it names the uploaded log.
+    assert len(run_id) == 16 and set(run_id) <= set("0123456789abcdef")
+
+
+def test_a_run_keeps_its_lines_as_the_file_has_them(written):
+    trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+    trail.log("p18", "press", "pressed", automation=True)
+    trail.log("p18", "apply_order", "got_order", system="iwz", order_no="IWZ-1", code="4/0Ab")
+    trail.log("p19", "press", "pressed")
+
+    run = trail.run_of("p18")
+    kept, dropped = run.take()
+
+    # Word for word what was written, so nothing that is kept from the file is in them.
+    in_file = written.path.read_text(encoding="utf-8").splitlines()
+    assert kept == in_file[:2] and dropped == 0
+    assert "4/0Ab" not in "".join(kept)
+    # A line for an account that no press began belongs to no run.
+    assert trail.run_of("p19") is None
+
+
+def test_a_run_that_was_taken_keeps_nothing_more(written):
+    trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+    trail.log("p18", "press", "pressed")
+    run = trail.run_of("p18")
+    assert trail.open_runs() == [run]
+
+    run.take()
+    trail.log("p18", "close", "browser_closed")
+
+    assert run.take() == ([], 0) and trail.open_runs() == []
+    # It is still written to the file.
+    assert len(written()) == 2
+
+
+def test_a_very_long_run_keeps_its_first_lines_and_its_last(written):
+    trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+    for n in range(trail.HEAD_LINES + trail.TAIL_LINES + 3):
+        trail.log("p18", "watch", "tick", n=n)
+
+    kept, dropped = trail.run_of("p18").take()
+
+    numbers = [json.loads(line)["n"] for line in kept]
+    assert dropped == 3 and len(kept) == trail.HEAD_LINES + trail.TAIL_LINES
+    assert numbers[: trail.HEAD_LINES] == list(range(trail.HEAD_LINES))
+    assert numbers[trail.HEAD_LINES] == trail.HEAD_LINES + 3 and numbers[-1] == 4502
+
+
+def test_nothing_is_kept_while_the_trail_is_not_written():
+    try:
+        trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+        trail.log("p18", "press", "pressed")
+
+        assert trail.run_of("p18").take() == ([], 0)
+    finally:
+        trail._runs.clear()
+
+
+def test_a_new_press_tells_of_the_run_it_replaces(written, monkeypatch):
+    replaced = []
+    monkeypatch.setattr(trail, "on_replaced", replaced.append)
+    first = trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+    before = trail.run_of("p18")
+
+    second = trail.begin("p18", "UK 18", "user18@example.com", "retry")
+
+    assert replaced == [before] and before.run_id == first != second
+    # A run whose lines were taken already is not told of again.
+    trail.run_of("p18").take()
+    trail.begin("p18", "UK 18", "user18@example.com", "retry")
+    assert replaced == [before]
+
+
+def test_a_press_goes_on_when_what_is_told_of_the_run_before_fails(written, monkeypatch):
+    def broken(_run):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(trail, "on_replaced", broken)
+    trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+
+    second = trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+
+    assert trail.run_of("p18").run_id == second
+
+
+@pytest.mark.parametrize("name", ["auth_link", "cookie", "authorization"])
+def test_what_the_platform_would_take_out_of_a_line_is_never_written(written, name):
+    trail.begin("p18", "UK 18", "user18@example.com", "onboard")
+
+    trail.log("p18", "apply_order", "got_link", **{name: "secret-value", "system": "iwz"})
+
+    (line,) = written()
+    assert name not in line and line["system"] == "iwz"

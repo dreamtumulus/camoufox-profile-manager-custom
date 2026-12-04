@@ -13,6 +13,10 @@ What is never written: an authorize link, an authorization code, an API key,
 a password, or the query or fragment of any address. An error is written by
 its type and the places in this app's code it went through, never by its
 message, which may quote any of those.
+
+A run also keeps its own lines, as they were written to the file, so that the
+whole run can be handed to the RPA platform once it is over (`log_upload`).
+A run that goes on for very long keeps its first lines and its last.
 """
 
 import contextvars
@@ -22,7 +26,8 @@ import logging.handlers
 import secrets
 import time
 import traceback
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -40,7 +45,21 @@ _handler: logging.Handler | None = None
 #: Fields that hold an address: written without the query, the fragment or a user.
 _ADDRESSES = ("url", "from_url", "to_url")
 #: Never written, whatever a caller passes.
-_SECRETS = ("link", "code", "code_state", "key", "api_key", "password", "token")
+_SECRETS = (
+    "link",
+    "auth_link",
+    "code",
+    "code_state",
+    "key",
+    "api_key",
+    "password",
+    "token",
+    "cookie",
+    "authorization",
+)
+#: How many of a run's lines are kept for its upload: the first, and the last.
+HEAD_LINES = 500
+TAIL_LINES = 4000
 
 
 @dataclass
@@ -55,9 +74,34 @@ class Run:
     round: int = 0
     #: A small number for each tab, by the page object's identity, in the order seen.
     tabs: dict[int, int] = field(default_factory=dict)
+    #: The run's lines as the file has them: the first, the last, and how many between were let go.
+    head: list[str] = field(default_factory=list)
+    tail: deque[str] = field(default_factory=lambda: deque(maxlen=TAIL_LINES))
+    dropped: int = 0
+    #: True once its lines were taken to be uploaded; what is written later is not kept.
+    taken: bool = False
+
+    def keep(self, text: str) -> None:
+        if self.taken:
+            return
+        if len(self.head) < HEAD_LINES:
+            self.head.append(text)
+            return
+        if len(self.tail) == TAIL_LINES:
+            self.dropped += 1
+        self.tail.append(text)
+
+    def take(self) -> tuple[list[str], int]:
+        """The lines kept and how many were let go between them. A run is taken once."""
+        self.taken = True
+        lines = [*self.head, *self.tail]
+        self.head, self.tail = [], deque(maxlen=TAIL_LINES)
+        return lines, self.dropped
 
 
 _runs: dict[str, Run] = {}
+#: Told of a run that a new press for the same account is about to replace.
+on_replaced: Callable[[Run], None] | None = None
 #: The profile whose onboarding the running code is doing, for code that is not told it.
 _acting: contextvars.ContextVar[str | None] = contextvars.ContextVar("rpa_trail", default=None)
 
@@ -90,9 +134,26 @@ def close() -> None:
 
 def begin(profile_id: str, name: str, email: str, trigger: str) -> str:
     """A press: a new run for this account. Returns its id."""
-    run = Run(secrets.token_hex(4), profile_id, name or "", email or "", trigger)
+    previous = _runs.get(profile_id)
+    if previous is not None and not previous.taken and on_replaced is not None:
+        try:
+            on_replaced(previous)
+        except Exception:  # noqa: BLE001 - what is done with the run before must not stop the press
+            pass
+    # Sixteen characters: the RPA platform takes the id as the name of the uploaded log.
+    run = Run(secrets.token_hex(8), profile_id, name or "", email or "", trigger)
     _runs[profile_id] = run
     return run.run_id
+
+
+def run_of(profile_id: str) -> Run | None:
+    """The account's run now: the one its newest press began."""
+    return _runs.get(profile_id)
+
+
+def open_runs() -> list[Run]:
+    """Every run whose lines have not been taken yet."""
+    return [run for run in _runs.values() if not run.taken]
 
 
 def next_round(profile_id: str) -> int:
@@ -188,12 +249,12 @@ def log(
             if key in _SECRETS or value is None:
                 continue
             line[key] = address(value) if key in _ADDRESSES else value
-        _log.log(
-            logging.getLevelName(level),
-            json.dumps(
-                {k: v for k, v in line.items() if v is not None}, ensure_ascii=False, default=str
-            ),
+        text = json.dumps(
+            {k: v for k, v in line.items() if v is not None}, ensure_ascii=False, default=str
         )
+        _log.log(logging.getLevelName(level), text)
+        if run is not None:
+            run.keep(text)
     except Exception:  # noqa: BLE001 - a line that cannot be written is left out
         pass
 

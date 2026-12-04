@@ -24,7 +24,7 @@ from loguru import logger
 
 from . import account_browser
 from .app_settings import authentik_password, automation_enabled, human_level
-from .rpa_onboarding import platform, trail
+from .rpa_onboarding import log_upload, platform, trail
 from .rpa_onboarding.store import RpaStore
 from .rpa_onboarding.targets import targets_for
 
@@ -543,6 +543,8 @@ class OnboardingQueue:
                     result=state,
                     reason=reason,
                 )
+                # The row's log is uploaded later, on its own: the next row does not wait for it.
+                log_upload.finish(row["profile_id"], "row_finished")
                 logger.info(
                     f"Auto onboarding row {row['position'] + 1} for {row['profile_id']}: {state}"
                 )

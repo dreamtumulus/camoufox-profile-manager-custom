@@ -42,7 +42,7 @@ from loguru import logger
 from ..app_settings import authentik_password, automation_enabled, human_level
 from ..human_input import human_click, human_for
 from ..onboarding import OnboardingError
-from . import platform, trail
+from . import log_upload, platform, trail
 from .scope import account_of
 from .store import RpaStore
 
@@ -502,7 +502,8 @@ class Onboarding:
             return current
         if current is not None:
             trail.log(profile_id, "watch", "browser_replaced")
-            self._drop(profile_id)
+            # The press goes on with the new browser: its run is not over.
+            self._drop(profile_id, run_goes_on=True)
         watching = Watch(
             profile_id,
             email,
@@ -609,7 +610,7 @@ class Onboarding:
             trail.error(watching.profile_id, "close", "browser_not_closed", exc, reason=reason)
         self._drop(watching.profile_id)
 
-    def _drop(self, profile_id: str, context: Any = None) -> None:
+    def _drop(self, profile_id: str, context: Any = None, *, run_goes_on: bool = False) -> None:
         watching = self.watches.get(profile_id)
         if watching is None or (context is not None and watching.context is not context):
             return
@@ -621,6 +622,11 @@ class Onboarding:
             browser_closed=context is not None,
             states={code: one.state for code, one in watching.progress.items()},
         )
+        # A press is over when its browser is no longer watched; its log is then
+        # uploaded. A queue row is over when the queue says so, with its result.
+        run = trail.run_of(profile_id)
+        if not run_goes_on and run is not None and run.trigger != "auto":
+            log_upload.finish(profile_id, "watch_stopped")
         # A round that closes the browser itself is not cancelled under its own feet.
         if watching.round is not None and watching.round is not asyncio.current_task():
             watching.round.cancel()

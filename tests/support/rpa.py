@@ -76,6 +76,13 @@ class Platform:
         self.committed = False
         # The bodies it was sent with a code, in order.
         self.code_requests: list[dict[str, Any]] = []
+        # The onboarding logs it was handed, by id; False for a platform that has no
+        # such route yet. Set `refuse_client_log` to (status, code, message) to refuse.
+        self.client_logs: dict[str, dict[str, Any]] = {}
+        self.takes_client_logs = True
+        self.refuse_client_log: tuple[int, str, str] | None = None
+        # Every upload as it came: the id, and the request itself for its headers.
+        self.client_log_requests: list[tuple[str, httpx.Request]] = []
 
     def add_system(
         self, code: str, name: str, schema: Any = None, session: str | None = "ready", **entry: Any
@@ -121,6 +128,8 @@ class Platform:
             )
         if request.method == "POST":
             return self.act(request, path)
+        if request.method == "PUT" and path.startswith("/api/client-logs/"):
+            return self.take_client_log(request, path.rsplit("/", 1)[1])
         if request.method != "GET":
             return httpx.Response(405, json={"detail": "Method Not Allowed"})
         if path == "/api/admin/api-keys":
@@ -210,6 +219,36 @@ class Platform:
                 },
             )
         return httpx.Response(404, json={"detail": "Not Found"})
+
+    def take_client_log(self, request: httpx.Request, log_id: str) -> httpx.Response:
+        """An onboarding's log handed over: kept the first time, refused as there the second."""
+        import json
+
+        self.client_log_requests.append((log_id, request))
+        if not self.takes_client_logs:
+            # As the platform answered before it had the route.
+            return httpx.Response(404, json={"detail": "Not Found"})
+        if "content-length" not in request.headers:
+            return refusal(413, "REQUEST_TOO_LARGE", "请求体过大")
+        if self.refuse_client_log is not None:
+            return refusal(*self.refuse_client_log)
+        if log_id in self.client_logs:
+            return refusal(409, "CLIENT_LOG_EXISTS", "这个编号已经有一份日志")
+        body = json.loads(request.content)
+        self.client_logs[log_id] = body
+        return httpx.Response(
+            201,
+            json={
+                "log_id": log_id,
+                "date": "20261204",
+                "received_at": "2026-12-04T09:00:00+08:00",
+                "uploaded_by": self.keys.get(request.headers.get(platform.KEY_HEADER), {}).get(
+                    "name"
+                ),
+                "lines": len(body["lines"]),
+                "size": len(request.content),
+            },
+        )
 
     def code_for(self, number: str) -> str:
         """The code the sign-in site would show for an order's link: it ends with the link's state."""

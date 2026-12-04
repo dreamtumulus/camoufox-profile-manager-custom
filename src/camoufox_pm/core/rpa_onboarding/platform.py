@@ -534,3 +534,34 @@ async def read_order(url: str, key: str, order_no: str) -> str:
     if not isinstance(status, str) or not status:
         raise _not_a_platform()
     return status
+
+
+async def put_client_log(url: str, key: str, log_id: str, body: bytes) -> tuple[int, str | None]:
+    """Hand one onboarding's log to the platform, under the id the run has here.
+
+    Returns the status and the platform's own error code; (0, None) when the
+    platform could not be reached or did not answer in time. Never raises and
+    writes nothing to the trail: an upload is not a step of an onboarding. The
+    body goes as bytes, so that the request says its length, which the platform
+    asks for.
+    """
+    try:
+        async with _client() as client:
+            response = await client.put(
+                f"{url}/api/client-logs/{quote(log_id, safe='')}",
+                content=body,
+                headers={
+                    KEY_HEADER: key,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+            )
+    except Exception:  # noqa: BLE001 - whatever stood in the way, the log is tried again later
+        return 0, None
+    try:
+        said = response.json()
+    except ValueError:
+        return response.status_code, None
+    error = said.get("error") if isinstance(said, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return response.status_code, code if isinstance(code, str) else None

@@ -141,6 +141,26 @@ def initialize_tables(connection: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS rpa_onboarding_queue_row_state "
         "ON rpa_onboarding_queue_row (run_id, state)"
     )
+    # The log of one onboarding, waiting to be handed to the platform (`log_upload`):
+    # "pending" with the request's body, then "uploaded" or "abandoned" with the
+    # body emptied. The row stays for as long as the run is in the trail's files,
+    # so that a start does not take a run already dealt with for one cut short.
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS rpa_onboarding_log_upload (
+            log_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            body TEXT,
+            created_at TIMESTAMP NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_try_at TIMESTAMP,
+            last_error TEXT,
+            finished_at TIMESTAMP
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS rpa_onboarding_log_upload_due "
+        "ON rpa_onboarding_log_upload (state, next_try_at)"
+    )
 
 
 _ORDERS = """

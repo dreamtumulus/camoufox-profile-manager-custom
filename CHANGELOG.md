@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Each onboarding's log is handed to the RPA platform once the onboarding is
+  over, whatever came of it: an automatic row when the queue ends it, a press of
+  Onboard or Retry when its browser closes or when it was refused. The log is
+  packed five seconds after the end, kept in the database and sent in the
+  background, so no onboarding waits for it; one that cannot be sent is tried
+  again after 1, 5 and 15 minutes and then every hour, for a week. An onboarding
+  cut short by a forced quit is sent from the log file the next time the desktop
+  app starts. A platform that does not have the route yet is asked again every
+  hour. Nothing is shown on any page. The id of a run in `rpa-onboarding.log` is
+  now 16 characters long; it is the id of the log on the platform.
+
 ## [0.8.3] - 2026-12-03
 
 ### Changed
