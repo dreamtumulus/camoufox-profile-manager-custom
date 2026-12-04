@@ -27,6 +27,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from select_field import choose_group, choose_option, expect_options
 from playwright.sync_api import expect
 from stage_one_ui import DesktopUI
 
@@ -337,7 +338,7 @@ class RpaOnboardingUI(DesktopUI):
         return self.page.get_by_test_id(f"rpa-system-{code}")
 
     def toggle(self, code):
-        return self.system(code).locator("button[aria-expanded]")
+        return self.system(code).locator("button[aria-controls^='rpa-system-body-']")
 
     def pick(self, code):
         return self.system(code).get_by_role("checkbox")
@@ -388,7 +389,7 @@ class RpaOnboardingUI(DesktopUI):
     def choose(self, group):
         """Choose a group, and wait for the server's answer to it."""
         with self.page.expect_response(lambda response: response.url.endswith(SCOPE) and response.request.method == "PUT"):
-            self.group().select_option(group)
+            choose_group(self.group(), group)
 
     def asked(self, method=None):
         return [call[:2] for call in self.requests if method is None or call[0] == method]
@@ -446,8 +447,8 @@ class RpaOnboardingUI(DesktopUI):
         self.open()
         block = self.automation_block()
         expect(self.switch()).to_have_attribute("aria-checked", "true")
-        expect(self.level()).to_have_value("realistic")
-        expect(self.level().locator("option")).to_have_text(["Off (fastest, least human-like)", "Basic", "Realistic"])
+        expect(self.level()).to_have_text("Realistic")
+        expect_options(self.level(), ["Off (fastest, least human-like)", "Basic", "Realistic"])
         expect(self.password()).to_have_attribute("placeholder", "Saved; enter a new one to replace it")
         expect(self.password()).to_have_value("")
         expect(block.get_by_role("button", name="Save password")).to_be_disabled()
@@ -512,15 +513,15 @@ class RpaOnboardingUI(DesktopUI):
 
     def test_the_human_level_is_saved_as_it_is_chosen(self):
         self.open()
-        expect(self.level()).to_have_value("basic")
-        self.level().select_option("realistic")
+        expect(self.level()).to_have_text("Basic")
+        choose_option(self.level(), "Realistic")
         expect(self.page.get_by_role("status").filter(has_text="Human level saved")).to_be_visible()
-        expect(self.level()).to_have_value("realistic")
+        expect(self.level()).to_have_text("Realistic")
         self.assertEqual(self.automation_saved(f"{AUTOMATION}/human-level"), [{"level": "realistic"}])
         self.automation_fails = True
-        self.level().select_option("off")
+        choose_option(self.level(), "Off (fastest, least human-like)")
         expect(self.page.get_by_role("status").filter(has_text="Could not save the human level")).to_be_visible()
-        expect(self.level()).to_have_value("realistic")
+        expect(self.level()).to_have_text("Realistic")
 
     def test_the_password_is_saved_on_its_button_and_never_shown(self):
         self.automation["password_saved"] = False
@@ -631,8 +632,8 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.switch()).to_be_enabled()
         self.switch().click()
         expect(self.switch()).to_have_attribute("aria-checked", "true")
-        self.level().select_option("off")
-        expect(self.level()).to_have_value("off")
+        choose_option(self.level(), "Off (fastest, least human-like)")
+        expect(self.level()).to_have_text("Off (fastest, least human-like)")
         self.password().fill("shared")
         self.automation_block().get_by_role("button", name="Save password").click()
         expect(self.page.get_by_role("status").filter(has_text="Authentik password saved")).to_be_visible()
@@ -887,6 +888,9 @@ class RpaOnboardingUI(DesktopUI):
         expect(state).to_have_text("Not open on the platform")
         expect(state).to_have_class(re.compile("text-danger"))
         expect(self.pick("iwz")).to_be_disabled()
+        expect(self.pick("iwz")).to_have_css("appearance", "none")
+        expect(self.pick("iwz")).to_have_css("background-color", "rgb(55, 57, 62)")
+        expect(self.pick("iwz")).to_have_css("border-top-color", "rgb(86, 89, 95)")
         # Its tick is kept by the server, but it does not count while the platform has it closed.
         expect(self.pick("iwz")).not_to_be_checked()
         expect(self.page.get_by_test_id("rpa-counts")).to_have_text("Accounts in scope 4Systems to onboard to now 0")
@@ -902,6 +906,7 @@ class RpaOnboardingUI(DesktopUI):
         self.refresh()
         expect(state).to_have_count(0)
         expect(self.pick("iwz")).to_be_checked()
+        expect(self.pick("iwz")).not_to_have_css("appearance", "none")
         self.assertEqual(self.asked("PUT"), [], "the tick came back by itself")
 
     def test_a_system_the_platform_adds_appears_on_refresh_and_is_not_ticked(self):
@@ -1032,8 +1037,12 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.row("018").locator("[data-system]")).to_have_count(1)
 
     def test_two_parameters_share_the_row_between_them(self):
-        choices = [{"value": "worker-06", "label": "worker-06"}]
-        groups = [{"value": "any", "label": "Any group", "node": "worker-06"}]
+        long_name = "worker-07 | " + "a very long node name " * 12
+        choices = [{"value": "worker-06", "label": "worker-06"}, {"value": "worker-07", "label": long_name.strip()}]
+        groups = [
+            {"value": "any", "label": "Any group", "node": "worker-06"},
+            {"value": "other", "label": "Other group", "node": "worker-07"},
+        ]
         self.systems = [system("oneday", "1DayAPI", params=[
             param("node", "Node", "select", required=True, options=choices),
             param("group", "Group", "select", options=groups),
@@ -1042,25 +1051,33 @@ class RpaOnboardingUI(DesktopUI):
         self.open()
         # The only system is the first one, and the first one's panel is open.
         body = self.system("oneday").get_by_test_id("rpa-system-body")
-        expect(body.locator("select")).to_have_count(2)
+        expect(body.get_by_role("combobox")).to_have_count(2)
         node, group = self.box(body.get_by_label("Node")), self.box(body.get_by_label("Group"))
         whole = self.box(body)
         self.assertAlmostEqual(node["y"], group["y"], delta=1)
         # No empty third column to the right of the second field.
         self.assertGreater(group["x"] + group["width"], whole["x"] + whole["width"] - 24)
         self.assertAlmostEqual(node["width"], group["width"], delta=2)
+        node_field, group_field = body.get_by_label("Node"), body.get_by_label("Group")
+        expect_options(node_field, ["Choose…", "worker-06", long_name.strip()])
+        choose_option(node_field, long_name.strip())
+        expect(group_field).to_have_text("Other group")
+        expect_options(group_field, ["Choose…", "Other group"])
+        self.assertAlmostEqual(self.box(node_field)["width"], node["width"], delta=1)
+        self.assertEqual(self.values["oneday"], {"node": "worker-07", "group": "other"})
 
     def test_a_systems_own_parameters_are_filled_in_and_kept(self):
         self.open()
         self.toggle("oneday").click()
         body = self.system("oneday").get_by_test_id("rpa-system-body")
-        expect(body.locator("select, input")).to_have_count(3)
+        for role in ("combobox", "spinbutton", "textbox"):
+            expect(body.get_by_role(role)).to_have_count(1)
         # The labels and the hint are the platform's own words.
         expect(body).to_contain_text("Leave empty for the platform default.")
         expect(self.system("oneday").get_by_test_id("rpa-system-lacking")).to_have_text("1 parameters not filled in")
         # A choice is saved as it is made.
         with self.page.expect_response("**/rpa-onboarding/systems/oneday/params"):
-            body.get_by_label("Exit node").select_option("worker-02")
+            choose_option(body.get_by_label("Exit node"), "worker-02")
         expect(self.system("oneday").get_by_test_id("rpa-system-lacking")).to_have_count(0)
         self.assertEqual(self.values, {"oneday": {"node": "worker-02"}})
         # A typed value is saved when its field is left, not on every key.
@@ -1075,10 +1092,10 @@ class RpaOnboardingUI(DesktopUI):
         self.assertEqual(len(self.asked("PUT")), 3)
 
         self.toggle("iwz").click()
-        expect(self.system("iwz").locator("select, input:not([type=checkbox])")).to_have_count(0)
+        expect(self.system("iwz").locator("[role=combobox], input:visible:not([type=checkbox])")).to_have_count(0)
         self.choose("英国住宅3")
         self.toggle("oneday").click()
-        expect(body.get_by_label("Exit node")).to_have_value("worker-02")
+        expect(body.get_by_label("Exit node")).to_have_text("worker-02")
         expect(body.get_by_label("Concurrency limit")).to_have_value("3")
         expect(body.get_by_label("Notes")).to_have_value("first batch")
 
@@ -1088,27 +1105,34 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.system("oneday").get_by_test_id("rpa-system-lacking")).to_have_count(0)
         self.toggle("oneday").click()
         body = self.system("oneday").get_by_test_id("rpa-system-body")
-        expect(body.get_by_label("Exit node")).to_have_value("worker-01")
+        expect(body.get_by_label("Exit node")).to_have_text("worker-01")
         expect(body.get_by_label("Notes")).to_have_value("kept")
 
     def test_parameters_that_could_not_be_saved_are_said(self):
         self.open()
         self.toggle("oneday").click()
         self.saving_fails = True
-        self.system("oneday").get_by_label("Exit node").select_option("worker-01")
+        choose_option(self.system("oneday").get_by_label("Exit node"), "worker-01")
         expect(self.page.get_by_role("status").filter(has_text="The parameters were not saved")).to_be_visible()
 
     # --- the scope and its table ---------------------------------------------------
 
-    def test_one_scope_for_every_system_as_wide_as_its_table(self):
+    def test_the_scope_field_and_menu_fill_the_card_content_width(self):
         self.open()
         scope = self.page.get_by_test_id("rpa-scope")
-        expect(scope.locator("select")).to_have_count(1)
-        expect(self.page.locator("[data-testid^=rpa-system-] select")).to_have_count(0)
+        expect(scope.get_by_role("combobox", name="Group", exact=True)).to_have_count(1)
+        expect(self.page.locator("[data-testid^=rpa-system-] [role=combobox]")).to_have_count(0)
         select, table = self.box(self.page.get_by_test_id("rpa-group")), self.box(self.page.get_by_test_id("rpa-rows"))
         self.assertAlmostEqual(select["x"], table["x"], delta=1)
         self.assertAlmostEqual(select["width"], table["width"], delta=1)
-        expect(self.page.get_by_test_id("rpa-group").locator("option")).to_have_text(["德国住宅9 · 4 accounts", "英国住宅3 · 2 accounts"])
+        self.assertGreater(select["width"], 320)
+        expect_options(self.group(), ["德国住宅9 · 4 accounts", "英国住宅3 · 2 accounts"])
+        self.page.set_viewport_size({"width": 560, "height": 800})
+        field = self.box(self.group())
+        card = self.box(scope)
+        self.assertAlmostEqual(field["x"] - card["x"], card["x"] + card["width"] - field["x"] - field["width"], delta=1)
+        self.assertGreater(field["width"], card["width"] - 40)
+        expect_options(self.group(), ["德国住宅9 · 4 accounts", "英国住宅3 · 2 accounts"])
         # The records button, then the auto-onboarding button on its right.
         expect(self.page.locator("#rpa-block-scope").locator("xpath=..")).to_have_text(
             "4Configuration scopeView onboarding recordsAuto onboarding"
@@ -1119,18 +1143,19 @@ class RpaOnboardingUI(DesktopUI):
         self.choose("英国住宅3")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
         expect(self.row("032")).to_be_visible()
+        expect(self.page.locator("[data-testid=rpa-rows] tbody td:first-child")).to_have_text(["1", "2"])
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 1 to onboard · 1 onboarded")
         expect(self.system("oneday").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 2 to onboard · 0 onboarded")
         self.assertEqual(self.open_systems(), ["iwz"])
 
     def test_the_chosen_group_is_kept_by_the_server_and_is_there_when_the_page_is_opened_again(self):
         self.open()
-        expect(self.group()).to_have_value("德国住宅9")
+        expect(self.group()).to_have_text("德国住宅9 · 4 accounts")
         self.choose("英国住宅3")
         self.assertEqual([(call[1], json.loads(call[2])) for call in self.requests if call[0] == "PUT"], [(SCOPE, {"group": "英国住宅3"})])
         self.assertEqual(self.scope, "英国住宅3")
         self.open()
-        expect(self.group()).to_have_value("英国住宅3")
+        expect(self.group()).to_have_text("英国住宅3 · 2 accounts")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(2)
         expect(self.row("031")).to_be_visible()
 
@@ -1138,9 +1163,9 @@ class RpaOnboardingUI(DesktopUI):
         self.open()
         held = []
         self.page.route(f"**/api/v1{SCOPE}", lambda route: held.append(route) if route.request.method == "PUT" else route.fallback())
-        self.group().select_option("英国住宅3")
+        choose_group(self.group(), "英国住宅3")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_text(["Loading…"])
-        expect(self.group()).to_have_value("英国住宅3")
+        expect(self.group()).to_have_text("英国住宅3 · 2 accounts")
         self.page.unroute(f"**/api/v1{SCOPE}")
         self.scope = "英国住宅3"
         held[0].fulfill(json=self.scope_data())
@@ -1151,7 +1176,7 @@ class RpaOnboardingUI(DesktopUI):
         self.choosing_fails = True
         self.choose("英国住宅3")
         expect(self.page.get_by_role("status").filter(has_text="The group was not chosen")).to_be_visible()
-        expect(self.group()).to_have_value("德国住宅9")
+        expect(self.group()).to_have_text("德国住宅9 · 4 accounts")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(4)
 
     def test_a_group_emptied_meanwhile_is_said_and_no_longer_offered(self):
@@ -1159,22 +1184,22 @@ class RpaOnboardingUI(DesktopUI):
         self.rows["英国住宅3"] = []
         self.choose("英国住宅3")
         expect(self.page.get_by_role("status").filter(has_text="The group was not chosen")).to_be_visible()
-        expect(self.group().locator("option")).to_have_text(["德国住宅9 · 4 accounts"])
-        expect(self.group()).to_have_value("德国住宅9")
+        expect_options(self.group(), ["德国住宅9 · 4 accounts"])
+        expect(self.group()).to_have_text("德国住宅9 · 4 accounts")
         expect(self.row("018")).to_be_visible()
 
     def test_with_no_account_in_the_library_the_scope_says_so(self):
         self.rows = {}
         self.open()
         expect(self.group()).to_be_disabled()
-        expect(self.group().locator("option")).to_have_text(["No accounts in the account library"])
+        expect(self.group()).to_have_text("No accounts in the account library")
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_text(["The account library has no accounts yet."])
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: no accounts")
 
     def test_nothing_is_written_under_the_group(self):
         # The line that said only profiles in a group with an address are listed is gone: every account has both.
         self.open()
-        expect(self.page.get_by_test_id("rpa-scope").locator("label")).to_have_text(re.compile(r"^Group德国住宅9 · 4 accounts英国住宅3 · 2 accounts$"))
+        expect(self.page.get_by_test_id("rpa-scope").get_by_text("Group", exact=True)).to_have_count(0)
 
     def test_accounts_changed_since_are_read_again_on_refresh(self):
         self.open()
@@ -1182,7 +1207,7 @@ class RpaOnboardingUI(DesktopUI):
         self.rows["德国住宅9"][1]["onboarded"] = ["iwz", "oneday"]
         self.refresh()
         expect(self.page.locator("[data-testid=rpa-rows] tbody tr")).to_have_count(5)
-        expect(self.group().locator("option").first).to_have_text("德国住宅9 · 5 accounts")
+        expect(self.group()).to_have_text("德国住宅9 · 5 accounts")
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("Chosen scope: 4 to onboard · 1 onboarded")
 
     def test_a_scope_that_cannot_be_read_is_said_and_can_be_retried(self):
@@ -1193,11 +1218,13 @@ class RpaOnboardingUI(DesktopUI):
         self.page.get_by_role("button", name="Retry").click()
         expect(self.row("018")).to_be_visible()
 
-    def test_the_table_has_four_columns_and_each_row_says_where_it_stands(self):
+    def test_the_table_numbers_rows_in_display_order_before_the_email(self):
         self.open()
-        expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["Email", "Own exit", "Onboarding by system", "Actions"])
+        table = self.page.get_by_test_id("rpa-rows")
+        expect(table.locator("thead th")).to_have_text(["No.", "Email", "Own exit", "Onboarding by system", "Actions"])
+        expect(table.locator("tbody td:first-child")).to_have_text(["1", "2", "3", "4"])
         # An account is its address alone: no name stands over it.
-        expect(self.row("019").locator("td").first).to_have_text("mia.keller@example.test")
+        expect(self.row("019").locator("td").nth(1)).to_have_text("mia.keller@example.test")
         expect(self.row("019").get_by_test_id("rpa-exit")).to_have_text("203.0.113.19proxy assigned by the platform")
         expect(self.row("019").locator("[data-system=iwz]")).to_have_text("ClaudeGatewayAlready onboarded")
         expect(self.row("018").locator("[data-system=iwz]")).to_have_text("ClaudeGatewayNot onboarded yet")
@@ -1225,7 +1252,6 @@ class RpaOnboardingUI(DesktopUI):
     def test_the_action_column_is_one_button_a_row_at_the_right_edge(self):
         self.open()
         table = self.box(self.page.get_by_test_id("rpa-rows"))
-        select = self.box(self.page.get_by_test_id("rpa-group"))
         heading = self.box(self.page.locator("[data-testid=rpa-rows] thead th").last.locator("span"))
         widths = set()
         for profile in ["019", "018", "017", "016"]:
@@ -1233,7 +1259,6 @@ class RpaOnboardingUI(DesktopUI):
             # Nothing under the button: why it is disabled is only its tooltip.
             expect(cell).to_have_text("Onboard")
             self.assertAlmostEqual(button["x"] + button["width"], table["x"] + table["width"], delta=1)
-            self.assertAlmostEqual(button["x"] + button["width"], select["x"] + select["width"], delta=1)
             self.assertAlmostEqual(button["y"] + button["height"] / 2, line["y"] + line["height"] / 2, delta=1)
             self.assertAlmostEqual(heading["x"] + heading["width"] / 2, button["x"] + button["width"] / 2, delta=1)
             widths.add(round(button["width"]))
@@ -1254,7 +1279,7 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.page.get_by_test_id("rpa-rows")).not_to_contain_text("Fill in the parameters")
 
         self.toggle("oneday").click()
-        self.system("oneday").get_by_label("Exit node").select_option("worker-01")
+        choose_option(self.system("oneday").get_by_label("Exit node"), "worker-01")
         expect(self.onboard("017")).to_have_attribute("title", "Will onboard to: ClaudeGateway, 1DayAPI")
         expect(self.onboard("019")).to_have_attribute("title", "Will onboard to: 1DayAPI")
 
@@ -1459,7 +1484,7 @@ class RpaOnboardingUI(DesktopUI):
         self.open()
         self.pick("oneday").check()
         self.toggle("oneday").click()
-        self.system("oneday").get_by_label("Exit node").select_option("worker-01")
+        choose_option(self.system("oneday").get_by_label("Exit node"), "worker-01")
         self.progress = {"sample-018": {"iwz": at("opened"), "oneday": at("fetching")}}
         self.refresh()
         expect(self.state_of("018", "iwz")).to_have_text("Authorize link opened")
@@ -1779,6 +1804,8 @@ class RpaOnboardingUI(DesktopUI):
             button = self.box(self.onboard("018"))
             table = self.box(self.page.get_by_test_id("rpa-rows"))
             self.assertAlmostEqual(button["x"] + button["width"], table["x"] + table["width"], delta=1)
+            email = self.row("018").get_by_test_id("rpa-email")
+            self.assertTrue(email.evaluate("cell => cell.clientWidth > 0 && cell.scrollWidth <= cell.clientWidth"), width)
             # The exit column gives way on a narrow window.
             self.assertEqual(self.row("018").get_by_test_id("rpa-exit").is_visible(), width >= 640)
             self.page.get_by_role("button", name="View onboarding records").click()
@@ -1800,8 +1827,8 @@ class RpaOnboardingUI(DesktopUI):
         expect(self.automation_block().get_by_role("button", name="保存密码")).to_be_visible()
         expect(self.system("iwz").get_by_test_id("rpa-system-state")).to_have_count(0)
         expect(self.system("iwz").get_by_test_id("rpa-system-counts")).to_have_text("所选范围：待上号 3 · 已上号 1")
-        expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["邮箱", "原出口", "各系统的上号情况", "操作"])
-        expect(self.group().locator("option")).to_have_text(["德国住宅9 · 4 个账号", "英国住宅3 · 2 个账号"])
+        expect(self.page.locator("[data-testid=rpa-rows] thead th")).to_have_text(["序号", "邮箱", "原出口", "各系统的上号情况", "操作"])
+        expect_options(self.group(), ["德国住宅9 · 4 个账号", "英国住宅3 · 2 个账号"])
         expect(self.page.get_by_test_id("rpa-counts")).to_contain_text("账号 4")
         expect(self.row("016").get_by_test_id("rpa-exit")).to_contain_text("代理不通")
         expect(self.row("019").get_by_test_id("rpa-exit")).to_contain_text("接入代理由平台分配")

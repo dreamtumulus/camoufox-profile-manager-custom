@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
+from select_field import choose_language
 from stage_one_ui import DesktopUI
 
 
@@ -135,7 +136,7 @@ class ProxyBatchUI(DesktopUI):
         self.library *= 21
         self.library = [{**item, "id": f"item-{i}", "name": f"Proxy {i}"} for i, item in enumerate(self.library, 1)]
         self.open_library()
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         self.page.get_by_role("button", name="批量检测", exact=True).click()
         dialog = self.page.get_by_role("dialog", name="批量检测代理", exact=True)
         expect(dialog.get_by_role("alert")).to_contain_text("每批请选择 1 至 100 个代理")
@@ -144,7 +145,7 @@ class ProxyBatchUI(DesktopUI):
 
     def test_proxy_batch_chinese_results(self):
         self.open_library()
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         self.page.get_by_role("button", name="批量检测", exact=True).click()
         dialog = self.page.get_by_role("dialog", name="批量检测代理", exact=True)
         dialog.get_by_role("button", name="开始检测", exact=True).click()

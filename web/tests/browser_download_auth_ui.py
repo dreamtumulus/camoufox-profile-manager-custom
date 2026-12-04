@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
+from select_field import choose_language
 from stage_one_ui import DesktopUI
 
 RATE_LIMIT = "GitHub's download request limit was reached. Wait and retry, or use a GitHub token below."
@@ -39,7 +40,7 @@ class BrowserDownloadAuthUI(DesktopUI):
 
         self.page.goto(self.origin + "/settings/")
         if locale != "en":
-            self.page.get_by_label("Language", exact=True).select_option(locale)
+            choose_language(self.page.get_by_label("Language", exact=True), locale)
         self.page.get_by_role("button", name=tr("Install browser"), exact=True).click()
         expect(self.page.get_by_role("alert").filter(has_text=tr(RATE_LIMIT))).to_be_visible()
         self.page.get_by_text(tr("GitHub download authentication (optional)"), exact=True).click()

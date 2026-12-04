@@ -13,6 +13,7 @@ from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from select_field import choose_language
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -361,7 +362,7 @@ class DesktopUI(unittest.TestCase):
 
     def test_verified_update_status_is_localized(self):
         self.open_update_recovery(state="staged", can_apply=True, transaction_id="verified-transaction")
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         expect(self.page.get_by_role("heading", name="已验证更新与回滚", exact=True)).to_be_visible()
         expect(self.page.get_by_text("已验证更新已准备就绪，可以安装。", exact=True)).to_be_visible()
         self.page.get_by_role("button", name="重启并安装更新", exact=True).click()
@@ -476,11 +477,11 @@ class DesktopUI(unittest.TestCase):
         for address, title in [("/settings/", "设置"), ("/groups/", "分组"), ("/schedules/", "定时任务"), ("/trash/", "回收站"), ("/", "浏览器配置")]:
             self.page.goto(f"{self.origin}{address}")
             expect(self.page.get_by_role("heading", name=title, exact=True)).to_be_visible()
-        self.page.get_by_label("界面语言", exact=True).select_option("en")
+        choose_language(self.page.get_by_label("界面语言", exact=True), "en")
         self.page.reload()
         expect(self.page.get_by_role("heading", name="Profiles", exact=True)).to_be_visible()
         expect(self.page.locator("html")).to_have_attribute("lang", "en")
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         self.page.reload()
         expect(self.page.get_by_role("heading", name="浏览器配置", exact=True)).to_be_visible()
         self.assertEqual(errors, [])
@@ -490,15 +491,15 @@ class DesktopUI(unittest.TestCase):
         other = self.context.new_page()
         other.route("**/api/v1/**", self.route)
         other.goto(self.origin)
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         expect(other.get_by_role("heading", name="浏览器配置", exact=True)).to_be_visible()
-        other.get_by_label("界面语言", exact=True).select_option("en")
+        choose_language(other.get_by_label("界面语言", exact=True), "en")
         expect(self.page.get_by_role("heading", name="Profiles", exact=True)).to_be_visible()
 
     def test_language_selector_is_available_before_login(self):
         self.auth_required = True
         self.page.goto(self.origin)
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         expect(self.page.get_by_role("heading", name="登录", exact=True)).to_be_visible()
         expect(self.page.get_by_label("用户名", exact=True)).to_be_visible()
         expect(self.page.get_by_label("密码", exact=True)).to_be_visible()
@@ -508,7 +509,7 @@ class DesktopUI(unittest.TestCase):
     def test_language_switch_works_when_local_storage_is_unavailable(self):
         self.page.add_init_script("Object.defineProperty(window, 'localStorage', {get() { throw new Error('Storage disabled') }})")
         self.page.goto(self.origin)
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         expect(self.page.get_by_role("heading", name="浏览器配置", exact=True)).to_be_visible()
         # Another page reached from the menu is still in the language that was chosen.
         self.page.get_by_role("link", name="账号库", exact=True).click()
@@ -690,7 +691,7 @@ class DesktopUI(unittest.TestCase):
 
     def test_proxy_library_simplified_chinese_and_socks_support_copy(self):
         self.open_proxy_library()
-        self.page.get_by_label("Language", exact=True).select_option("zh-CN")
+        choose_language(self.page.get_by_label("Language", exact=True), "zh-CN")
         expect(self.page.get_by_role("heading", name="代理库", exact=True)).to_be_visible()
         self.page.get_by_role("button", name="新建代理", exact=True).click()
         self.page.get_by_label("类型", exact=True).select_option("socks5")

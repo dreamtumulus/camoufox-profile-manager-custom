@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useI18n } from '@/components/i18n-provider'
+import { EditableSelect, SelectField } from '@/components/select-field'
 import {
   DEFAULT_OPTIONS,
   MAX_LINES,
@@ -63,7 +64,6 @@ function failure(error: unknown, t: Translator): string {
  */
 export function AddForm({ accounts, initialGroup, onCancel, onDone }: Props) {
   const { t } = useI18n()
-  const listId = useId()
   const [group, setGroup] = useState(initialGroup)
   const [emailsText, setEmailsText] = useState('')
   const [proxiesText, setProxiesText] = useState('')
@@ -102,6 +102,7 @@ export function AddForm({ accounts, initialGroup, onCancel, onDone }: Props) {
   }, [submission, moving, t])
 
   const stage = !submission ? 'edit' : submission.stage === 'checking' || submission.stage === 'checked' ? 'check' : 'done'
+  const locked = stage !== 'edit' || sending
   const name = group.trim()
   const own = groupProxyOrders(accounts, name).length
   const emailCount = nonEmptyLines(emailsText).length
@@ -180,22 +181,18 @@ export function AddForm({ accounts, initialGroup, onCancel, onDone }: Props) {
       </header>
 
       <div className="px-5 pb-8 pt-4" data-testid="accounts-add-form" data-stage={stage}>
-        <fieldset disabled={stage !== 'edit' || sending} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 disabled:opacity-60" data-testid="accounts-inputs">
+        <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 disabled:opacity-60" data-testid="accounts-inputs">
           <div>
             <label className="field-label" htmlFor="al-group">{t('Group')}</label>
-            <input
+            <EditableSelect
               id="al-group"
-              className="field"
-              list={listId}
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus
               value={group}
-              onChange={event => changeGroup(event.target.value)}
+              options={groupNames(accounts)}
+              toggleLabel={t('Show groups')}
+              emptyLabel={group.trim() ? t('No matches') : t('No groups yet')}
+              disabled={locked}
+              onChange={changeGroup}
             />
-            <datalist id={listId}>
-              {groupNames(accounts).map(item => <option key={item} value={item} />)}
-            </datalist>
           </div>
 
           <div>
@@ -230,18 +227,24 @@ export function AddForm({ accounts, initialGroup, onCancel, onDone }: Props) {
           </div>
 
           <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-            <div>
-              <label className="field-label" htmlFor="al-os">{t('OS')}</label>
-              <select id="al-os" className="field" value={options.os} onChange={event => changeOption('os', event.target.value as AddOptions['os'])}>
-                {OS_NAMES.map(os => <option key={os} value={os}>{OS_LABELS[os]}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="field-label" htmlFor="al-source">{t('Fingerprint source')}</label>
-              <select id="al-source" className="field" value={options.source} onChange={event => changeOption('source', event.target.value as AddOptions['source'])}>
-                {SOURCES.map(source => <option key={source} value={source}>{t(SOURCE_LABELS[source])}</option>)}
-              </select>
-            </div>
+            <SelectField
+              id="al-os"
+              label={t('OS')}
+              labelClassName="field-label"
+              value={options.os}
+              options={OS_NAMES.map(os => ({ value: os, label: OS_LABELS[os] }))}
+              onChange={value => changeOption('os', value)}
+              disabled={locked}
+            />
+            <SelectField
+              id="al-source"
+              label={t('Fingerprint source')}
+              labelClassName="field-label"
+              value={options.source}
+              options={SOURCES.map(source => ({ value: source, label: t(SOURCE_LABELS[source]) }))}
+              onChange={value => changeOption('source', value)}
+              disabled={locked}
+            />
             <div>
               <label className="field-label" htmlFor="al-languages">{t('Accept languages')}</label>
               <input id="al-languages" className="field" spellCheck={false} value={options.languages} onChange={event => changeOption('languages', event.target.value)} />
@@ -250,12 +253,15 @@ export function AddForm({ accounts, initialGroup, onCancel, onDone }: Props) {
               <label className="field-label" htmlFor="al-timezone">{t('Timezone')}</label>
               <input id="al-timezone" className="field" spellCheck={false} placeholder={t('Follows the proxy')} value={options.timezone} onChange={event => changeOption('timezone', event.target.value)} />
             </div>
-            <div>
-              <label className="field-label" htmlFor="al-webrtc">WebRTC</label>
-              <select id="al-webrtc" className="field" value={options.webrtc} onChange={event => changeOption('webrtc', event.target.value as AddOptions['webrtc'])}>
-                {WEBRTC_MODES.map(mode => <option key={mode} value={mode}>{t(WEBRTC_LABELS[mode])}</option>)}
-              </select>
-            </div>
+            <SelectField
+              id="al-webrtc"
+              label="WebRTC"
+              labelClassName="field-label"
+              value={options.webrtc}
+              options={WEBRTC_MODES.map(mode => ({ value: mode, label: t(WEBRTC_LABELS[mode]) }))}
+              onChange={value => changeOption('webrtc', value)}
+              disabled={locked}
+            />
           </div>
         </fieldset>
 

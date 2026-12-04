@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
+import { SelectField } from '@/components/select-field'
 import {
   FIXED_SETTINGS,
   SYSTEMS_PROBLEMS,
@@ -101,7 +102,7 @@ export function SystemPanels({
               <label className={`flex shrink-0 items-center pl-4 pr-1 ${pickable ? 'cursor-pointer' : ''}`} title={pickable ? undefined : whyNot}>
                 <input
                   type="checkbox"
-                  className="h-4 w-4 accent-signal"
+                  className="h-4 w-4 accent-signal disabled:appearance-none disabled:rounded-sm disabled:border disabled:border-[#56595f] disabled:bg-[#37393e] disabled:opacity-100 forced-colors:disabled:appearance-auto"
                   aria-label={t('Onboard to {system}', { system: system.name })}
                   checked={pickable && picked.has(system.code)}
                   disabled={!pickable}
@@ -164,9 +165,7 @@ export function SystemPanels({
                                 onParamSave(system.code)
                               }
                             }}
-                            onSave={() => {
-                              if (param.type !== 'select') onParamSave(system.code)
-                            }}
+                            onSave={() => onParamSave(system.code)}
                           />
                         )
                       })}
@@ -207,38 +206,32 @@ export function SystemPanels({
 /** One parameter. Its label and hint are the platform's own words, so they are shown as given. */
 function ParamField({ param, value, onChange, onSave }: { param: SystemParam; value: string; onChange: (value: string) => void; onSave: () => void }) {
   const { t } = useI18n()
+  if (param.type === 'select') {
+    return (
+      <SelectField
+        label={param.label}
+        hint={param.hint}
+        value={value}
+        required={param.required}
+        options={[{ value: '', label: param.placeholder ?? t('Choose…') }, ...(param.options ?? [])]}
+        onChange={onChange}
+      />
+    )
+  }
   return (
     <label className="block min-w-0 text-[12px] text-ink-dim">
       {param.label}
       {param.required && <span className="text-danger" aria-hidden> *</span>}
-      {param.type === 'select' ? (
-        <select
-          className="field mt-1 w-full"
-          value={value}
-          required={param.required}
-          onChange={event => {
-            // A choice is complete as soon as it is made.
-            onChange(event.target.value)
-            onSave()
-          }}
-        >
-          <option value="">{param.placeholder ?? t('Choose…')}</option>
-          {(param.options ?? []).map(option => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
-      ) : (
-        <input
-          className="field mt-1 w-full"
-          type={param.type}
-          min={param.type === 'number' ? 0 : undefined}
-          autoComplete="off"
-          value={value}
-          required={param.required}
-          onChange={event => onChange(event.target.value)}
-          onBlur={onSave}
-        />
-      )}
+      <input
+        className="field mt-1 w-full"
+        type={param.type}
+        min={param.type === 'number' ? 0 : undefined}
+        autoComplete="off"
+        value={value}
+        required={param.required}
+        onChange={event => onChange(event.target.value)}
+        onBlur={onSave}
+      />
       {param.hint && <span className="mt-1 block text-[11px]">{param.hint}</span>}
     </label>
   )

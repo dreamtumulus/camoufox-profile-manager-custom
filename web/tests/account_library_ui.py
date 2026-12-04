@@ -24,6 +24,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from select_field import choose_group, choose_option, expect_options
 from playwright.sync_api import expect
 from stage_one_ui import DesktopUI
 
@@ -341,7 +342,12 @@ class AccountLibraryUI(DesktopUI):
         expect(self.page.get_by_test_id("accounts-table")).to_be_visible()
 
     def options(self):
-        return [self.page.locator(f"#al-{name}").input_value() for name in ("os", "source", "languages", "webrtc")]
+        return [
+            self.page.locator("#al-os").inner_text(),
+            self.page.locator("#al-source").inner_text(),
+            self.page.locator("#al-languages").input_value(),
+            self.page.locator("#al-webrtc").inner_text(),
+        ]
 
     # --- the menu ------------------------------------------------------------------
 
@@ -410,6 +416,21 @@ class AccountLibraryUI(DesktopUI):
 
     # --- the list ------------------------------------------------------------------
 
+    def test_filter_menu_fits_its_field_and_supports_keyboard_selection(self):
+        self.open()
+        trigger = self.page.get_by_role("combobox", name="Filter by group", exact=True)
+        expect(self.page.get_by_text("Filter by group", exact=True)).to_have_count(0)
+        self.assertAlmostEqual(trigger.bounding_box()["width"], 320, delta=1)
+        trigger.press("Enter")
+        self.page.keyboard.press("ArrowDown")
+        self.page.keyboard.press("Enter")
+        expect(trigger).to_have_text(f"{US} · 3")
+        expect(self.rows()).to_have_count(3)
+        self.page.set_viewport_size({"width": 375, "height": 800})
+        self.assertLess(trigger.bounding_box()["width"], 320)
+        expect_options(trigger, ["All groups · 5", f"{US} · 3", f"{JAPAN} · 2"])
+        expect(trigger).to_have_text(f"{US} · 3")
+
     def test_the_list_is_folded_by_group_and_has_no_run(self):
         self.open()
         expect(self.page.locator("[data-testid=accounts-table] thead th")).to_have_text(["", "Email", "Proxy", "Fingerprint", "Time added", ""])
@@ -417,7 +438,7 @@ class AccountLibraryUI(DesktopUI):
         expect(self.rows()).to_have_count(0)
         expect(self.group(US).get_by_test_id("group-count")).to_have_text("3 accounts")
         expect(self.group(US)).to_contain_text("Last added 2d ago")
-        expect(self.page.get_by_test_id("accounts-filter").locator("option")).to_have_text(["All groups · 5", f"{US} · 3", f"{JAPAN} · 2"])
+        expect_options(self.page.get_by_test_id("accounts-filter"), ["All groups · 5", f"{US} · 3", f"{JAPAN} · 2"])
         expect(self.page.locator("main").get_by_role("button", name="Run")).to_have_count(0)
         self.shot("1-list")
 
@@ -441,7 +462,7 @@ class AccountLibraryUI(DesktopUI):
         expect(self.rows()).to_have_count(0)
 
         # A group that is alone on screen is open by itself, and folds when it is pressed.
-        self.page.get_by_test_id("accounts-filter").select_option(US)
+        choose_group(self.page.get_by_test_id("accounts-filter"), US)
         expect(self.rows()).to_have_count(3)
         expect(self.page.get_by_role("button", name="Expand all")).to_have_count(0)
         expect(self.group(US).locator("button[aria-expanded]")).to_have_attribute("aria-expanded", "true")
@@ -460,14 +481,14 @@ class AccountLibraryUI(DesktopUI):
         expect(self.rows()).to_have_count(0)
         expect(self.page.get_by_test_id("accounts-delete-selected")).to_have_text("Delete 3")
         # Filtered to again, it is open again; back among the others it is closed like them.
-        self.page.get_by_test_id("accounts-filter").select_option(JAPAN)
+        choose_group(self.page.get_by_test_id("accounts-filter"), JAPAN)
         expect(self.rows()).to_have_count(2)
-        self.page.get_by_test_id("accounts-filter").select_option(US)
+        choose_group(self.page.get_by_test_id("accounts-filter"), US)
         expect(self.rows()).to_have_count(3)
         self.group(US).click()
-        self.page.get_by_test_id("accounts-filter").select_option("")
+        choose_group(self.page.get_by_test_id("accounts-filter"), "All groups")
         expect(self.rows()).to_have_count(0)
-        self.page.get_by_test_id("accounts-filter").select_option(US)
+        choose_group(self.page.get_by_test_id("accounts-filter"), US)
         expect(self.rows()).to_have_count(3)
 
     def test_the_list_says_so_when_it_cannot_be_read_and_can_be_asked_for_again(self):
@@ -542,15 +563,15 @@ class AccountLibraryUI(DesktopUI):
         expect(self.page.get_by_test_id("accounts-delete-selected")).to_have_text("Delete 4")
         self.shot("4-selected")
 
-        self.page.get_by_test_id("accounts-filter").select_option(US)
+        choose_group(self.page.get_by_test_id("accounts-filter"), US)
         expect(self.page.get_by_test_id("accounts-delete-selected")).to_have_count(0)
         self.page.get_by_test_id("accounts-select-all").check()
         self.page.get_by_test_id("accounts-delete-selected").click()
         expect(self.page.get_by_role("dialog")).to_have_attribute("aria-label", "Delete 3 accounts?")
         self.page.get_by_role("dialog").get_by_role("button", name="Delete").click()
         # The group is gone, and with it the filter that was on it.
-        expect(self.page.get_by_test_id("accounts-filter")).to_have_value("")
-        expect(self.page.get_by_test_id("accounts-filter").locator("option")).to_have_text(["All groups · 2", f"{JAPAN} · 2"])
+        expect(self.page.get_by_test_id("accounts-filter")).to_have_text("All groups · 2")
+        expect_options(self.page.get_by_test_id("accounts-filter"), ["All groups · 2", f"{JAPAN} · 2"])
         expect(self.rows()).to_have_count(2)
         expect(self.page.get_by_test_id("accounts-delete-selected")).to_have_count(0)
         (_path, sent), = self.asked("POST", "/account-library/delete")
@@ -560,16 +581,16 @@ class AccountLibraryUI(DesktopUI):
 
     def test_the_form_has_the_group_the_emails_the_proxies_and_five_options(self):
         self.open()
-        self.page.get_by_test_id("accounts-filter").select_option(US)
+        choose_group(self.page.get_by_test_id("accounts-filter"), US)
         self.start_adding()
         expect(self.page.locator("[data-testid=accounts-inputs] label")).to_have_text(
             ["Group", "Email", "Proxy", "OS", "Fingerprint source", "Accept languages", "Timezone", "WebRTC"]
         )
         # The group the list was on is filled in.
         expect(self.page.get_by_label("Group", exact=True)).to_have_value(US)
-        self.assertEqual(self.options(), ["windows", "fpgen", "en-US, en", "replace"])
+        self.assertEqual(self.options(), ["Windows", "fpgen automatic generation", "en-US, en", "Replace"])
         expect(self.page.locator("#al-timezone")).to_have_attribute("placeholder", "Follows the proxy")
-        expect(self.page.locator("#al-webrtc option")).to_have_text(["Replace", "Disable", "Real", "Forward"])
+        expect_options(self.page.locator("#al-webrtc"), ["Replace", "Disable", "Real", "Forward"])
         expect(self.page.get_by_test_id("accounts-check")).to_be_disabled()
         self.fill(emails=EMAILS, proxies=PROXIES)
         expect(self.page.get_by_test_id("accounts-email-count")).to_have_text("8 / 100")
@@ -581,13 +602,44 @@ class AccountLibraryUI(DesktopUI):
         self.page.set_viewport_size({"width": 1600, "height": 900})
         main = self.page.locator("main").bounding_box()
         for label in ("Group", "Email", "Proxy"):
-            field = self.page.get_by_label(label, exact=True).bounding_box()
+            control = self.page.get_by_label(label, exact=True)
+            field = (control.locator("..") if label == "Group" else control).bounding_box()
             self.assertLess(main["x"] + main["width"] - (field["x"] + field["width"]), 40, label)
         self.page.get_by_test_id("accounts-back").click()
         expect(self.page.get_by_test_id("accounts-table")).to_be_visible()
         # Nothing was checked, so there is nothing for the server to forget.
         self.assertEqual(self.asked("POST"), [])
         self.assertEqual(self.asked("DELETE"), [])
+
+    def test_group_suggestions_support_existing_and_new_names(self):
+        self.open()
+        self.start_adding()
+        group = self.page.get_by_role("combobox", name="Group", exact=True)
+        arrow = self.page.get_by_role("button", name="Show groups")
+        arrow.click()
+        menu = self.page.get_by_role("listbox")
+        expect(menu.get_by_role("option")).to_have_count(2)
+        field, popup = group.locator("..").bounding_box(), menu.locator("..").bounding_box()
+        self.assertAlmostEqual(field["x"], popup["x"], delta=1)
+        self.assertAlmostEqual(field["width"], popup["width"], delta=1)
+        menu.get_by_role("option", name=US).click()
+        expect(group).to_have_value(US)
+        expect(group).to_be_focused()
+        arrow.click()
+        expect(menu.get_by_role("option")).to_have_count(2)
+        group.fill("日本")
+        expect(menu.get_by_role("option")).to_have_text([JAPAN])
+        group.press("ArrowDown")
+        group.press("Enter")
+        expect(group).to_have_value(JAPAN)
+        expect(self.page.locator("#al-os")).to_have_text("macOS")
+        group.fill("新分组")
+        expect(self.page.get_by_text("No matches", exact=True)).to_be_visible()
+        group.press("Escape")
+        expect(group).to_have_value("新分组")
+        expect(group).to_be_focused()
+        group.fill("")
+        expect(group).to_have_value("")
 
     def test_an_existing_group_brings_its_options_and_may_leave_the_proxies_empty(self):
         self.open()
@@ -599,16 +651,16 @@ class AccountLibraryUI(DesktopUI):
         self.fill(group=JAPAN)
         expect(self.page.get_by_test_id("accounts-check")).to_be_enabled()
         expect(proxies).to_have_attribute("placeholder", "Leave empty to use the group’s 1 proxies")
-        self.assertEqual(self.options(), ["macos", "preset", "ja-JP, ja", "none"])
+        self.assertEqual(self.options(), ["macOS", "Real device preset", "ja-JP, ja", "Disable"])
         self.shot("5-existing-group")
         self.fill(group=f"{JAPAN}2")
-        self.assertEqual(self.options(), ["windows", "fpgen", "en-US, en", "replace"])
+        self.assertEqual(self.options(), ["Windows", "fpgen automatic generation", "en-US, en", "Replace"])
         expect(self.page.get_by_test_id("accounts-check")).to_be_disabled()
         # An option changed by hand stays when the name is changed to a new one.
         self.fill(group=JAPAN)
-        self.page.locator("#al-os").select_option("linux")
+        choose_option(self.page.locator("#al-os"), "Linux")
         self.fill(group=f"{JAPAN}2")
-        expect(self.page.locator("#al-os")).to_have_value("linux")
+        expect(self.page.locator("#al-os")).to_have_text("Linux")
 
     # --- checking and adding -------------------------------------------------------
 
@@ -655,22 +707,22 @@ class AccountLibraryUI(DesktopUI):
         expect(self.email(8).get_by_test_id("email-result")).to_have_text("Added")
         expect(self.page.get_by_test_id("accounts-summary")).to_have_text("Proxies passed 2 / 4Added 5Not added 3")
         self.page.get_by_test_id("accounts-done").click()
-        expect(self.page.get_by_test_id("accounts-filter")).to_have_value(US)
+        expect(self.page.get_by_test_id("accounts-filter")).to_have_text(f"{US} · 8")
         expect(self.rows()).to_have_count(8)
         expect(self.page.locator("[data-testid=accounts-rows] tr[data-fresh=true]")).to_have_count(5)
         # The newest is on top.
         expect(self.rows().first).to_contain_text("sophia.t@example.test")
         self.shot("8-added")
         # The mark is for once: it is gone when something else is done.
-        self.page.get_by_test_id("accounts-filter").select_option("")
+        choose_group(self.page.get_by_test_id("accounts-filter"), "All groups")
         expect(self.page.locator("[data-testid=accounts-rows] tr[data-fresh=true]")).to_have_count(0)
 
     def test_the_server_is_sent_what_was_typed_and_asked_for_the_rest(self):
         self.open()
         self.start_adding()
         self.fill(group="  g ", emails=["a@example.test", "", "b@example.test"], proxies=["192.0.2.50:8000"])
-        self.page.locator("#al-os").select_option("macos")
-        self.page.locator("#al-source").select_option("preset")
+        choose_option(self.page.locator("#al-os"), "macOS")
+        choose_option(self.page.locator("#al-source"), "Real device preset")
         self.page.locator("#al-timezone").fill("Asia/Tokyo")
         self.check()
         self.checked()
@@ -704,7 +756,7 @@ class AccountLibraryUI(DesktopUI):
         # Going back throws the submission away.
         self.assertEqual(self.asked("DELETE"), [("/account-library/checks/check-1", None)])
         self.page.get_by_role("button", name="Cancel").click()
-        expect(self.page.get_by_test_id("accounts-filter").locator("option")).to_have_count(3)
+        expect_options(self.page.get_by_test_id("accounts-filter"), ["All groups · 5", f"{US} · 3", f"{JAPAN} · 2"])
         self.assertEqual(len(self.asked("DELETE")), 1)
 
     def test_left_empty_the_groups_proxies_go_on_where_they_stopped(self):
@@ -865,7 +917,7 @@ class AccountLibraryUI(DesktopUI):
 
         self.page.get_by_test_id("accounts-add").click()
         expect(self.page.locator("[data-testid=accounts-inputs] label")).to_have_text(["分组", "邮箱", "代理", "系统", "指纹来源", "语言", "时区", "WebRTC"])
-        expect(self.page.locator("#al-webrtc option")).to_have_text(["替换", "禁用", "真实", "转发"])
+        expect_options(self.page.locator("#al-webrtc"), ["替换", "禁用", "真实", "转发"])
         self.page.get_by_label("分组", exact=True).fill(US)
         expect(self.page.get_by_label("代理", exact=True)).to_have_attribute("placeholder", "留空用分组原有的 2 个代理")
         self.page.get_by_label("邮箱", exact=True).fill("\n".join(EMAILS))

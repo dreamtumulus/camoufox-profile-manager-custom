@@ -3,6 +3,7 @@
 import { useState, type RefObject } from 'react'
 
 import { useI18n } from '@/components/i18n-provider'
+import { SelectField } from '@/components/select-field'
 import { useToast } from '@/components/toast'
 import { HUMAN_LEVELS, rpaAutomationAPI, type HumanLevel, type RpaAutomation } from '@/lib/rpa-onboarding-api'
 
@@ -110,18 +111,14 @@ export function AutomationBlock({ automation, onChange, passwordRef }: {
         </span>
       </div>
 
-      <label className="block min-w-0 text-[12px] text-ink-dim">
-        {t('Human level')}
-        <select
-          className="field mt-1 w-full"
-          value={automation.human_level}
-          disabled={savingLevel}
-          onChange={event => chooseLevel(event.target.value as HumanLevel)}
-          data-testid="rpa-human-level"
-        >
-          {HUMAN_LEVELS.map(level => <option key={level} value={level}>{t(LEVEL_NAMES[level])}</option>)}
-        </select>
-      </label>
+      <SelectField
+        label={t('Human level')}
+        value={automation.human_level}
+        disabled={savingLevel}
+        options={HUMAN_LEVELS.map(level => ({ value: level, label: t(LEVEL_NAMES[level]) }))}
+        onChange={chooseLevel}
+        testId="rpa-human-level"
+      />
 
       <form className="min-w-0" onSubmit={savePassword} data-testid="rpa-authentik-form">
         <label htmlFor="rpa-authentik-password" className="block text-[12px] text-ink-dim">{t('Authentik password')}</label>

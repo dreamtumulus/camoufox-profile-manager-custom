@@ -1,18 +1,16 @@
 'use client'
 
 import { useI18n } from '@/components/i18n-provider'
+import { SelectField } from '@/components/select-field'
 import type { Locale } from '@/lib/i18n'
+
+const languages = [
+  { value: 'en', label: 'English', lang: 'en' },
+  { value: 'ru', label: 'Русский', lang: 'ru' },
+  { value: 'zh-CN', label: '简体中文', lang: 'zh-CN' },
+] satisfies { value: Locale; label: string; lang: string }[]
 
 export function LanguageSelector() {
   const { locale, setLocale, t } = useI18n()
-  return (
-    <label className="flex flex-col gap-1 text-ink-dim">
-      <span>{t('Language')}</span>
-      <select aria-label={t('Language')} className="field" value={locale} onChange={event => setLocale(event.target.value as Locale)}>
-        <option value="en" lang="en">English</option>
-        <option value="ru" lang="ru">Русский</option>
-        <option value="zh-CN" lang="zh-CN">简体中文</option>
-      </select>
-    </label>
-  )
+  return <SelectField label={t('Language')} value={locale} options={languages} onChange={setLocale} />
 }

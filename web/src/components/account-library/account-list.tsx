@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ChevronRight, Users } from 'lucide-react'
 
 import { EmptyState } from '@/components/empty-state'
+import { SelectField } from '@/components/select-field'
 import { useI18n } from '@/components/i18n-provider'
 import { ConfirmDialog } from '@/components/modal'
 import { SOURCE_LABELS, groupProxyOrders, sectionsOf, selectRows, selectionOf, type Account, type Section } from '@/lib/account-library'
@@ -74,23 +75,23 @@ export function AccountList({ accounts, filter, freshAfter, onFilter, onAdd, onD
     <>
       <header className="sticky top-0 z-20 flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas/85 px-5 py-2 backdrop-blur">
         <h1 className="text-[14px] font-semibold">{t('Account library')}</h1>
-        <select
-          className="field field-compact w-[170px] max-w-full"
-          aria-label={t('Filter by group')}
+        <SelectField
+          hideLabel
+          className="w-80 max-w-full"
+          label={t('Filter by group')}
           value={filter}
-          onChange={event => {
+          options={[
+            { value: '', label: t('All groups · {count}', { count: accounts.length }) },
+            ...all.map(section => ({ value: section.group, label: `${section.group} · ${section.rows.length}` })),
+          ]}
+          onChange={group => {
             setSelected(new Set())
             // A group opens by itself each time it is filtered to, folded before or not.
             setFoldedAlone(null)
-            onFilter(event.target.value)
+            onFilter(group)
           }}
-          data-testid="accounts-filter"
-        >
-          <option value="">{t('All groups · {count}', { count: accounts.length })}</option>
-          {all.map(section => (
-            <option key={section.group} value={section.group}>{`${section.group} · ${section.rows.length}`}</option>
-          ))}
-        </select>
+          testId="accounts-filter"
+        />
         <span className="flex-1" />
         {picked.length > 0 && (
           <button type="button" className="btn btn-danger" onClick={() => setPending(picked.map(account => account.id))} data-testid="accounts-delete-selected">
