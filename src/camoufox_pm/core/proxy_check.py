@@ -415,9 +415,10 @@ async def resolve_exit_ip(
                 raise ConnectionError(
                     "The system proxy is configured but cannot be used to reach the proxy."
                 ) from None
-        chained = {"connect": dial} if dial else {}
         if proxy and proxy.type == ProxyType.SOCKS4:
-            relay = SocksRelay(f"socks4://{proxy.server}", negotiation_timeout=timeout, **chained)
+            relay = SocksRelay(
+                f"socks4://{proxy.server}", negotiation_timeout=timeout, connect=dial
+            )
             stack.push_async_callback(relay.close)
             await relay.start()
             url = relay.browser_proxy["server"]
@@ -427,7 +428,7 @@ async def resolve_exit_ip(
                 proxy.username,
                 proxy.password,
                 negotiation_timeout=timeout,
-                **chained,
+                connect=dial,
             )
             stack.push_async_callback(relay.close)
             await relay.start()

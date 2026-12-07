@@ -7,7 +7,7 @@ few things a person must be able to switch from the screen are stored here.
 
 import sqlite3
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ..config import get_settings
 
@@ -26,7 +26,8 @@ AUTHENTIK_PASSWORD = "rpa_authentik_password"
 # old fill/click, "basic" clicks and types one key at a time, "realistic" adds
 # the longer hover and pauses. Anything else reads as "basic".
 HUMAN_LEVEL = "human_level"
-HUMAN_LEVELS = ("off", "basic", "realistic")
+HumanLevel = Literal["off", "basic", "realistic"]
+HUMAN_LEVELS: tuple[HumanLevel, ...] = ("off", "basic", "realistic")
 
 
 def initialize_tables(connection: sqlite3.Connection) -> None:
@@ -87,10 +88,13 @@ def set_automation_enabled(storage: "StorageManager", enabled: bool) -> None:
     AppSettings(storage).set(AUTOMATION, "1" if enabled else "0")
 
 
-def human_level(storage: "StorageManager") -> str:
+def human_level(storage: "StorageManager") -> HumanLevel:
     """How human-like the page input should be; "basic" unless chosen otherwise."""
     value = AppSettings(storage).get(HUMAN_LEVEL)
-    return value if value in HUMAN_LEVELS else "basic"
+    for level in HUMAN_LEVELS:
+        if value == level:
+            return level
+    return "basic"
 
 
 def set_human_level(storage: "StorageManager", level: str) -> None:
