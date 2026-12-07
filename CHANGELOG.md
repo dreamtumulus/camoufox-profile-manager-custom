@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-07
+
+### Fixed
+
+- RPA onboarding hands the authorization code back for the short sign-in links
+  that Claude Code 2.1.331 and later issue (`…/oauth/authorize?z-…`). Such a
+  link carries no `state`, so there was nothing to look for on the code page
+  and the code was never handed back. The code is now told by the code page
+  itself: by the `state` in the address of that page when it has one, otherwise
+  by the one complete `code#state` the page shows. Links that carry a `state`
+  are read as before.
+
 ## [0.8.5] - 2026-12-04
 
 ### Changed
@@ -1326,7 +1338,8 @@ First public release after a comprehensive revamp.
   Camoufox owns fingerprint generation for consistency.
 - Committed profile data, leaked proxy credentials, and duplicate/backup files.
 
-[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.5...HEAD
+[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.6...HEAD
+[0.8.6]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.2...v0.8.3
