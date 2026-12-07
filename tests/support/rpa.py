@@ -67,6 +67,8 @@ class Platform:
         self.refuse_link: tuple[int, str, str] | None = None
         # The links it handed out, by order number, and the bodies it was sent for them.
         self.links: dict[str, str] = {}
+        # Hand out Claude Code's short link (`…/oauth/authorize?z-…`), which names no state.
+        self.short_links = False
         self.link_requests: list[dict[str, Any]] = []
         # Handing a code over: what comes of it ("succeeded", "failed", "unknown"), or
         # (status, code, message) to refuse; `committed` leaves the order handed to the
@@ -291,7 +293,9 @@ class Platform:
                 result: dict[str, Any] = {"order_no": number, "status": "queued"}
             else:
                 self.links[number] = (
-                    f"https://claude.ai/oauth/authorize?code=true&state={state_of(number)}"
+                    f"https://claude.ai/oauth/authorize?z-{number[-6:]:0>43}"
+                    if self.short_links
+                    else f"https://claude.ai/oauth/authorize?code=true&state={state_of(number)}"
                 )
                 result = {"order_no": number, "auth_link": self.links[number]}
             return httpx.Response(

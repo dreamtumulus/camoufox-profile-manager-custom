@@ -834,6 +834,72 @@ def test_without_a_state_no_code_is_taken():
     assert watch.code_in("3sAbCdE#9da1e2", "") is None
 
 
+@pytest.mark.parametrize(
+    ("url", "text", "state", "code"),
+    [
+        # A link that names its state: read by it as before, whatever the address says.
+        (CALLBACK + "?code=x&state=y", "3sAbCdE#9da1e2", "9da1e2", "3sAbCdE#9da1e2"),
+        (CALLBACK + "?code=x&state=y", "3sAbCdE#ffff00", "9da1e2", None),
+        # A short link names none: the state is the one the code page's own address carries.
+        (CALLBACK + "?code=x&state=9da1e2aa", "3sAbCdEf#9da1e2aa", None, "3sAbCdEf#9da1e2aa"),
+        (CALLBACK + "?code=x&state=9da1e2aa", "3sAbCdEf#ffff0000", None, None),
+        # The address names none either: the one well-formed code the page shows.
+        (CALLBACK, "Authentication code\n3sAbCdEf#9da1e2aa\nCopy code", None, "3sAbCdEf#9da1e2aa"),
+        (CALLBACK, "3sAbCdEf#9da1e2aa and again 3sAbCdEf#9da1e2aa", None, "3sAbCdEf#9da1e2aa"),
+        (CALLBACK, "3sAbCdEf#9da1e2aa 9zZz9zZz#ffff0000", None, None),
+        (CALLBACK, "short#9da1e2aa", None, None),
+        (CALLBACK, "Authentication code\nCopy code", None, None),
+        # Anywhere but on the code page, nothing is taken for a link without a state.
+        ("https://claude.ai/oauth/authorize?z-0123", "3sAbCdEf#9da1e2aa", None, None),
+        ("https://example.com/oauth/code/callback?state=9da1e2aa", "3sAbCdEf#9da1e2aa", None, None),
+    ],
+)
+def test_the_code_of_a_short_link_is_told_by_the_code_pages_own_address(url, text, state, code):
+    assert watch.code_on(url, text, state) == code
+
+
+async def test_a_short_links_code_is_handed_over_by_the_state_of_its_code_page(
+    onboarding, manager, remote
+):
+    remote.short_links = True
+    watching, link_tab = await link_opened(onboarding)
+    (number,) = remote.orders
+    # Claude Code's short link: it is opened as it is, and names no state.
+    assert link_tab.url == remote.links[number]
+    assert watch.state_of(remote.links[number]) is None
+
+    link_tab.shows = f"Authentication code\n{remote.code_for(number)}\nCopy code"
+    link_tab.go(f"{CALLBACK}?code=x&state={rpa.state_of(number)}")
+    await asyncio.sleep(0.01)
+    assert states(watching) == {"iwz": "awaiting_copy"}
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert remote.code_requests == [
+        {"params": {"code_state": remote.code_for(number)}, "mode": "sync", "order_no": number}
+    ]
+    assert states(watching) == {"iwz": "onboarded"}
+    assert link_tab.closed is True
+
+
+async def test_a_short_links_tab_hands_nothing_over_for_another_state(onboarding, manager, remote):
+    remote.short_links = True
+    watching, link_tab = await link_opened(onboarding)
+    (number,) = remote.orders
+    # The page shows a code that does not end with the state its own address carries.
+    link_tab.shows = remote.code_for(number)
+    link_tab.go(f"{CALLBACK}?code=x&state=another-links-state")
+    await asyncio.sleep(0.01)
+
+    link_tab.press()
+    await handed_over(onboarding)
+
+    assert remote.code_requests == []
+    assert watching.progress["iwz"].reason == "rpa_code_not_found"
+    assert link_tab.closed is False
+
+
 async def test_copy_code_hands_the_code_over_and_the_tab_is_closed(onboarding, manager, remote):
     watching, link_tab = await link_opened(onboarding)
     (number,) = remote.orders

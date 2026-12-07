@@ -228,6 +228,32 @@ def code_in(text: str, state: str | None) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+#: What stands on either side of the "#" of a code: Claude Code's own code field takes nothing else.
+_CODE_PART = r"[A-Za-z0-9._~-]{8,}"
+
+
+def code_on(url: str, text: str, state: str | None) -> str | None:
+    """The code the tab of a link shows, on the page its code is shown on.
+
+    A link that names its state: the code that ends with it, as `code_in` reads
+    it. Claude Code 2.1.331 and later hands out a short link
+    (`…/oauth/authorize?z-…`) that names none. Then the state is the one the
+    code page's own address carries (`…/oauth/code/callback?code=…&state=…`),
+    and when that names none either, the one well-formed code the page shows.
+    None anywhere but on the code page, and when the page shows no such code or
+    more than one.
+    """
+    if state:
+        return code_in(text, state)
+    if not at_any(url, CALLBACK):
+        return None
+    shown = state_of(url)
+    if shown:
+        return code_in(text, shown)
+    found = set(re.findall(rf"(?<!\S){_CODE_PART}#{_CODE_PART}(?!\S)", text))
+    return found.pop() if len(found) == 1 else None
+
+
 @dataclass(eq=False)
 class LinkTab:
     """The tab a system's authorize link was opened in, and the order it belongs to."""
@@ -236,7 +262,8 @@ class LinkTab:
     target: Target
     order_id: int
     order_no: str | None
-    #: The `state` of the link, kept in memory to tell its code by.
+    #: The `state` of the link, kept in memory to tell its code by. None for a
+    #: short link, whose code is told by the code page's own address (`code_on`).
     state: str | None
     authorized: bool = False
     submitting: bool = False
@@ -1489,7 +1516,7 @@ class Onboarding:
                     await asyncio.sleep(AUTO_CLICK_POLL)
                     continue
                 # Whether this link's code is on the page; never the code itself.
-                if code_in(text, tab.state) is None:
+                if code_on(str(getattr(page, "url", "")), text, tab.state) is None:
                     looks.saw(page_answered=True, code_on_page=False)
                     await asyncio.sleep(AUTO_CLICK_POLL)
                     continue
@@ -1583,7 +1610,10 @@ class Onboarding:
         began = trail.started()
         _link_log(watching, tab, "submit_code", "begun", url=getattr(tab.page, "url", ""))
         try:
-            code = code_in(await tab.page.evaluate(READ), tab.state)
+            # A short link names no state: then the code is told by the code page's own address.
+            code = code_on(
+                str(getattr(tab.page, "url", "")), await tab.page.evaluate(READ), tab.state
+            )
             # Whether the page shows this link's code; never the code itself.
             _link_log(watching, tab, "submit_code", "code_read", code_on_page=code is not None)
             if code is None:
