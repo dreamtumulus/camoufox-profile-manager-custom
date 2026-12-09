@@ -50,6 +50,12 @@ write_runtime_version_hook(version_hook, version("camoufox-profile-manager"))
 
 datas = [(os.path.join(ROOT, "src", "camoufox_pm", "webui"), "camoufox_pm/webui")]
 datas += [(os.path.join(ROOT, "build", "camoufox-runtime.tar.gz"), ".")]
+# The Claude automation engine is a plain directory of Python files: it is
+# copied into the data directory at first run and imported from there, so it
+# ships as data rather than as frozen modules.
+datas += [(os.path.join(ROOT, "automation", "engine"), "automation/engine")]
+datas += [(os.path.join(ROOT, "automation", "mail", "worker", "dist"), "automation/mail/worker/dist")]
+datas += [(os.path.join(ROOT, "automation", "mail", "schema.sql"), "automation/mail")]
 datas += [(os.path.join(SPECPATH, "camoufox-pm.svg"), ".")]
 datas += copy_metadata("camoufox-profile-manager")
 datas += copy_metadata("playwright")
@@ -59,6 +65,9 @@ datas += [(str(fpgen_data_dir() / STAMP), "fpgen/data")]
 binaries = []
 hiddenimports = collect_submodules("uvicorn")
 hiddenimports += collect_submodules("keyring.backends")
+# The automation engine ships as data and imports these at runtime, so the
+# frozen app must carry them even though its own modules never import them.
+hiddenimports += ["requests", "requests.adapters", "urllib3", "charset_normalizer", "idna", "certifi", "curl_cffi", "curl_cffi.requests"]
 datas += copy_metadata("keyring")
 if sys.platform.startswith("linux"):
     hiddenimports += ["webview.platforms.qt", "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore"]
@@ -70,6 +79,7 @@ for _pkg in (
     "fpgen",
     "language_tags",
     "ua_parser",
+    "curl_cffi",
 ):
     _d, _b, _h = collect_all(_pkg)
     datas += _d

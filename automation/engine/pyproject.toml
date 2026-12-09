@@ -1,0 +1,10 @@
+[project]
+name = "browser"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.13"
+dependencies = [
+    # 锁死正式版：0.5.9 配套浏览器 v158.0.1-beta.41（启动时按包内 browser-pin.json 选用），升级前先跑指纹对照
+    "camoufox[geoip]==0.5.10b2",
+    "curl-cffi>=0.17.0",
+]

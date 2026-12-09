@@ -8,6 +8,16 @@ if __name__ == "__main__":
 
     import sys
 
+    if sys.argv[1:2] == ["--engine-host"]:
+        from camoufox_pm.automation.host import host_main
+
+        raise SystemExit(host_main(sys.argv[2:]))
+
+    if sys.argv[1:2] == ["--engine-launch"]:
+        from camoufox_pm.automation.host import launch_main
+
+        raise SystemExit(launch_main(sys.argv[2]))
+
     if sys.argv[1:] == ["--sync-recovery-verify"]:
         from camoufox_pm.sync.recovery import recovery_worker_main
 

@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>团队轮换</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --border: #dcdcd6; --border-strong: #b9b9b0; --text: #1f1f1c; --dim: #6d6d66;
+    --accent: #2f6fde; --ok: #1f8a4c; --warn: #b7791f; --bad: #c0392b; --off: #8a8a82; --sel: #eaf1fd; --log: #fbfbf9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181a; --panel: #1f2023; --border: #33353a; --border-strong: #4a4d55; --text: #e7e7e3; --dim: #9a9b97;
+      --accent: #6ea0ff; --ok: #4cc27c; --warn: #e0a84a; --bad: #ef6b5b; --off: #7d7f85; --sel: #25304a; --log: #1a1b1d;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  .wrap { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; height: 100vh; }
+  body.solo .wrap { grid-template-columns: 1fr; }
+  body.solo .side { display: none; }
+  .side { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  .side h1 { margin: 0; padding: 12px 14px 4px; font-size: 15px; }
+  .side .sum { padding: 0 14px 10px; color: var(--dim); border-bottom: 1px solid var(--border); }
+  .list { overflow: auto; flex: 1; }
+  .team { padding: 10px 14px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .team:hover { background: var(--bg); }
+  .team.on { background: var(--sel); }
+  .team .top { display: flex; gap: 8px; align-items: baseline; }
+  .team .dom { font-weight: 600; font-size: 14px; word-break: break-all; }
+  .team .dm { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+  .team .dm .dom { flex: none; max-width: 100%; }
+  .team .tmoney { color: var(--ok); font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .team .tmoney:empty { display: none; }
+  .afk-tag { font-size: 12px; line-height: 18px; padding: 0 8px; border-radius: 9px; white-space: nowrap; font-weight: 700;
+             background: var(--warn); color: #fff; border: 1px solid var(--warn); letter-spacing: .1em; }
+  .afk-tag.off { background: transparent; color: var(--off); border-color: currentColor; font-weight: 400; }
+  .team .meta { color: var(--dim); margin-top: 2px; }
+  .team .now { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 12px; padding: 0 7px; border-radius: 9px; border: 1px solid currentColor; white-space: nowrap; }
+  .s-run { color: var(--ok); } .s-wait { color: var(--accent); } .s-done { color: var(--off); } .s-bad { color: var(--bad); } .s-cancel { color: var(--warn); }
+  .empty { padding: 30px 14px; color: var(--dim); }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .head { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .head .line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .head h2 { margin: 0; font-size: 16px; word-break: break-all; }
+  .head .msg { margin-top: 6px; color: var(--dim); word-break: break-all; }
+  .grow { flex: 1; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  .facts { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; }
+  .facts div b { font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+  th, td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--dim); font-weight: 400; }
+  td.name { white-space: normal; word-break: break-all; }
+  td.plats { white-space: normal; }
+  .plat { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  .plat + .plat { margin-top: 2px; }
+  .plat .ok { color: var(--ok); } .plat .no { color: var(--bad); }
+  .plat .acc { color: var(--dim); font: 12px Consolas, "Cascadia Mono", monospace; cursor: copy; }
+  .plat .acc:hover { color: var(--accent); text-decoration: underline; }
+  .plat .money { font-weight: 600; }
+  .seat-premium { color: var(--ok); } .seat-none { color: var(--warn); }
+  .head { max-height: 62vh; overflow: auto; }
+  .sub { margin-top: 14px; color: var(--dim); }
+  .every { display: flex; gap: 4px; align-items: center; margin-top: 8px; }
+  .afk { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .afk label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+  .afk-sum { margin-top: 4px; color: var(--dim); font-size: 12px; }
+  pre.afk-pre { margin-top: 4px; flex: none; max-height: 260px; border: 1px solid var(--border); border-radius: 6px; }
+  .every input { width: 70px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; padding: 1px 6px; }
+  .pct { display: inline-block; min-width: 46px; }
+  td.dur { font-variant-numeric: tabular-nums; }
+  .pct.hi { color: var(--bad); font-weight: 600; } .pct.mid { color: var(--warn); } .pct.na { color: var(--dim); }
+  .logbar { display: flex; gap: 10px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--border); color: var(--dim); background: var(--panel); }
+  .logbar label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+  pre { margin: 0; padding: 10px 16px; flex: 1; overflow: auto; background: var(--log); font: 12px/1.55 Consolas, "Cascadia Mono", "Microsoft YaHei", monospace; white-space: pre-wrap; word-break: break-all; }
+  @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; grid-template-rows: 40vh 1fr; } .side { border-right: 0; border-bottom: 1px solid var(--border); } }
+  .toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 10; padding: 6px 16px; border-radius: 8px;
+           background: var(--text); color: var(--bg); box-shadow: 0 4px 16px rgba(0,0,0,.18); opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .toast.bad { background: var(--bad); color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="side">
+    <h1>团队轮换</h1>
+    <div class="sum" id="sum">读取中…</div>
+    <div class="list" id="list"></div>
+  </div>
+  <div class="main" id="main">
+    <div class="empty" id="blank">左边点一个队伍看详情。新的队伍在面板里选「团队轮换」启动，一次启动一个，可以启动多次。</div>
+  </div>
+</div>
+<script>
+'use strict';
+const SCRIPT = 'team_rotate';
+const STATE_TEXT = { running: '运行中', done: '已退出', failed: '出错', cancelled: '已取消' };
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== null) n.textContent = text; return n; };
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+function span(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return seconds + ' 秒';
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒';
+  return Math.floor(seconds / 3600) + ' 小时 ' + Math.floor(seconds % 3600 / 60) + ' 分';
+}
+const short = name => String(name || '').split('@')[0];
+// 时间段（12-07 用户：「增加入队到出队的时间间隔显示 以及管理员的创建到退出的时间间隔显示」）：精确到分钟，长了按天、小时
+const atMs = text => { const t = Date.parse(String(text || '').trim().replace(' ', 'T')); return Number.isFinite(t) ? t : null; };
+function dur(ms) {
+  const m = Math.floor(Math.max(0, ms) / 60000);
+  if (m < 1) return '不到 1 分钟';
+  if (m < 60) return `${m} 分钟`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} 小时 ${m % 60} 分` : `${Math.floor(h / 24)} 天 ${h % 24} 小时`;
+}
+const two = n => String(n).padStart(2, '0');
+const clockMs = ms => { const t = new Date(ms); return `${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}:${two(t.getMinutes())}`; };
+// 12-07 用户：「团队轮换的界面一直在刷新 我复制东西都很难 感觉一直在闪」。原来每秒把详情整块清空重建、列表每秒重排，
+// 选中的文字每秒被冲掉。现在：文字真变了才改（改 textContent 会换掉文字节点，选中就没了）；表格内容没变不重建；
+// 用户正在选文字时先不重画（selecting），选完再更新
+function setText(n, text) { text = String(text ?? ''); if (n.textContent !== text) n.textContent = text; }
+function setClass(n, cls) { if (n.className !== cls) n.className = cls; }
+function selecting() { const s = window.getSelection(); return !!s && !s.isCollapsed && s.toString().length > 0; }
+function pctNode(value, threshold) {
+  if (value === null || value === undefined) return el('span', 'pct na', '没数据');
+  const n = el('span', 'pct', (Math.round(value * 10) / 10) + '%');
+  if (value > threshold) n.classList.add('hi'); else if (value >= 70) n.classList.add('mid');
+  return n;
+}
+// 一队现在的样子：标签文字和颜色、一句「正在做什么」
+function look(st) {
+  const p = st.progress || {};
+  if (st.state === 'running') {
+    const wait = p.next_check ? p.next_check - Date.now() / 1000 : null;
+    if (wait !== null && wait > 0) return { text: '等下次查用量', cls: 's-wait', now: `${span(wait)}后再查用量` };
+    const doing = [p.phase, p.who ? short(p.who) : '', p.label && p.label !== p.phase ? p.label : ''].filter(Boolean).join(' · ');
+    return { text: '运行中', cls: 's-run', now: doing || st.message || '' };
+  }
+  if (st.interrupted) return { text: '已中断', cls: 's-bad', now: '面板重启过，这一队停了；要接着轮换在面板里重新启动' };
+  const cls = st.state === 'done' ? 's-done' : st.state === 'cancelled' ? 's-cancel' : 's-bad';
+  return { text: STATE_TEXT[st.state] || st.state, cls, now: st.message || '' };
+}
+// 页面上方弹一句提示，2 秒后消失
+let toastTimer = null;
+function toast(text, bad) {
+  let n = document.getElementById('toast');
+  if (!n) { n = el('div', 'toast'); n.id = 'toast'; document.body.append(n); }
+  n.textContent = text; n.classList.toggle('bad', !!bad); n.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('show'), 2000);
+}
+// 复制到剪贴板：127.0.0.1 上能用 navigator.clipboard；不行就退回选中文字再复制
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* 退回老办法 */ }
+  const box = el('textarea'); box.value = text; box.style.position = 'fixed'; box.style.opacity = '0';
+  document.body.append(box); box.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  box.remove();
+  return ok;
+}
+// 管理员账号配置里存的 Console 身份验证（Persona）长链接（console_idv_link，开team车买额度那一步存的）。
+// 身份列表接口带着账号配置，从那里取（用增量接口取全量：有缓存，约 0.3 秒；/api/identities 要 3 秒左右）；没有返回 ''
+async function idvLink(admin) {
+  const data = await api('/api/identities/delta?since=0');
+  const one = ((data || {}).items || []).find(i => i.name === admin);
+  return String(((one || {}).account || {}).console_idv_link || '');
+}
+// 席位代号 → 中文，和面板 panel.html 的 tierKind 一致：高级席位各 team 叫法不一样（team_tier_1、team_bendep_nonprofit_premium），
+// 标准是 team_standard。12-07 用户看到「team_tier_1」以为取错了字段——字段没错（成员 SSO 登录时 claude.ai 返回的 seat_tier），只是没翻译
+function tierKind(t) {
+  t = String(t || '').toLowerCase();
+  if (t === 'unassigned') return 'unassigned';
+  if (t.includes('premium') || /tier_\d/.test(t)) return 'premium';
+  return t.includes('standard') ? 'standard' : '';
+}
+function seatNode(t) {
+  const kind = tierKind(t);
+  const n = el('td', kind === 'premium' ? 'seat-premium' : kind === 'unassigned' ? 'seat-none' : '',
+               ({ premium: '高级', standard: '标准', unassigned: '无席位' })[kind] || t || '—');
+  if (t) n.title = t;
+  return n;
+}
+// 一个人在各平台上：一个平台一行，「平台 ✓/✗、平台上的账号、金额」。长账号 ID 只显示前 8 位，点一下复制完整的
+function platformCell(one) {
+  const td = el('td', 'plats');
+  const entries = Object.entries(one.onboard || {});
+  if (!entries.length) { td.textContent = '—'; return td; }
+  for (const [label, ok] of entries) {
+    const line = el('div', 'plat');
+    line.append(el('span', ok ? 'ok' : 'no', `${label} ${ok ? '✓' : '✗'}`));
+    const id = String((one.accounts || {})[label] || '');
+    if (id) {
+      const acc = el('span', 'acc', id.length > 12 ? id.slice(0, 8) + '…' : id);
+      acc.title = `平台上的账号 ${id}（点一下复制）`;
+      acc.addEventListener('click', async e => {
+        e.stopPropagation();
+        const done = await copyText(id);
+        toast(done ? `已复制 ${label} 账号 ${id}` : '复制没成功（浏览器不让写剪贴板）', !done);
+      });
+      line.append(acc);
+    }
+    const money = shownMoney((one.money || {})[label]);
+    if (money.length) line.append(el('span', 'money', money.map(([k, v]) => `${k} ${v}`).join(' · ')));
+    td.append(line);
+  }
+  return td;
+}
+// 全队（在队的 + 已经不在队的）在各平台上的金额加起来：「ccgateways 今日消费 $68.65 · suphive 24h 积分 26.65」
+// 一个平台给了 7 天的金额就只看 7 天的（12-07 用户：「有7天的情况下只显示7天 不关注5小时」——suphive 的 24h 积分不显示）；
+// 没有 7 天的（ccgateways 只有今日消费）照旧
+function shownMoney(items) {
+  const week = (items || []).filter(([kind]) => /7\s*天/.test(kind));
+  return week.length ? week : (items || []);
+}
+// 全队（在队的 + 踢出去的）在各平台上的金额加起来，返回 [{label, kind, text, parts}]，按显示规则（shownMoney）只加显示的那几项。
+// 12-07 用户：「总金额把踢出去的也加上」——本来就加了，只是页面上没写明；现在在队、踢出分开记，悬停和概况里写出来
+function moneyTotal(people, history) {
+  const sums = new Map();
+  const add = (rows, part) => {
+    for (const one of rows || []) {
+      for (const [label, items] of Object.entries(one.money || {})) {
+        for (const [kind, text] of shownMoney(items)) {
+          const n = parseFloat(String(text).replace(/[$,]/g, ''));
+          if (!Number.isFinite(n)) continue;
+          const key = label + '\u0000' + kind;
+          const was = sums.get(key) || { label, kind, dollar: String(text).includes('$'), in: 0, out: 0 };
+          was[part] += n; sums.set(key, was);
+        }
+      }
+    }
+  };
+  add(people, 'in'); add(history, 'out');
+  const fmt = (x, v) => (x.dollar ? '$' : '') + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return [...sums.values()].map(x => ({ label: x.label, kind: x.kind, value: x.in + x.out, text: fmt(x, x.in + x.out),
+                                        parts: `在队 ${fmt(x, x.in)} + 踢出 ${fmt(x, x.out)}` }));
+}
+// 所有平台加在一起的一个数（12-07 用户：「显示所有平台总和」）。各平台单位不一样（suphive 是积分 PTS、ccgateways 是美元），
+// 平台数据里没有换算比例，这里按 1:1 直接加，所以不带 $；悬停里写明
+const grandTotal = list => list.length ? list.reduce((a, x) => a + x.value, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
+const GRAND_NOTE = '各平台单位不一样（suphive 是积分、ccgateways 是美元），这里按 1:1 直接加';
+// 概况里：suphive 7 天积分 389.37（在队 160.30 + 踢出 229.07） · ccgateways 今日消费 $378.21（在队 $48.10 + 踢出 $330.11）
+const totalLong = list => list.map(x => `${x.label} ${x.kind} ${x.text}（${x.parts}）`).join(' · ');
+// ---- 已经结束的队补金额（12-07 用户：「其他历史的也能加出来」）----
+// 改代码之前就结束的队，进度里没有金额（那时轮换还不收）。面板自己在后台轮询各平台的账号列表，身份列表接口里每个身份带着它在
+// 各平台上的账号和金额（AccountStatus.money），从那里补上；在跑的队轮换每轮自己会带（更新更勤），只补没有的。
+// 身份列表全量约 10MB，所以只在有队缺金额时才拉，最多 PLAT_EVERY 一次
+const PLAT_EVERY = 120000;
+const PLAT_ALIAS = { distill5: 'D5' };          // 团队轮换里 distill5 显示成 D5（team_members_join.ONBOARD_TARGETS）
+let platByEmail = new Map(), platLabels = {}, platAt = 0, platBusy = false;
+const lacksMoney = one => !one.money || !Object.keys(one.money).length;
+const needsMoney = st => { const p = st.progress || {}; return [...(p.people || []), ...(p.history || [])].some(lacksMoney); };
+// 管理员身份的创建时间（身份列表里的 created_at），算「管理员从创建到退出」用。找过、没找到的记 null，不再为它重拉
+const adminCreated = new Map();
+// 管理员从创建（身份的 created_at）到退出（这一队轮换结束的时间；还在跑的算到现在）。不知道创建时间返回 null
+function adminLife(st) {
+  const p = st.progress || {}, made = atMs(adminCreated.get(p.admin));
+  if (!p.admin || made === null) return null;
+  const running = st.state === 'running';
+  const end = running ? Date.now() : (st.ended_at || st.updated || 0) * 1000;
+  return end > made ? { made, end, running, text: dur(end - made) } : null;
+}
+const unknownAdmin = () => teams.some(st => { const a = (st.progress || {}).admin; return a && !adminCreated.has(a); });
+async function pullPlatforms() {
+  if (platBusy || Date.now() - platAt < PLAT_EVERY || !(teams.some(needsMoney) || unknownAdmin())) return;
+  platBusy = true;
+  try {
+    const [plats, data] = await Promise.all([api('/api/platforms'), api('/api/identities/delta?since=0')]);
+    platLabels = Object.fromEntries((plats || []).map(x => [x.name, x.label]));
+    const map = new Map(), admins = new Set(teams.map(st => (st.progress || {}).admin).filter(Boolean));
+    for (const i of (data || {}).items || []) {
+      if (admins.has(i.name)) adminCreated.set(i.name, i.created_at || null);
+      if (!(i.platforms || []).length) continue;
+      for (const key of [i.name, i.email]) if (key) map.set(String(key).toLowerCase(), i.platforms);
+    }
+    for (const a of admins) if (!adminCreated.has(a)) adminCreated.set(a, null);      // 身份已经删了：不再找
+    platByEmail = map; platAt = Date.now();
+    if (!selecting()) { renderList(); renderDetail(); }
+  } catch (e) {
+    platAt = Date.now() - PLAT_EVERY + 15000;      // 没拉到：15 秒后再试
+  } finally { platBusy = false; }
+}
+// 这一队的进度，缺金额的人用面板的平台数据补上（金额、平台上的真账号 ID）；只认这一队勾了的那几个平台
+function filled(st) {
+  const p = st.progress || {};
+  if (!platByEmail.size || !needsMoney(st)) return p;
+  const want = new Set(p.platforms || []);
+  const fill = one => {
+    if (!lacksMoney(one)) return one;
+    const money = {}, accounts = { ...(one.accounts || {}) };
+    let hit = false;
+    for (const s of platByEmail.get(String(one.name || '').toLowerCase()) || []) {
+      const label = [platLabels[s.platform], s.platform, PLAT_ALIAS[s.platform]].find(x => x && want.has(x));
+      if (!label || (hit && s.archived && money[label])) continue;       // 同一平台两个号、有一个已归档：用没归档的
+      hit = true;
+      if ((s.money || []).length) money[label] = s.money;
+      accounts[label] = String(s.account_id);
+    }
+    return hit ? { ...one, money, accounts } : one;
+  };
+  return { ...p, people: (p.people || []).map(fill), history: (p.history || []).map(fill) };
+}
+function maxOf(people, key) {
+  const values = (people || []).map(x => x[key]).filter(v => v !== null && v !== undefined);
+  return values.length ? Math.max(...values) : null;
+}
+
+let teams = [];                 // 各队的状态（不带日志）
+let picked = decodeURIComponent(location.hash.slice(1)) || '';
+const solo = new URLSearchParams(location.search).has('solo');
+if (solo) document.body.classList.add('solo');
+const rows = new Map();         // 域名 -> 左边那一行的节点
+let detail = null;              // 右边详情的节点们
+let logOffset = 0, logFor = '', logBusy = false;
+
+function renderList() {
+  const list = document.getElementById('list');
+  const running = teams.filter(t => t.state === 'running').length;
+  setText(document.getElementById('sum'), teams.length ? `${running} 队在轮换，${teams.length - running} 队已结束` : '还没有队伍在轮换');
+  const seen = new Set();
+  let at = 0;
+  for (const st of teams) {
+    const key = st.instance;
+    seen.add(key);
+    let row = rows.get(key);
+    if (!row) {
+      row = { root: el('div', 'team'), dom: el('span', 'dom'), money: el('span', 'tmoney'), afk: el('span', 'afk-tag', '挂机'), badge: el('span', 'badge'), meta: el('div', 'meta'), now: el('div', 'now') };
+      // 域名和总金额放在一个能换行的小块里：放不下时金额挪到下一行，域名不被挤成好几截；状态标签一直在右上角
+      const top = el('div', 'top'), dm = el('span', 'dm'); dm.append(row.dom, row.money); top.append(dm, row.afk, row.badge);
+      row.moneySum = el('b'); row.money.append(row.moneySum);
+      row.root.append(top, row.meta, row.now);
+      row.root.addEventListener('click', () => pick(key));
+      rows.set(key, row);
+    }
+    const p = filled(st), v = look(st), people = p.people || [];
+    setText(row.dom, key);
+    // 域名后面跟这一队的总金额（12-07 用户：「左边列表域名后面显示这个队的总金额」），悬停看是哪几项
+    const sum = moneyTotal(people, p.history);
+    // 先是所有平台加起来的一个数（粗体），后面小字是各平台各多少
+    setText(row.moneySum, sum.length ? `合计 ${grandTotal(sum)}` : '');
+    row.money.style.display = sum.length ? '' : 'none';
+    const tip = sum.length ? `这一队的总金额（在队的 + 踢出去的都加上）：合计 ${grandTotal(sum)}\n${totalLong(sum)}\n${GRAND_NOTE}` : '';
+    if (row.money.title !== tip) row.money.title = tip;
+    setText(row.badge, v.text); setClass(row.badge, 'badge ' + v.cls);
+    const five = maxOf(people, 'five'), week = maxOf(people, 'week');
+    const bits = [];
+    if (p.round) bits.push(`第 ${p.round} 轮`);
+    bits.push(`在队 ${people.length}` + (p.seats ? `/${p.seats}` : ''));
+    if (five !== null || week !== null) bits.push(`最高 5h ${five === null ? '—' : Math.round(five) + '%'} · 7 天 ${week === null ? '—' : Math.round(week) + '%'}`);
+    bits.push(`进 ${p.joined_total || 0} 踢 ${p.kicked_total || 0}`);
+    const life = adminLife(st);
+    if (life) bits.push(`管理员 ${life.text}` + (life.running ? '（还在跑）' : ''));
+    setText(row.meta, bits.join(' · '));
+    // 挂机：原来是灰字混在这一行里，看不出来（12-07 用户：「左侧列表的"挂机"字样要显眼一点」）。
+    // 改成状态标签旁边的一个色块：运行中是实心橙色，已经结束的队只留个边框
+    const afkOn = !!(st.params || {}).afk;
+    row.afk.style.display = afkOn ? '' : 'none';
+    setClass(row.afk, 'afk-tag' + (st.state === 'running' ? '' : ' off'));
+    const afkTip = st.state === 'running' ? '挂机开着：这一队收尾完成后，自动按同样的参数再开team车开下一队' : '这一队当时开着挂机';
+    if (row.afk.title !== afkTip) row.afk.title = afkTip;
+    setText(row.now, v.now); if (row.now.title !== v.now) row.now.title = v.now;
+    row.root.classList.toggle('on', key === picked);
+    // 按 teams 的顺序排；已经在该在的位置就不动（重新插一遍会把这一行摘下来再放回去，选中的文字就没了）
+    if (list.children[at] !== row.root) list.insertBefore(row.root, list.children[at] || null);
+    at += 1;
+  }
+  for (const [key, row] of rows) if (!seen.has(key)) { row.root.remove(); rows.delete(key); }
+  if (!teams.length) { if (!list.querySelector('.empty')) list.append(el('div', 'empty', '在面板里选「团队轮换」启动一个队伍，这里就会出现。')); }
+  else list.querySelector('.empty')?.remove();
+}
+
+function buildDetail() {
+  const main = document.getElementById('main');
+  main.textContent = '';
+  const d = { head: el('div', 'head'), title: el('h2'), badge: el('span', 'badge'), msg: el('div', 'msg'), facts: el('div', 'facts'),
+              table: el('table'), cancel: el('button', 'danger', '取消这一队'), forget: el('button', '', '从列表里清掉'),
+              pop: el('button', '', '单独开一个窗口'), bar: el('div', 'logbar'), file: el('span'), pre: el('pre'), follow: el('input'),
+              idv: el('button', '', '复制验证长链接') };
+  d.idv.title = '把管理员账号配置里存的 Console 身份验证（Persona）长链接复制到剪贴板';
+  const line = el('div', 'line'); line.append(d.title, d.badge, el('span', 'grow'), d.idv, d.pop, d.cancel, d.forget);
+  d.idv.addEventListener('click', async () => {
+    const st = teams.find(t => t.instance === picked), admin = ((st || {}).progress || {}).admin;
+    if (!admin) { toast('不知道这一队的管理员是谁', true); return; }
+    try {
+      const link = await idvLink(admin);
+      if (!link) { toast(`管理员 ${short(admin)} 还没有存验证长链接`, true); return; }
+      const ok = await copyText(link);
+      toast(ok ? '复制成功' : '复制没成功（浏览器不让写剪贴板）', !ok);
+    } catch (e) { toast('没取到长链接：' + e.message, true); }
+  });
+  d.past = el('table'); d.pastTitle = el('div', 'sub');
+  d.every = el('div', 'every'); d.everyInput = el('input'); d.everySave = el('button', '', '改'); d.everyDirty = false;
+  d.everyInput.type = 'number'; d.everyInput.min = 10; d.everyInput.step = 10;
+  d.every.append(el('span', '', '多久查一次：'), d.everyInput, el('span', '', '秒'), d.everySave);
+  d.everyInput.addEventListener('input', () => { d.everyDirty = true; });
+  const saveEvery = async () => {
+    const seconds = Math.max(10, Math.round(Number(d.everyInput.value) || 0));
+    try {
+      await api('/api/task/global', { script: SCRIPT, instance: picked, update: true, params: { interval: seconds } });
+      d.everyDirty = false; d.everyInput.blur();
+    } catch (e) { alert('没改成：' + e.message); }
+    tick();
+  };
+  d.everySave.addEventListener('click', saveEvery);
+  d.everyInput.addEventListener('keydown', e => { if (e.key === 'Enter') saveEvery(); });
+  // 挂机开关（12-07 用户：「挂机开关 设置不放在参数面板 放到/rotate这个页面」）：运行中随时勾 / 不勾（走「运行中改参数」，
+  // afk 是 team_rotate 的 live 参数）。勾着的话，这一队收尾完成后自动按轮换启动时定下的那份参数再开team车开下一队
+  d.afk = el('div', 'afk'); d.afkBox = el('input'); d.afkBox.type = 'checkbox'; d.afkBusy = false;
+  const afkLabel = el('label');
+  afkLabel.append(d.afkBox, el('span', '', '挂机：这一队收尾完成后，自动按下面的参数再开team车开下一队（新域名；新的一队也挂机）'));
+  d.afkShow = el('button', '', '查看参数');
+  d.afk.append(afkLabel, d.afkShow);
+  d.afkSum = el('div', 'afk-sum'); d.afkPre = el('pre', 'afk-pre'); d.afkPre.style.display = 'none';
+  d.afkBox.addEventListener('change', async () => {
+    const want = d.afkBox.checked;
+    if (want && !confirm(`给 ${picked} 打开挂机？\n这一队收尾完成后会自动再开一队（真实扣款），新的一队也挂机，一队接一队，不设上限。\n随时可以在这里关掉。`)) {
+      d.afkBox.checked = false; return;
+    }
+    d.afkBusy = true;
+    try {
+      await api('/api/task/global', { script: SCRIPT, instance: picked, update: true, params: { afk: want } });
+      toast(want ? '挂机已打开' : '挂机已关闭');
+    } catch (e) { d.afkBox.checked = !want; toast('没改成：' + e.message, true); }
+    finally { d.afkBusy = false; }
+    tick();
+  });
+  d.afkShow.addEventListener('click', () => {
+    const open = d.afkPre.style.display === 'none';
+    d.afkPre.style.display = open ? '' : 'none';
+    setText(d.afkShow, open ? '收起参数' : '查看参数');
+  });
+  // 输入框单独一行，不放进每秒重画的 facts 里（重画会把正在输入的框摘掉、丢焦点）
+  d.head.append(line, d.msg, d.facts, d.every, d.afk, d.afkSum, d.afkPre, d.table, d.pastTitle, d.past);
+  d.follow.type = 'checkbox'; d.follow.checked = true;
+  const label = el('label'); label.append(d.follow, el('span', '', '跟着最新一行'));
+  d.bar.append(el('span', '', '运行日志'), d.file, el('span', 'grow'), label);
+  main.append(d.head, d.bar, d.pre);
+  d.pre.addEventListener('scroll', () => {     // 往回翻就先不跟，翻回底部再接着跟
+    d.follow.checked = d.pre.scrollTop + d.pre.clientHeight >= d.pre.scrollHeight - 30;
+  });
+  d.cancel.addEventListener('click', async () => {
+    if (!confirm(`取消 ${picked} 的轮换？正在做的那一步做完就停，已经在队的成员不动。`)) return;
+    try { await api('/api/task/global', { script: SCRIPT, instance: picked, cancel: true }); } catch (e) { alert(e.message); }
+    tick();
+  });
+  d.forget.addEventListener('click', async () => {
+    try { await api('/api/task/global', { script: SCRIPT, instance: picked, forget: true }); } catch (e) { alert(e.message); return; }
+    picked = ''; history.replaceState(null, '', location.pathname + location.search); detail = null;
+    main.textContent = ''; main.append(el('div', 'empty', '已清掉。左边点一个队伍看详情。'));
+    tick();
+  });
+  d.pop.addEventListener('click', () => window.open('/rotate?solo=1#' + encodeURIComponent(picked), 'rotate-' + picked, 'width=980,height=760'));
+  if (solo) d.pop.style.display = 'none';
+  return d;
+}
+
+function renderDetail() {
+  const st = teams.find(t => t.instance === picked);
+  if (!st) {
+    if (picked && detail) { detail = null; const main = document.getElementById('main'); main.textContent = ''; main.append(el('div', 'empty', `${picked} 不在列表里了。`)); }
+    return;
+  }
+  if (!detail) detail = buildDetail();
+  const d = detail, p = filled(st), v = look(st), people = p.people || [], threshold = p.threshold || 99;
+  document.title = solo ? `${picked} · 团队轮换` : '团队轮换';
+  setText(d.title, picked);
+  setText(d.badge, v.text); setClass(d.badge, 'badge ' + v.cls);
+  setText(d.msg, st.state === 'running' ? v.now : `${v.text}：${st.message || ''}`);
+  d.cancel.style.display = st.state === 'running' ? '' : 'none';
+  d.forget.style.display = st.state === 'running' ? 'none' : '';
+  const facts = [];
+  if (p.round) facts.push(['轮次', `第 ${p.round} 轮`]);
+  facts.push(['在队', people.length + (p.seats ? ` / ${p.seats} 个席位` : '')]);
+  if (p.free !== undefined && p.free !== null) facts.push(['空席位', p.free]);
+  facts.push(['这次进队', (p.joined_total || 0) + (p.max_members ? ` / 最多 ${p.max_members}` : '')], ['踢出', p.kicked_total || 0]);
+  facts.push(['超过就踢', threshold + '%']);
+  if (p.platforms && p.platforms.length) facts.push(['上架到', p.platforms.join('、')]);
+  if (p.admin) facts.push(['管理员', p.admin]);
+  const life = adminLife(st);
+  if (life) facts.push(['管理员从创建到退出', `${clockMs(life.made)} 创建 → ` + (life.running ? '现在（还在轮换）' : `${clockMs(life.end)} 退出`) + `，共 ${life.text}`]);
+  const totals = moneyTotal(people, p.history);
+  if (totals.length) facts.push(['所有平台合计（在队 + 踢出）', grandTotal(totals) + (totals.length > 1 ? `（${GRAND_NOTE}）` : '')],
+                                ['各平台', totalLong(totals)]);
+  if (st.started_at) facts.push(['已经跑了', span((st.state === 'running' ? Date.now() / 1000 : (st.ended_at || st.updated || 0)) - st.started_at)]);
+  // 哪几项变了才重建；只是数字变了（比如「已经跑了」每秒在走）就只改那个数字
+  const factKeys = facts.map(([k]) => k).join('|');
+  if (d.factKeys !== factKeys) {
+    d.factKeys = factKeys; d.factVals = []; d.facts.textContent = '';
+    for (const [k] of facts) { const box = el('div'), b = el('b'); box.append(el('span', '', k + '：'), b); d.facts.append(box); d.factVals.push(b); }
+  }
+  facts.forEach(([, val], i) => setText(d.factVals[i], val));
+  // 多久查一次：运行中可以改（脚本里这个参数标了 live），改完正在等的那一次也按新的算
+  if (p.interval) {
+    d.every.style.display = '';
+    d.everySave.style.display = st.state === 'running' ? '' : 'none';
+    d.everyInput.disabled = st.state !== 'running';
+    if (document.activeElement !== d.everyInput && !d.everyDirty) d.everyInput.value = p.interval;
+  } else d.every.style.display = 'none';
+  // 挂机：勾没勾看任务参数（运行中改过的那份，勾完马上对得上）；再开team车用的参数是轮换启动时定下、报上来的。
+  // 旧代码启动的轮换报不上这份参数：勾了也不认，开关灰掉、提示重新启动
+  const params = st.params || {}, ready = !!p.afk_summary;
+  d.afkBox.disabled = st.state !== 'running' || !ready;
+  if (!d.afkBusy) d.afkBox.checked = !!params.afk;
+  setText(d.afkSum, ready ? `再开team车会用：${p.afk_summary}`
+    : (st.state === 'running' ? '这一队的轮换是改代码前启动的，没有挂机参数；要挂机得取消后重新启动这一队' : ''));
+  const ap = p.afk_params || null;
+  d.afkShow.style.display = ap ? '' : 'none';
+  setText(d.afkPre, ap ? JSON.stringify(Object.fromEntries(Object.keys(ap).sort().map(k => [k, ap[k]])), null, 1) : '');
+  const clock = text => String(text || '').slice(5, 16) || '—';      // 2026-12-05 11:47:22 → 12-05 11:47
+  // 两张表内容没变就不重建
+  // 还在跑的队「已在队」算到现在；已经结束的队算到轮换结束那一刻（之后留在团队里的不再算），表头也跟着换
+  const running = st.state === 'running', endMs = running ? null : (st.ended_at || st.updated || 0) * 1000;
+  const peopleKey = JSON.stringify([people, threshold, running]);
+  if (d.peopleKey !== peopleKey) {
+  d.peopleKey = peopleKey;
+  d.table.textContent = '';
+  if (people.length) {
+    const head = el('tr');
+    ['在队成员', '席位', '进队', running ? '已在队' : '在队（到轮换结束）', '5 小时用量', '7 天用量', '用量来自', '平台（账号 · 金额）'].forEach(t => head.append(el('th', '', t)));
+    d.table.append(head);
+    d.live = [];
+    for (const one of people) {
+      const tr = el('tr');
+      const stay = el('td', 'dur');
+      if (atMs(one.at) !== null) d.live.push([stay, atMs(one.at)]); else stay.textContent = '—';
+      const five = el('td'); five.append(pctNode(one.five, threshold));
+      const week = el('td'); week.append(pctNode(one.week, threshold));
+      tr.append(el('td', 'name', one.name + (one.admin ? '（管理员，不踢）' : '') + (one.leaving ? '（用满了，等新成员点 SSO 前再踢）' : '')), seatNode(one.seat), el('td', '', clock(one.at)), stay, five, week, el('td', '', one.from || '—'), platformCell(one));
+      d.table.append(tr);
+    }
+  }
+  }
+  for (const [node, at] of d.live || []) setText(node, dur((endMs || Date.now()) - at));
+  // 以前在队、现在不在了的：它们上架到平台的账号还在平台上
+  const history = p.history || [];
+  const pastKey = JSON.stringify(history);
+  if (d.pastKey === pastKey) return;
+  d.pastKey = pastKey;
+  d.past.textContent = '';
+  d.pastTitle.style.display = history.length ? '' : 'none';
+  d.pastTitle.textContent = `已经不在队的成员（${history.length} 个，上架到平台的账号还在平台上）`;
+  if (history.length) {
+    const head = el('tr');
+    ['成员', '怎么出去的', '进队', '出去', '在队时长', '出去时 5 小时 / 7 天', '平台（账号 · 金额）'].forEach(t => head.append(el('th', '', t)));
+    d.past.append(head);
+    for (const one of history) {
+      const tr = el('tr');
+      const how = (one.state === 'kicked' ? '踢出' : '自己不在了') + (one.why ? `（${one.why}）` : '');
+      const show = v => v === null || v === undefined ? '—' : (Math.round(v * 10) / 10) + '%';
+      tr.append(el('td', 'name', one.name), el('td', 'name', how), el('td', '', clock(one.at)), el('td', '', clock(one.out_at)),
+                el('td', 'dur', atMs(one.at) !== null && atMs(one.out_at) !== null ? dur(atMs(one.out_at) - atMs(one.at)) : '—'),
+                el('td', '', one.five === null && one.week === null || one.five === undefined && one.week === undefined ? '—' : `${show(one.five)} / ${show(one.week)}`),
+                platformCell(one));
+      d.past.append(tr);
+    }
+  }
+}
+
+async function pullLog() {
+  if (!picked || !detail || logBusy) return;
+  if (logFor !== picked) { logFor = picked; logOffset = -60000; detail.pre.textContent = ''; }
+  logBusy = true;
+  try {
+    const want = picked;
+    const r = await api(`/api/flow/log?script=${SCRIPT}&instance=${encodeURIComponent(want)}&offset=${logOffset}`);
+    if (want !== picked || !detail) return;
+    if (detail.file.textContent !== r.file && logOffset > 0) { logOffset = -60000; detail.pre.textContent = ''; detail.file.textContent = r.file; return; }   // 换了一次执行：从头来
+    detail.file.textContent = r.file || '（这一次还没有运行日志）';
+    if (r.text) {
+      detail.pre.append(document.createTextNode(r.text));
+      if (detail.follow.checked && !selecting()) detail.pre.scrollTop = detail.pre.scrollHeight;   // 正在选文字就先不滚
+    }
+    logOffset = r.offset;
+  } catch (e) { /* 读不到就下一轮再试 */ } finally { logBusy = false; }
+}
+
+function pick(key) {
+  picked = key;
+  history.replaceState(null, '', location.pathname + location.search + '#' + encodeURIComponent(key));
+  detail = null; logFor = '';
+  renderList(); renderDetail(); pullLog();
+}
+
+async function tick() {
+  try { teams = await api('/api/task/instances?script=' + SCRIPT); }
+  catch (e) { document.getElementById('sum').textContent = '面板连不上：' + e.message; return; }
+  if (!Array.isArray(teams)) teams = [];
+  if (!picked && teams.length === 1) picked = teams[0].instance;
+  if (!selecting()) { renderList(); renderDetail(); }      // 正在选文字（要复制）就先不重画，选完下一秒再画
+  pullPlatforms();
+  pullLog();
+}
+setInterval(tick, 2000);
+setInterval(() => { if (!selecting()) { renderList(); renderDetail(); } }, 1000);     // 倒计时每秒走一下
+tick();
+</script>
+</body>
+</html>

@@ -267,3 +267,16 @@ src/camoufox_pm/webui/
 
 # Keep the committed PyInstaller spec
 !packaging/*.spec
+
+# Automation engine runtime data (vendored code is tracked, its data is not)
+automation/engine/identities/
+automation/engine/logs/
+automation/engine/config/*.ini
+automation/engine/config/cards.json
+automation/engine/config/*.txt
+automation/engine/config/*.json
+!automation/engine/config/*.example.json
+automation/engine/host_gpu.json
+automation/engine/cache_seed/
+automation/mail/.keys.json
+automation/mail/worker/node_modules/

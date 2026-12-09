@@ -1,0 +1,9 @@
+{
+  "url": "",
+  "expected_endpoint": "",
+  "token": "",
+  "enabled": false,
+  "scan_interval_seconds": 15,
+  "heartbeat_seconds": 300,
+  "identities_root": ""
+}

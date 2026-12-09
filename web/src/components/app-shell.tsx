@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { CalendarClock, Copy, KeyRound, Layers, LogOut, Puzzle, Settings, Network, Trash2, UserRoundCheck, Users, Shield } from 'lucide-react'
+import { Activity, CalendarClock, Copy, KeyRound, Layers, LogOut, Mail, Puzzle, RefreshCw, Settings, Network, SlidersHorizontal, Trash2, UserPlus, UserRoundCheck, Users, UsersRound, Shield } from 'lucide-react'
 
 import { useI18n } from '@/components/i18n-provider'
 import { LanguageSelector } from '@/components/language-selector'
@@ -12,6 +12,12 @@ import { systemAPI } from '@/lib/api'
 
 const NAV = [
   { href: '/', label: 'Profiles', icon: Users },
+  { href: '/register/', label: 'Mother registration', icon: UserPlus },
+  { href: '/team/', label: 'Open team', icon: UsersRound },
+  { href: '/rotate/', label: 'Team rotation', icon: RefreshCw },
+  { href: '/monitor/', label: 'Platform monitor', icon: Activity },
+  { href: '/mail/', label: 'Mailbox', icon: Mail },
+  { href: '/suite-settings/', label: 'Suite settings', icon: SlidersHorizontal },
   { href: '/auto-onboarding/', label: 'Auto onboarding', icon: UserRoundCheck },
   { href: '/onboarding/', label: 'Claude Team onboarding', icon: KeyRound },
   { href: '/proxies/', label: 'Proxy library', icon: Network },

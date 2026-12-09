@@ -1620,5 +1620,11 @@
   "{count} profiles created": "已创建 {count} 个配置",
   "{created} of {total} created. Failed: {names}": "已创建 {created}/{total} 个。失败：{names}",
   "Profiles opened here keep the independent fingerprint assigned when they were created. This page does not clone or replace their devices.": "这里启动的配置会保留创建时分配的独立指纹，本页面不会克隆或更换其设备。",
-  "Every new window generates its own fpgen device fingerprint. Duplicate samples are checked and drawn again instead of being shared with another account window.": "每个新窗口独立生成 fpgen 设备指纹；系统会检查并重新抽取重复样本，不会与其他账号窗口共用指纹。"
+  "Every new window generates its own fpgen device fingerprint. Duplicate samples are checked and drawn again instead of being shared with another account window.": "每个新窗口独立生成 fpgen 设备指纹；系统会检查并重新抽取重复样本，不会与其他账号窗口共用指纹。",
+  "Mother registration": "自动注册母号",
+  "Open team": "开 team 车",
+  "Team rotation": "团队轮换",
+  "Platform monitor": "平台监控",
+  "Mailbox": "邮箱",
+  "Suite settings": "套件设置"
 }

@@ -1,0 +1,3993 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>身份面板</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --card-2: #f8f9fb; --text: #1c2026; --text-2: #4b5462; --muted: #8a919c; --faint: #b7bdc6;
+    --border: #e7e9ed; --border-strong: #d8dce2; --accent: #2f6fed; --accent-hover: #255fd6; --accent-soft: #ebf1ff; --accent-text: #ffffff;
+    --ok: #16803c; --ok-bg: #e8f6ed; --bad: #d92d20; --bad-bg: #fdeceb; --warn: #b54708; --warn-bg: #fef4e6;
+    --lock: #b45309; --lock-bg: #fdf1dc; --idle-bg: #f0f1f4; --ghost: #f0f2f5; --ghost-hover: #e5e8ed;
+    --overlay: rgba(15, 17, 21, .45); --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .05);
+    --shadow-lg: 0 12px 32px rgba(16, 24, 40, .16), 0 2px 6px rgba(16, 24, 40, .08);
+    --row-hover: #f7f8fa; --row-sel: #f1f5ff;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111214; --card: #1a1b1f; --card-2: #16171a; --text: #e7e9ec; --text-2: #b3b8c1; --muted: #8b9099; --faint: #5a5f68;
+      --border: #2a2c31; --border-strong: #383b42; --accent: #5b8ff7; --accent-hover: #74a0fb; --accent-soft: #1b2640;
+      --ok: #3ccf74; --ok-bg: #16291c; --bad: #f2675d; --bad-bg: #36201e; --warn: #f5a524; --warn-bg: #352a15;
+      --lock: #f0a33a; --lock-bg: #352711; --idle-bg: #24262b; --ghost: #24262b; --ghost-hover: #2e3036;
+      --overlay: rgba(0, 0, 0, .6); --shadow: 0 1px 2px rgba(0, 0, 0, .3);
+      --shadow-lg: 0 16px 40px rgba(0, 0, 0, .5);
+      --row-hover: #1f2024; --row-sel: #1b2336;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }   /* 否则 .batchbar 的 display:flex 会让 hidden 失效，空状态条一直显示 */
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  /* 宽屏多给列表一些宽度，邮箱不用被截断 */
+  .wrap { max-width: 1800px; margin: 0 auto; padding: 0 24px 48px; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  input, select { height: 36px; min-width: 0; padding: 0 12px; background: var(--card); color: var(--text);
+                  border: 1px solid var(--border-strong); border-radius: 8px; outline: none; transition: border-color .15s, box-shadow .15s; }
+  input::placeholder { color: var(--faint); }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+  select { padding-right: 8px; cursor: pointer; }
+  button { height: 36px; padding: 0 14px; border: 0; border-radius: 8px; cursor: pointer; white-space: nowrap;
+           background: var(--accent); color: var(--accent-text); font-weight: 500; transition: background .15s, color .15s, opacity .15s; }
+  button:hover:not(:disabled) { background: var(--accent-hover); }
+  button.ghost { background: var(--ghost); color: var(--text); }
+  button.ghost:hover:not(:disabled) { background: var(--ghost-hover); }
+  button.danger { background: var(--warn); color: #fff; }
+  button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 85%, #000); }
+  button.bad { background: var(--bad); color: #fff; }
+  button.bad:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 85%, #000); }
+  button.ghost.del:not(:disabled) { color: var(--bad); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+
+  /* ---- 顶部：标题 + 新建 ---- */
+  header.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+               gap: 12px 24px; padding: 22px 0 16px; }
+  .brand h1 { font-size: 20px; line-height: 1.3; margin: 0; letter-spacing: .5px; }
+  .brand p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+  form.create { display: flex; gap: 8px; flex: 1 1 640px; max-width: 920px; }
+  form.create #name { flex: 0 0 280px; }   /* 身份名就是邮箱，放宽一点 */
+  form.create #proxy { flex: 1; }
+
+  /* ---- 吸顶区：工具栏 + 自动注册 / 批量执行 / 平台状态条，往下翻也一直看得到（10-31 用户："把平台的状态和任务 固定着"）---- */
+  .sticktop { position: sticky; top: 0; z-index: 5; display: flow-root;
+              background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); }
+  .sticktop .batchbar, .sticktop .conn { margin-bottom: 8px; }
+  /* 工具栏：左边筛选，右边批量操作 */
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+             padding: 10px 0; margin-bottom: 12px; border-bottom: 1px solid var(--border);
+             background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); }
+  #search { width: 260px; padding-left: 32px;
+            background: var(--card) no-repeat 11px 50% / 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a919c' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E"); }
+  /* 分组筛选：下拉 + 右边的置顶按钮（把当前选的分组钉到下拉框顶部，存在本浏览器） */
+  .gfilter { display: flex; gap: 4px; }
+  #group-select { width: auto; max-width: 200px; }
+  button.pin-btn { flex: none; width: 36px; padding: 0; display: grid; place-items: center; color: var(--muted); }
+  button.pin-btn.on { color: var(--accent); }
+  button.pin-btn.on svg { fill: currentColor; }
+  .seg { display: inline-flex; height: 36px; padding: 3px; gap: 2px; border-radius: 9px; background: var(--ghost); }
+  .seg button { height: 30px; padding: 0 11px; font-size: 13px; font-weight: 400; border-radius: 7px; background: transparent; color: var(--muted); }
+  .seg button:hover:not(:disabled) { background: transparent; color: var(--text); }
+  .seg button.on, .seg button.on:hover { background: var(--card); color: var(--text); font-weight: 500; box-shadow: var(--shadow); }
+  .seg .n { margin-left: 5px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .seg button.on .n { color: var(--accent); }
+  .runner { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .runner select { width: 210px; }
+  .runner .vsep { width: 1px; height: 22px; margin: 0 4px; background: var(--border-strong); }
+  .conn { margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; background: var(--bad-bg); color: var(--bad); }
+  /* 自动注册状态条 */
+  .batchbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px;
+              padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); border-radius: 10px;
+              background: var(--accent-soft); font-size: 13px; }
+  .batchbar > b:first-child { margin-right: auto; }
+  .batchbar b { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .batchbar .bstat { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  .batchbar .bstat.done { color: var(--ok); } .batchbar .bstat.failed { color: var(--bad); }
+  .batchbar .bstat.manual { color: var(--warn); } .batchbar .bstat.running { color: var(--accent); }
+  /* 平台概况：每个平台一张卡片，卡片按宽度自动排成多列（11-16 用户：原来一个平台一整行，左右跨度太大）。
+     卡片头 = 平台名 + 更新时间 + 刷新；下面是状态小块（颜色照状态），点一下 = 按这个状态搜索，再点取消 */
+  #platbar { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .pcard { min-width: 0; display: flex; flex-direction: column; gap: 7px; padding: 8px 10px 9px 12px;
+           border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: var(--shadow); font-size: 12.5px; }
+  .pcard.err { border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); }
+  .pcard .phead { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .pcard .phead b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pcard .pwhen { margin-left: auto; flex: none; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .pcard button.prefresh { flex: none; width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
+                           border-radius: 6px; background: transparent; color: var(--muted); font-size: 14px; }
+  .pcard button.prefresh:hover:not(:disabled) { background: var(--ghost); color: var(--text); }
+  .pcard .pstats { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pcard .pstat { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px;
+                  font-size: 12px; font-weight: 400; background: var(--idle-bg); color: var(--muted); }
+  .pcard .pstat b { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pcard button.pstat { cursor: pointer; }
+  .pcard button.pstat:hover:not(:disabled) { background: var(--ghost-hover); }
+  .pcard .pstat.ok { background: var(--ok-bg); color: var(--ok); }
+  .pcard .pstat.warn { background: var(--warn-bg); color: var(--warn); }
+  .pcard .pstat.bad { background: var(--bad-bg); color: var(--bad); }
+  .pcard button.pstat:is(.ok, .warn, .bad):hover:not(:disabled) { filter: brightness(.96); }
+  .pcard button.pstat.on { box-shadow: inset 0 0 0 1.5px currentColor; }
+  .pcard .perr { color: var(--bad); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+  .batchbar button { height: 28px; padding: 0 12px; font-size: 13px; }
+  .bprog { flex: 1; min-width: 120px; height: 6px; border-radius: 3px; background: var(--idle-bg); overflow: hidden; }
+  .bprog > i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+
+  /* ---- 身份列表：一行一个身份 ---- */
+  /* 表头和每一行共用同一套列宽 --cols；每列都是固定宽或 minmax(固定宽, fr)，内容再长也不会把某一行的列撑歪。
+     列：勾选 / 邮箱 / 分组 / 套餐 / 备注 / 平台状态 / 浏览器 / 用量（5h·周）/ 脚本任务 / 创建时间 / 操作 / 锁
+     （10-30 用户要求：代理列换成 5h 用量、去掉语言列；代理和语言放在邮箱的悬停提示里；加「套餐」= team 席位按钮） */
+  .list { --cols: 28px minmax(200px, 2.1fr) minmax(70px, 110px) 66px minmax(120px, 1.2fr) minmax(440px, 4.2fr) 76px 136px minmax(150px, 1.8fr) 88px 172px 32px;
+          background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+  .cells { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 10px;
+           min-height: 46px; padding: 0 12px; }
+  .cells > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cells > .c-check, .cells > .c-act, .cells > .c-lock { overflow: visible; }
+  /* 表头吸在吸顶区下面；--toolbar-h 由脚本按吸顶区的实际高度设置（工具栏换行、状态条出现消失时会变） */
+  .cells.head { position: sticky; top: var(--toolbar-h, 0px); z-index: 3; min-height: 38px;
+                border-radius: 11px 11px 0 0; background: var(--card-2); color: var(--muted); font-size: 12px;
+                border-bottom: 1px solid var(--border); }
+  .cells.head .c-act { text-align: right; }
+  .item { position: relative; border-top: 1px solid var(--border); font-size: 13px; transition: background .12s; }
+  /* 分段标题（选了某个分组时）：勾选框和行里的勾选框对齐，左边一道颜色区分段 */
+  .seghead { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 12px; border-top: 1px solid var(--border);
+             background: var(--card-2); font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none; }
+  .seghead:hover { background: var(--row-hover); }
+  .seghead .ck { flex: none; width: 28px; display: flex; align-items: center; justify-content: center; }
+  .seghead .caret { width: 10px; color: var(--muted); }
+  .seghead b { color: var(--text); font-weight: 600; }
+  .seghead .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .seghead.seat { box-shadow: inset 3px 0 0 var(--ok); }
+  .seghead.free { box-shadow: inset 3px 0 0 var(--accent); }
+  .seghead.plat { box-shadow: inset 3px 0 0 var(--warn); }
+  .seghead.out { box-shadow: inset 3px 0 0 var(--bad); }
+  .seghead.other { box-shadow: inset 3px 0 0 var(--border-strong); }
+  /* 行放在 #rows 里（表头之外），这样刷新时只换变了的行，表头和没变的行原样保留 */
+  #rows > :first-child { border-top: 0; }
+  #rows > .item:last-child { border-radius: 0 0 11px 11px; }
+  .item:hover { background: var(--row-hover); }
+  /* 勾选的行：左边一道主色竖条 */
+  .item.selected { background: var(--row-sel); box-shadow: inset 3px 0 0 var(--accent); }
+  .item.locked { background: var(--card-2); }
+  .item.locked :is(.c-status, .c-use, .c-created, .c-task) { opacity: .5; }
+
+  .c-check, .c-lock { display: flex; justify-content: center; }
+  .list input[type=checkbox] { width: 16px; height: 16px; margin: 0; padding: 0; flex: none;
+                               accent-color: var(--accent); cursor: pointer; }
+  .list input[type=checkbox]:disabled { cursor: not-allowed; opacity: .5; }
+  .c-email, .c-use, .c-task, .c-note, .c-group { display: flex; align-items: center; gap: 6px; }
+  .ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--c);
+         box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 20%, transparent); }
+  .name { font-weight: 600; font-size: 13.5px; }
+  .copy { cursor: copy; }
+  .copy:hover { color: var(--accent); }
+  /* 邮箱旁的 ✎：悬停这一行才显示，免得满屏都是铅笔；没有悬停的设备（触屏）一直显示 */
+  button.edit-btn { flex: none; width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
+                    border-radius: 6px; background: transparent; color: var(--muted); opacity: 0; }
+  .item:hover button.edit-btn, button.edit-btn:focus-visible { opacity: 1; }
+  button.edit-btn:hover:not(:disabled) { background: var(--ghost); color: var(--text); }
+  @media (hover: none) { button.edit-btn { opacity: 1; } }
+
+  /* 备注：点格子就地改；没写备注的悬停这一行才显示「添加备注」 */
+  .c-note { cursor: text; color: var(--text-2); }
+  .c-note .empty-note { color: var(--faint); font-size: 12px; opacity: 0; }
+  .item:hover .c-note .empty-note { opacity: 1; }
+  @media (hover: none) { .c-note .empty-note { opacity: 1; } }
+  .c-note input { width: 100%; height: 30px; padding: 0 8px; font-size: 13px; border-color: var(--accent); }
+
+  /* 平台状态：每个上架的平台一个小标签「平台名 状态」，状态文字和颜色照平台（绿 正常 / 黄 暂停调度、待登录 / 红 异常 / 灰 已停用、已归档），
+     多个平台并排、放不下就换行，
+     平台上已归档的加一圈虚线框（不变淡：归档的多是异常号，变淡反而最不显眼）；悬停看异常原因、用量。没上架的空着 */
+  .cells > .c-plat { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 4px; padding: 4px 0; white-space: normal; }
+  .pchip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 7px; border-radius: 5px;
+           font-size: 11.5px; line-height: 19px; background: var(--idle-bg); color: var(--muted); cursor: help; }
+  .pchip.ok { background: var(--ok-bg); color: var(--ok); }
+  .pchip.warn { background: var(--warn-bg); color: var(--warn); }
+  .pchip.bad { background: var(--bad-bg); color: var(--bad); }
+  .pchip.archived { outline: 1px dashed color-mix(in srgb, currentColor 50%, transparent); outline-offset: -1px; }
+  .pchip .pn { opacity: .7; margin-right: 4px; }
+  /* 「用量」列：已用百分比；<70% 绿 / 70~90% 黄 / >90% 红。2026-12-01 起是外部平台（ccmax）记的数据：5 小时 + 周 +
+     5 小时重置倒计时，点击让面板马上向平台重拉；不再本地直接查 claude.ai */
+  .pchip.use { flex: none; font-variant-numeric: tabular-nums; }
+  .usewrap { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; }
+  .use-cd { margin-left: 1px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .usewrap .pchip { cursor: pointer; padding: 0 4px; }   /* 「100%」「周100%」「4:59:59」三个要挤进 136px */
+  .usewrap:hover .pchip { box-shadow: inset 0 0 0 1px currentColor; }
+  .usewrap.busy { opacity: .5; cursor: progress; }
+  .usewrap.stale { opacity: .55; }   /* 没席位了：显示的是有席位时最后查到的，5 小时重置前接着显示 */
+
+  /* 分组标签：没分组的悬停这一行才显示「＋组」 */
+  .gchip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 1px 9px; border-radius: 999px; font-size: 12px;
+           cursor: pointer; white-space: nowrap; background: var(--accent-soft); color: var(--accent); }
+  .gchip:hover:not(.disabled) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+  .gchip.empty { padding: 1px 6px; background: transparent; color: var(--faint); opacity: 0; }
+  .item:hover .gchip.empty { opacity: 1; }
+  .gchip.empty:hover:not(.disabled) { color: var(--accent); box-shadow: none; }
+  @media (hover: none) { .gchip.empty { opacity: 1; } }
+  .gchip.disabled { cursor: default; opacity: .6; }
+  /* 分组标签前的 👑：亮的 = 这个组的管理员；组里其它号悬停这一行才显示（点它设为管理员） */
+  button.admin-btn { flex: none; width: 22px; height: 22px; padding: 0; display: grid; place-items: center;
+                     border-radius: 6px; background: transparent; color: var(--faint); opacity: 0; }
+  .item:hover button.admin-btn, button.admin-btn:focus-visible { opacity: 1; }
+  button.admin-btn:hover { background: var(--ghost); color: var(--warn); }
+  button.admin-btn.on { opacity: 1; color: var(--warn); }
+  button.admin-btn.on svg { fill: currentColor; }
+  @media (hover: none) { button.admin-btn { opacity: 1; } }
+  .admin-plan { display: grid; gap: 3px; margin-bottom: 10px; }
+
+  /* 「套餐」列：按钮上写这个号在 team 里的席位（高级 绿 / 标准 蓝 / 无席位 灰 / 不在 team 黄），点开席位面板。
+     组里没设管理员的号悬停才显示一个淡的「套餐」，点了提示先设管理员 */
+  .c-seat { display: flex; align-items: center; }
+  button.seat-btn { flex: none; height: 24px; padding: 0 8px; font-size: 12px; border-radius: 6px;
+                    background: var(--idle-bg); color: var(--muted); }
+  button.seat-btn:hover:not(:disabled) { background: var(--ghost-hover); color: var(--text); }
+  button.seat-btn.premium { background: var(--ok-bg); color: var(--ok); }
+  button.seat-btn.standard { background: var(--accent-soft); color: var(--accent); }
+  button.seat-btn.absent { background: var(--warn-bg); color: var(--warn); }
+  button.seat-btn:is(.premium, .standard, .absent):hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
+  button.seat-btn.stale { opacity: .55; }   /* 管理员快照过期：显示的是最后一次查到的 */
+  button.seat-btn.none { background: transparent; color: var(--faint); opacity: 0; }
+  .item:hover button.seat-btn.none, button.seat-btn.none:focus-visible { opacity: 1; }
+  @media (hover: none) { button.seat-btn.none { opacity: 1; } }
+  /* 席位面板：每种席位一张卡片（已用/总数），点卡片先选中，下面的确认条点「确认修改」才改（10-30 用户要求防误点） */
+  .seat-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); }
+  .seat-head .grow { flex: 1; }
+  .seat-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+  button.seat-card { height: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px;
+                     border-radius: 10px; background: var(--card-2); color: var(--text); text-align: left; white-space: normal;
+                     box-shadow: inset 0 0 0 1px var(--border); }
+  button.seat-card:hover:not(:disabled) { background: var(--card-2); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  button.seat-card .k { font-size: 12px; color: var(--muted); }
+  button.seat-card .n { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  button.seat-card .t { font-size: 11.5px; color: var(--muted); }
+  button.seat-card.cur { box-shadow: inset 0 0 0 2px var(--accent); opacity: 1; cursor: default; }
+  button.seat-card.cur .t { color: var(--accent); font-weight: 600; }
+  button.seat-card.full .n { color: var(--bad); }
+  button.seat-card.pick, button.seat-card.pick:hover:not(:disabled) { box-shadow: inset 0 0 0 2px var(--warn); }
+  button.seat-card.pick .t { color: var(--warn); font-weight: 600; }
+  .seat-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px;
+                  background: var(--warn-bg); font-size: 13px; }
+  .seat-confirm:empty { display: none; }
+  .seat-confirm .grow { flex: 1; min-width: 180px; }
+
+  .created { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  /* 行内操作：账号 / 代理 用描边小按钮，打开 用浅主色，悬停才变实心，免得满屏蓝按钮 */
+  .c-act { display: flex; justify-content: flex-end; gap: 6px; }
+  .c-act button { height: 28px; padding: 0 10px; font-size: 12.5px; border-radius: 7px; }
+  .c-act button.ghost { background: transparent; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .c-act button.ghost:hover:not(:disabled) { background: var(--ghost); color: var(--text); }
+  .c-act button.open { min-width: 64px; background: var(--accent-soft); color: var(--accent); }
+  .c-act button.open:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
+  /* 「账号」按钮右边的小绿点 = 已经填了账号配置 */
+  .c-act button.has::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 0 2px 4px;
+                             border-radius: 50%; background: var(--ok); vertical-align: middle; }
+  .lock-btn { flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
+              border-radius: 7px; background: transparent; color: var(--faint); }
+  .lock-btn:hover:not(:disabled) { background: var(--ghost); color: var(--text); }
+  .item.locked .lock-btn, .item.locked .lock-btn:hover { background: var(--lock-bg); color: var(--lock); }
+
+  /* 浏览器状态：没打开的只是灰字，开着的才是绿色标签（带呼吸点），一眼看出哪些在跑 */
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; border-radius: 999px;
+          font-size: 12px; background: var(--idle-bg); color: var(--muted); }
+  .pill.stopped { padding: 1px 0; background: none; color: var(--faint); }
+  .pill.running, .pill.starting { background: var(--ok-bg); color: var(--ok); font-weight: 500; }
+  .pill.running::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+                          animation: breathe 1.6s ease-in-out infinite; }
+  .pill.failed { background: var(--bad-bg); color: var(--bad); }
+  @keyframes breathe { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .pill.running::before { animation: none; } }
+  .chip { padding: 1px 7px; border-radius: 6px; font-size: 11px; background: var(--ghost); color: var(--muted); }
+  .mono { font-family: Consolas, ui-monospace, monospace; }
+  .warn-text { color: var(--warn); }
+  .bad-text { color: var(--bad); }
+  .muted { color: var(--muted); }
+  .faint { color: var(--faint); }
+
+  /* 脚本任务：状态标签 + 最新一条消息（点击展开完整日志） + 继续/取消 */
+  .tpill { flex: none; padding: 0 7px; border-radius: 5px; font-size: 11.5px; line-height: 19px; background: var(--idle-bg); color: var(--muted); }
+  .tpill.queued, .tpill.running { background: var(--accent-soft); color: var(--accent); }
+  .tpill.waiting { background: var(--warn-bg); color: var(--warn); }
+  .tpill.done { background: var(--ok-bg); color: var(--ok); }
+  .tpill.failed { background: var(--bad-bg); color: var(--bad); }
+  .tmsg { flex: 1; color: var(--text-2); }
+  .tmsg.done, .tmsg.cancelled { color: var(--muted); }
+  .tmsg.waiting { color: var(--warn); }
+  .tmsg.failed { color: var(--bad); }
+  .tmsg.toggle { cursor: pointer; }
+  .tmsg.toggle:hover { text-decoration: underline; }
+  button.mini { flex: none; height: 24px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+  button.more { flex: none; width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
+                border-radius: 6px; background: transparent; color: var(--muted); }
+  button.more:hover:not(:disabled) { background: var(--ghost); color: var(--text); }
+  button.more svg { transition: transform .15s; }
+  button.more.on svg { transform: rotate(180deg); }
+
+  /* 日志看的是哪个身份：那一行描一圈边、箭头按钮亮起（不改行的签名，不会重建行） */
+  .item.logon { outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -1px; }
+  .item.logon button.more { background: var(--accent-soft); color: var(--accent); }
+
+  /* ---- 全局日志区：固定在窗口底部（10-30 用户要求：不在行里展开日志，点了才加载到这里）---- */
+  /* 只显示一个身份的日志，刷新时只更新这里，列表的行不动，勾选不会乱跳。可以收起、拖上边缘改高度（记在本浏览器） */
+  #logdock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: flex; flex-direction: column;
+             height: var(--dock-h, 280px); background: var(--card); border-top: 1px solid var(--border-strong);
+             box-shadow: 0 -6px 18px rgba(16, 24, 40, .08); font-size: 12.5px; }
+  #logdock.min { height: 38px; }
+  #logdock .grip { flex: none; height: 6px; margin-top: -3px; cursor: ns-resize; }
+  #logdock.min .grip, #logdock.min .dbody { display: none; }
+  #logdock .dbar { flex: none; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px 0 16px;
+                   border-bottom: 1px solid var(--border); }
+  #logdock.min .dbar { border-bottom: 0; }
+  #logdock .dbar .dt { flex: none; font-weight: 600; }
+  #logdock .dbar .dwho { flex: none; max-width: 32%; font-weight: 600; color: var(--accent); }
+  #logdock .dbar .dsub { flex: 1; color: var(--muted); }
+  #logdock .dbar .dsub.failed { color: var(--bad); } #logdock .dbar .dsub.waiting { color: var(--warn); }
+  #logdock .dbar button { flex: none; height: 26px; padding: 0 10px; font-size: 12px; }
+  #logdock .dbody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px 16px; }
+  #logdock .dhead { flex: none; font-weight: 600; }
+  #logdock pre { flex: 1 1 auto; min-height: 0; margin: 0; padding: 8px 10px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+                 font: 11.5px/1.55 Consolas, ui-monospace, monospace; color: var(--text-2);
+                 background: var(--card-2); border: 1px solid var(--border); border-radius: 8px; }
+  #logdock pre.bad { flex: 0 1 auto; max-height: 45%; color: var(--bad); }
+  #logdock .dempty { margin: auto; color: var(--muted); }
+  /* 列表底下留出日志区的高度，翻到底不会被它挡住；--dock-shown 由脚本按日志区实际高度设置 */
+  .wrap { padding-bottom: calc(var(--dock-shown, 38px) + 24px); }
+
+  .empty { padding: 56px 0; text-align: center; color: var(--muted); border-top: 1px solid var(--border); }
+
+  /* 新身份先不插进列表，顶上提示，点了再显示（列表不会跳） */
+  /* 新身份提示：高度 0、按钮浮在列表上面，出现时不会把列表往下顶；往下翻时吸在表头下面，翻到哪都看得见 */
+  .newbar { position: sticky; top: calc(var(--toolbar-h, 0px) + 46px); z-index: 6; height: 0;
+            display: flex; justify-content: center; }
+  .newbar button { flex: none; height: 30px; padding: 0 16px; border-radius: 999px; font-size: 13px; box-shadow: var(--shadow-lg); }
+  /* 分页 */
+  .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+           padding: 10px 4px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pager.top { padding: 0 4px 8px; }
+  .pager .pg { display: flex; align-items: center; gap: 6px; }
+  .pager button { height: 30px; padding: 0 12px; font-size: 13px; }
+  .pager select { height: 30px; width: auto; padding: 0 6px; font-size: 13px; }
+  .pager b { color: var(--text); font-weight: 600; }
+
+  /* 窗口不够宽：先藏掉「创建时间」列（悬停邮箱能看到） */
+  @media (max-width: 1520px) {
+    .list { --cols: 28px minmax(176px, 2.1fr) minmax(70px, 110px) 66px minmax(104px, 1.2fr) minmax(360px, 3.6fr) 76px 136px minmax(130px, 1.8fr) 172px 32px; }
+    .c-created { display: none; }
+  }
+  /* 再窄：每个身份占两行，第一行 邮箱/分组/套餐/状态/5h 用量/操作，第二行 备注/平台状态（跨分组到 5h 用量四列）/脚本任务 */
+  @media (max-width: 1340px) {
+    .cells.head { display: none; }
+    .newbar { top: calc(var(--toolbar-h, 0px) + 8px); }
+    #rows > .item:first-child, #rows > .seghead:first-child { border-radius: 11px 11px 0 0; }
+    #rows > .item:first-child:last-child { border-radius: 11px; }
+    .item .cells { grid-template-columns: 28px minmax(0, 1.5fr) minmax(0, 130px) 66px 76px 136px minmax(0, 1fr) 172px 32px;
+                   grid-template-areas: "check email group seat status use act act lock" ". note plat plat plat plat task task .";
+                   row-gap: 4px; padding: 8px 12px; }
+    .c-check { grid-area: check; } .c-email { grid-area: email; } .c-group { grid-area: group; } .c-seat { grid-area: seat; }
+    .c-status { grid-area: status; } .c-use { grid-area: use; } .c-note { grid-area: note; }
+    .c-plat { grid-area: plat; }
+    .c-task { grid-area: task; } .c-act { grid-area: act; } .c-lock { grid-area: lock; }
+  }
+  /* 更窄：竖着排，邮箱那一行留足宽度 */
+  @media (max-width: 1100px) {
+    .item .cells { grid-template-columns: 24px minmax(0, 1fr) minmax(0, 130px) auto auto auto 28px;
+                   grid-template-areas: "check email group seat status use lock" ". note note plat plat plat plat"
+                                        ". task task task task task task" ". act act act act act act"; }
+    .c-group { justify-content: flex-start; }
+    .c-act { justify-content: flex-start; }
+    .seghead .ck { width: 24px; }   /* 和这个宽度下行里的勾选列一样宽 */
+  }
+  @media (max-width: 800px) {
+    .item .cells { grid-template-columns: 24px auto auto minmax(0, 1fr) 28px;
+                   grid-template-areas: "check email email email lock" ". status seat use use" ". group note note note"
+                                        ". plat plat plat plat" ". task task task task" ". act act act act"; }
+  }
+
+  /* ---- 弹窗 / 提示 ---- */
+  .overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+             padding: 16px; background: var(--overlay); animation: fade .12s ease-out; }
+  .dialog { width: 100%; max-width: 500px; max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column;
+            gap: 12px; padding: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+            box-shadow: var(--shadow-lg); animation: pop .14s ease-out; }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+  .dialog h2 { margin: 0 0 2px; font-size: 16px; word-break: break-all; }
+  .dialog p { margin: 0; line-height: 1.6; }
+  .dialog input { width: 100%; }
+  .dialog label.field, .dialog div.field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+  .dialog label.field .lh, .dialog div.field .lh { color: var(--muted); font-size: 12px; }
+  .dialog .dcount { font-size: 16px; font-weight: 800; color: var(--accent); }
+  .dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  .dialog label.check input { width: 16px; height: 16px; flex: none; accent-color: var(--accent); cursor: pointer; }
+  .dialog .radios { display: flex; flex-wrap: wrap; gap: 6px 20px; min-height: 36px; align-items: center; }
+  .dialog .fields { display: flex; flex-direction: column; gap: 12px; }
+  /* 参数声明了 width 的脚本：分栏排（third 一行三个、half 一行两个，没写的独占一行） */
+  .dialog.form-wide { max-width: 640px; }
+  @keyframes dialog-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+  .dialog.nudge { animation: dialog-nudge .18s ease-in-out; }
+  .dialog .fields.grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px 16px; align-items: end; }
+  .dialog .fields.grid > * { grid-column: span 6; }
+  .dialog .fields.grid > .w-third { grid-column: span 2; }
+  .dialog .fields.grid > .w-half { grid-column: span 3; }
+  .dialog .fields.grid > label.check { align-self: center; }
+  /* 参数分组（脚本参数写了 group）：每组一个框、各排各的，加参数不会把别的组挤乱 */
+  .dialog fieldset.pgroup { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 12px; margin: 0; min-width: 0; }
+  .dialog fieldset.pgroup > legend { font-size: 12px; color: var(--muted); padding: 0 6px; }
+  .dialog fieldset.pgroup.hot { border-color: var(--accent); background: var(--accent-soft); }
+  /* 文字参数下面的「最近用过」（参数写了 recent）：点一下填进去，连同那次的别的参数 */
+  .recent { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .recent .rc { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px 1px 8px; border: 1px solid var(--border); border-radius: 10px;
+                background: var(--card-2); color: var(--text); cursor: pointer; }
+  .recent .rc:hover { border-color: var(--accent); }
+  .recent .rc.run { border-color: var(--ok); }
+  .recent .rc .st { font-size: 11px; color: var(--muted); }
+  .recent .rc.run .st { color: var(--ok); }
+  .recent .rc .x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 12px; line-height: 1; }
+  .recent .rc .x:hover { color: var(--bad); }
+  .dialog fieldset.pgroup.off { opacity: .45; }
+  .dialog [data-hint] > span { cursor: help; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+  .dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .dialog .names { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow: auto; padding: 10px;
+                   border: 1px solid var(--border); border-radius: 8px; background: var(--card-2); }
+  .dialog .names span { padding: 2px 9px; border-radius: 6px; font-size: 12px; background: var(--ghost); }
+  .dialog .names span[title]:hover { background: var(--accent-soft); color: var(--accent); }
+  .dialog .names span.skip { color: var(--warn); background: var(--warn-bg); }
+  .dialog .fails { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .hint.warn { color: var(--warn); }
+  .result { min-height: 20px; font-size: 13px; word-break: break-all; }
+  /* 卡号管理弹框 */
+  .cards { width: min(980px, 88vw); }
+  .cards table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .cards th { text-align: left; font-weight: 500; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .cards td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+  .cards tr.off td { color: var(--muted); }
+  .cards .num { font-variant-numeric: tabular-nums; font-family: Consolas, ui-monospace, monospace; }
+  .cards .tag { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 12px; }
+  .cards .tag.ok { color: var(--ok); background: var(--ok-bg); }
+  .cards .tag.bad { color: var(--bad); background: var(--bad-bg); }
+  .cards .tag.warn { color: var(--warn); background: var(--warn-bg); }
+  .cards .ops { display: flex; gap: 4px; justify-content: flex-end; }
+  .cards .ops button { padding: 3px 8px; font-size: 12px; }
+  .cards .empty { padding: 18px 8px; color: var(--muted); text-align: center; }
+  .cards .bal { width: 92px; padding: 3px 6px; text-align: right; font-variant-numeric: tabular-nums; }
+  .cards .note { margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 1.7; white-space: normal; }
+  .cards .scroll { max-height: 52vh; overflow: auto; }
+  /* 代理管理弹框：表格样式和卡号管理共用（.cards），多一个加代理的文本框 */
+  .mproxy textarea { width: 100%; box-sizing: border-box; font: 12px/1.5 Consolas, ui-monospace, monospace; }
+  .mproxy .note-in { width: 110px; padding: 3px 6px; }
+  .mproxy h3 { font-size: 13px; font-weight: 600; margin: 14px 0 4px; }
+  .mproxy .scroll { max-height: 36vh; }
+  .mproxy td { padding-top: 4px; padding-bottom: 4px; }
+  .mproxy .scroll.hist { max-height: 20vh; border: 1px solid var(--border); border-radius: 8px; }
+  .mproxy .scroll.hist th { position: sticky; top: 0; background: var(--card-2); }
+  .mproxy td.why { white-space: normal; max-width: 320px; }
+  .ledger { width: min(1040px, 90vw); }
+  .ledger .bar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; font-size: 13px; }
+  .ledger .bar select { width: auto; padding: 4px 8px; }
+  .ledger .bar .sum { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ledger h3 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  .ledger .scroll { max-height: 34vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .ledger .scroll.small { max-height: 22vh; }
+  .ledger table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .ledger th { position: sticky; top: 0; background: var(--card-2); text-align: left; font-weight: 500; color: var(--muted); padding: 5px 8px; white-space: nowrap; }
+  .ledger td { padding: 5px 8px; border-top: 1px solid var(--border); white-space: nowrap; }
+  .ledger td.r, .ledger th.r { text-align: right; font-variant-numeric: tabular-nums; }
+  .ledger td.num { font-family: Consolas, ui-monospace, monospace; }
+  .ledger tr.bad td { color: var(--muted); }
+  .ledger td.why { white-space: normal; max-width: 300px; color: var(--muted); }
+  /* 宽度跟着弹框走（原来写死 520px，比弹框内容区 498px 宽，点进输入框整块往左歪、左边被切掉；12-07 修） */
+  .cardform { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; width: 100%; min-width: 0; }
+  .cardform .wide { grid-column: 1 / -1; }
+  /* 卡号、CVV 用等宽字：4 位一组对得齐，数字好核对（12-07） */
+  .cardform input.mono { font-family: Consolas, "Cascadia Mono", ui-monospace, monospace; font-size: 14px; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+  .cardform input.cvc { width: 96px; align-self: flex-start; text-align: center; letter-spacing: .32em; }
+  /* 全局脚本的进度条（首页顶上一条 + 执行日志弹框里一条） */
+  #gprog { display: flex; flex-direction: column; gap: 8px; }
+  #gprog:not(:empty) { margin-bottom: 12px; }
+  .gp { padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+  #gprog .gp { cursor: pointer; }
+  #gprog .gp:hover { border-color: var(--border-strong); }
+  .gp-head { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+  .gp-title { font-weight: 600; white-space: nowrap; }
+  .gp-text { flex: 1; min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gp-time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gp-pct { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 3.2em; text-align: right; }
+  .gp-x { all: unset; cursor: pointer; color: var(--muted); padding: 0 4px; font-size: 14px; line-height: 1; }
+  .gp-x:hover { color: var(--text); background: none; }
+  .gp-bar { position: relative; height: 8px; margin-top: 8px; border-radius: 99px; background: var(--card-2);
+            border: 1px solid var(--border); overflow: hidden; }
+  .gp-bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--accent); transition: width .6s ease; }
+  .gp-bar.unknown i { width: 30% !important; animation: gp-slide 1.4s ease-in-out infinite alternate; }
+  @keyframes gp-slide { from { margin-left: 0; } to { margin-left: 70%; } }
+  .gp-bar b { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-strong); }
+  .gp.done .gp-bar i { background: var(--ok); }
+  .gp.failed .gp-bar i { background: var(--bad); }
+  .gp.cancelled .gp-bar i { background: var(--warn); }
+  .gp.done .gp-pct { color: var(--ok); } .gp.failed .gp-pct { color: var(--bad); } .gp.cancelled .gp-pct { color: var(--warn); }
+  .result.ok { color: var(--ok); }
+  .result.bad { color: var(--bad); }
+  .result.warn { color: var(--warn); }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  .actions .left { margin-right: auto; }
+  /* Cookie 弹框（账号弹框里点进来）：比普通弹框宽，上面是加载出来的表，下面是可编辑的 JSON */
+  .dialog.wide { max-width: 940px; }
+  .ckbar { display: flex; gap: 8px; }
+  .ckbar input { flex: 1; }
+  .cktable { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .cktable:empty { display: none; }
+  .cktable table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .cktable th, .cktable td { padding: 5px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
+  .cktable tr:last-child td { border-bottom: 0; }
+  .cktable th { position: sticky; top: 0; background: var(--card-2); color: var(--muted); font-weight: 500; }
+  .cktable td.v { max-width: 300px; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, monospace; cursor: copy; }
+  .cktable td.v:hover { color: var(--accent); }
+  .cktable td.f .chip + .chip { margin-left: 4px; }
+  .cktable .empty { padding: 14px; text-align: center; color: var(--muted); font-size: 13px; }
+  .dialog textarea.ckedit { min-height: 160px; }
+  textarea { width: 100%; min-height: 220px; padding: 10px 12px; resize: vertical; outline: none;
+             font: 13px/1.5 Consolas, monospace; background: var(--card); border: 1px solid var(--border-strong); border-radius: 8px; }
+  textarea.param-lines { min-height: 96px; white-space: pre; overflow-x: auto; }
+  #toast { position: fixed; left: 50%; bottom: calc(var(--dock-shown, 38px) + 16px); z-index: 20; max-width: calc(100% - 32px);
+           padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--bg); box-shadow: var(--shadow-lg);
+           transform: translate(-50%, 8px); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 760px) {
+    .wrap { padding: 0 14px calc(var(--dock-shown, 38px) + 24px); }
+    .sticktop { position: static; }   /* 窄屏上工具栏折成好几行，吸顶会占掉半屏 */
+    .newbar { top: 8px; }
+    form.create { flex-wrap: wrap; }
+    form.create #name, form.create #proxy { flex: 1 1 100%; }
+    form.create button { flex: 1; }
+    #search, .runner select, #group-select { width: 100%; max-width: none; }
+    .gfilter { width: 100%; }
+    .seg { width: 100%; } .seg button { flex: 1; }
+    .runner { margin-left: 0; width: 100%; }
+    .runner .vsep { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1>身份面板</h1>
+      <p><a href="/proxies/">代理占用与到期</a> · <a href="/nodes" target="nodes">成员机</a></p>
+      <p>固定指纹 · 独立 Cookie 和代理 · 锁定的身份不能做任何操作</p>
+    </div>
+    <form id="create" class="create">
+      <input id="name" maxlength="50" placeholder="邮箱（不带 @ 自动补随机域名）" autocomplete="off" spellcheck="false">
+      <input id="proxy" placeholder="HTTP 代理（可选）用户名:密码@IP:端口" autocomplete="off" spellcheck="false">
+      <button id="random-btn" class="ghost" type="button" title="随机用户名@随机域名 填进身份名；代理按模板换一个随机 sid（换 IP）">随机生成</button>
+      <button id="create-btn" type="submit">新建身份</button>
+    </form>
+  </header>
+
+  <div id="gprog"></div>
+
+  <div class="sticktop" id="sticktop">
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="搜索邮箱 / 备注（按 / 聚焦）" autocomplete="off">
+    <div class="seg" id="seg"></div>
+    <div class="gfilter">
+      <select id="group-select" aria-label="按分组筛选"></select>
+      <button id="pin-btn" class="ghost pin-btn" type="button"></button>
+    </div>
+    <div class="runner">
+      <button id="select-all" class="ghost" type="button">全选</button>
+      <button id="move-btn" class="ghost" type="button">移动分组</button>
+      <button id="proxy-batch-btn" class="ghost" type="button">改代理</button>
+      <button id="delete-btn" class="ghost del" type="button">删除</button>
+      <span class="vsep"></span>
+      <select id="script-select" aria-label="选择脚本"></select>
+      <button id="task-run" type="button">执行</button>
+      <span class="vsep"></span>
+      <button id="autoreg-btn" class="ghost" type="button">自动注册</button>
+      <button id="mproxy-btn" class="ghost" type="button" title="订阅流程里成员用的代理池：加代理、删代理、开关、检测出口、看哪条给了哪一队">代理管理</button>
+      <button id="cards-btn" class="ghost" type="button" title="订阅流程付款用的卡：加卡、删卡、开关、改余额">卡号管理</button>
+    </div>
+  </div>
+
+  <div class="conn" id="conn" hidden>连接不上面板服务，请确认 panel.py 还在运行</div>
+  <div class="batchbar" id="autobar" hidden></div>
+  <div class="batchbar" id="batchbar" hidden></div>
+  <div id="platbar" hidden></div>
+  </div>
+  <div class="newbar" id="newbar" hidden></div>
+  <div class="pager top" id="pager-top" hidden></div>
+  <div class="list" id="list"></div>
+  <div class="pager" id="pager" hidden></div>
+</div>
+<div id="logdock"></div>
+<div id="toast"></div>
+
+<script>
+const PROXY_HINT = '支持 用户名:密码@IP:端口、IP:端口:用户名:密码、http://用户名:密码@IP:端口、IP:端口，留空表示不用代理';
+// 地区支持状态由后端 Claude 官方名单判断。
+const TASK_STATES = { queued: '排队中', running: '运行中', waiting: '等你操作', done: '完成', failed: '失败', cancelled: '已取消' };
+const FILTERS = [['all', '全部'], ['running', '运行中'], ['stopped', '未打开'], ['locked', '已锁定']];
+const ICON_LOCK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>';
+const ICON_UNLOCK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.8"/></svg>';
+const ICON_CHEVRON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const ICON_PIN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+const ICON_CROWN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5Z"/></svg>';
+const ICON_EDIT ='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+// 列表的列，顺序和 CSS 里 --cols 一致。身份名就是邮箱，所以第一列直接用邮箱当身份标识
+const COLUMNS = [['check', ''], ['email', '邮箱（身份）'], ['group', '分组'], ['seat', '套餐'], ['note', '备注'], ['plat', '平台状态'],
+  ['status', '浏览器'], ['use', '用量 5h·周'], ['task', '脚本任务'], ['created', '创建时间'], ['act', '操作'], ['lock', '']];
+
+const $ = (id) => document.getElementById(id);
+const listEl = $('list'), segEl = $('seg'), searchEl = $('search'), connEl = $('conn');
+const nameEl = $('name'), proxyEl = $('proxy'), createBtn = $('create-btn'), toastEl = $('toast');
+const randomBtn = $('random-btn');
+const scriptSelect = $('script-select'), taskRunBtn = $('task-run'), selectAllBtn = $('select-all');
+const autoregBtn = $('autoreg-btn'), autobarEl = $('autobar'), batchbarEl = $('batchbar'), platbarEl = $('platbar');
+const deleteBtn = $('delete-btn'), groupSelect = $('group-select'), moveBtn = $('move-btn'), pinBtn = $('pin-btn');
+const proxyBatchBtn = $('proxy-batch-btn');
+// 自动注册/随机生成的代理模板默认值（上次填的记住）；{rand} 会被替换成随机数，换 IP
+let batchProxy = '';
+try { batchProxy = localStorage.getItem('panel.batchProxy') || ''; } catch (e) {}
+
+let identities = [];
+let scripts = [];
+let autoreg = null;           // 自动注册开关状态
+let batch = null;             // 批量执行（限并发）状态
+let plats = [];               // 各外部平台的概况（没配平台、或面板还没重启到新版时是空的）
+const selected = new Set();   // 勾选的身份，用于批量执行脚本
+const reloginDone = new Set(); // 已处理过的「重新登录(刷新sk)」成功任务 id（成功后取消勾选只做一次）
+const starting = new Map();   // 点了"打开"但还没检测到浏览器在运行的身份，避免重复点击
+let logName = null;           // 底部日志区正在看的身份（10-30 起不在行里展开日志，见 renderDock）
+try { logName = localStorage.getItem('panel.logName') || null; } catch (e) {}
+let filter = 'all';
+let groupFilter = '';         // 按分组筛选（'' = 全部分组，'__none__' = 未分组）
+let groups = [];              // 所有分组名
+let groupsLoaded = false;     // 分组名单拉到过没有（拉到之前不能拿它判断「选中的分组被删了」）
+let pinnedGroups = [];        // 钉在下拉框顶部的分组，存在本浏览器
+let groupAdmins = {};         // 分组 -> 管理员身份名（👑）：管理员脚本（踢人、改域名）在它的浏览器里执行
+let search = '';
+let noteEditing = null;       // 正在单元格里改备注的身份：这期间列表不重绘，免得每 2 秒的刷新把输入框冲掉
+
+// 身份数据。身份上千个时整表重画会卡、新号插在最上面列表会一直跳，所以：
+// - 增量拉数据（只拿变了的），按行复用 DOM（只换变了的行），分页显示；
+// - 后来新出现的身份（自动注册等）先不插进列表，顶上提示"有 N 个新身份"，点了才放进来。
+const byName = new Map();      // 身份名 -> 服务端最新数据（含还没放进列表的新身份）
+let order = [];                // 全部身份名，最新的在前
+const shown = new Set();       // 已放进列表的身份
+const createdHere = new Set(); // 在本页手动新建的：出现后直接放进列表
+let pendingNew = [];           // 新出现、还没放进列表的身份名
+let firstLoad = true;
+let deltaVer = 0, deltaEpoch = '', deltaOk = true;
+const logs = new Map();        // 日志区里那个身份的完整任务（含日志）；列表数据里不带日志
+const PAGE_SIZES = [50, 100, 200, 500];
+let page = 0, pageSize = 100;
+try { pageSize = PAGE_SIZES.includes(Number(localStorage.getItem('panel.pageSize'))) ? Number(localStorage.getItem('panel.pageSize')) : 100; } catch (e) {}
+const newbarEl = $('newbar'), pagerTopEl = $('pager-top'), pagerEl = $('pager');
+const rowsEl = document.createElement('div');
+rowsEl.id = 'rows';
+listEl.append(rowsEl);
+let headEl = null;
+try { filter = localStorage.getItem('panel.filter') || 'all'; } catch (e) {}
+try { groupFilter = localStorage.getItem('panel.group') || ''; } catch (e) {}
+try { pinnedGroups = JSON.parse(localStorage.getItem('panel.pinnedGroups') || '[]').filter(g => typeof g === 'string'); } catch (e) {}
+
+// 表头吸在吸顶区（工具栏 + 状态条）下面，工具栏换行、状态条出现消失时跟着调整
+const stickEl = $('sticktop');
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--toolbar-h', stickEl.offsetHeight + 'px');
+}).observe(stickEl);
+
+async function api(path, body) {
+  const init = body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  };
+  const res = await fetch(path, init);
+  const data = await res.json();
+  if (!res.ok) {
+    const err = new Error(data.error || res.statusText);
+    err.status = res.status;
+    err.code = data.code;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+let toastTimer;
+function toast(text) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3000);
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function btn(label, cls, onClick) {
+  const b = el('button', cls, label);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+// 弹窗：action.onClick 返回 false 时保持打开（例如检测、保存失败）
+function showDialog({ title, body, actions }) {
+  const overlay = el('div', 'overlay');
+  const dialog = el('div', 'dialog');
+  dialog.append(el('h2', '', title), ...body);
+  const bar = el('div', 'actions');
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+  // 防误关（12-03 用户：「参数设置窗口 很容易误点关闭」）：
+  //   带输入框的弹框（参数设置、卡号管理这些）：点外面不关，只能点「取消」这类按钮；Esc 只在一个字都没改过时才关。
+  //   别的弹框（日志、提示）：照旧点外面 / Esc 关，但要按下和松开都在外面才算——
+  //   在框里按住鼠标选字、拖到外面松手，以前也会被当成点了外面
+  const isForm = () => !!dialog.querySelector('input, select, textarea');
+  let edited = false, downOutside = false;
+  dialog.addEventListener('input', () => { edited = true; });
+  const nudge = () => { dialog.classList.remove('nudge'); void dialog.offsetWidth; dialog.classList.add('nudge'); };
+  const onKey = (ev) => {
+    if (ev.key !== 'Escape' || !overlay.isConnected) return;
+    if (isForm() && edited) return nudge();
+    close();
+  };
+  for (const a of actions) {
+    const b = el('button', [a.kind, a.left ? 'left' : ''].filter(Boolean).join(' '), a.label);
+    b.type = 'button';
+    b.addEventListener('click', async () => {
+      if (!a.onClick) return close();
+      b.disabled = true;
+      try {
+        if ((await a.onClick(b)) !== false) close();
+      } finally {
+        b.disabled = false;
+      }
+    });
+    bar.append(b);
+  }
+  dialog.append(bar);
+  overlay.append(dialog);
+  overlay.addEventListener('mousedown', (ev) => { downOutside = ev.target === overlay; });
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target !== overlay || !downOutside) return;
+    downOutside = false;
+    if (isForm()) return nudge();     // 抖一下，提示要点按钮才关
+    close();
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.append(overlay);
+  return { close, dialog };
+}
+
+// ---------- 筛选 ----------
+
+function isRunning(item) {
+  return item.status === 'running' || starting.has(item.name);
+}
+
+// 界面上称呼一个身份都用邮箱；没有邮箱的老身份退回目录名
+function label(item) {
+  return item.email || item.name;
+}
+
+// 服务端结果里只有身份名（目录名），换成界面上显示的邮箱
+function labelOf(name) {
+  const item = byName.get(name);
+  return item ? label(item) : name;
+}
+
+// 搜索也搜平台状态文字（搜「异常」就是平台上异常的号，方便勾出来批量重新登录）和带 tag 的平台名（搜「aka3」）
+function matchesSearch(item) {
+  return !search || [item.name, item.email, item.note,
+                     ...(item.platforms || []).flatMap(p => [p.label, p.platform + (p.tag || '')])]
+    .some(v => (v || '').toLowerCase().includes(search));
+}
+
+function matches(item) {
+  if (!matchesSearch(item)) return false;
+  if (groupFilter === '__none__' && item.group) return false;
+  if (groupFilter && groupFilter !== '__none__' && item.group !== groupFilter) return false;
+  if (filter === 'running') return isRunning(item);
+  if (filter === 'stopped') return !isRunning(item);
+  if (filter === 'locked') return item.locked;
+  return true;
+}
+
+// 当前筛选 + 分段折叠 + 分页后的视图：matched 全部符合条件的，visible 参与分页的，slice 当前页的
+function listView() {
+  const matched = identities.filter(matches);
+  let visible = matched, segs = null;
+  if (segmented()) {
+    segs = new Map(SEGS.map(([k]) => [k, []]));
+    for (const i of matched) segs.get(segOf(i)).push(i);
+    visible = SEGS.flatMap(([k]) => (collapsedSegs.has(segKey(k)) ? [] : segs.get(k)));   // 折叠的段不占分页
+  }
+  const pages = Math.max(1, Math.ceil(visible.length / pageSize));
+  if (page >= pages) page = pages - 1;
+  const slice = visible.slice(page * pageSize, (page + 1) * pageSize);
+  return { matched, visible, segs, pages, slice };
+}
+
+// 全选只作用于当前页里没锁定的身份（别的页已勾的保持不动）
+function selectable() {
+  return listView().slice.filter(i => !i.locked);
+}
+
+function toggleSelectAll() {
+  const cands = selectable();
+  const allOn = cands.every(i => selected.has(i.name));
+  cands.forEach(i => (allOn ? selected.delete(i.name) : selected.add(i.name)));
+  render();
+}
+
+// ---------- 绘制 ----------
+
+// 每次刷新、每次操作都调它。表头、没变的行、没变的按钮都原样保留，只动变了的部分（不打断悬停、展开的日志）
+function render(force) {
+  const now = Date.now();
+  for (const [name, t] of starting) {
+    const item = byName.get(name);
+    const done = item?.status === 'running' || (item?.status === 'failed' && now - t > 3000);
+    if (!item || done || now - t > 30000) starting.delete(name);
+  }
+  // 删掉的、锁定的身份不能留在勾选里
+  for (const name of [...selected]) {
+    const item = byName.get(name);
+    if (!item || item.locked) selected.delete(name);
+  }
+  // 「claude.ai 重新登录(刷新sk)」成功后取消勾选（11-16 用户要求）。按任务 id 只处理一次，之后手动再勾上不会被取消
+  for (const item of byName.values()) {
+    const t = item.task;
+    if (t && t.script === 'claude_relogin' && t.state === 'done' && t.id && !reloginDone.has(t.id)) {
+      reloginDone.add(t.id);
+      selected.delete(item.name);
+    }
+  }
+  if (logName && byName.size && !byName.has(logName)) setLogName(null);   // 日志区里的身份被删了
+  renderSeg();
+  renderGroupFilter();
+  renderRunner();
+  renderAutoreg();
+  renderBatch();
+  renderPlatforms();
+  renderNewbar();
+  renderDock();
+  if (noteEditing) return;   // 改完备注会强制重绘一次，那时再画列表
+  renderList();
+}
+
+let segSig = '';
+function renderSeg() {
+  const counts = { all: 0, running: 0, stopped: 0, locked: 0 };
+  for (const i of identities) {
+    if (!matchesSearch(i)) continue;
+    counts.all++;
+    isRunning(i) ? counts.running++ : counts.stopped++;
+    if (i.locked) counts.locked++;
+  }
+  const sig = JSON.stringify([counts, filter]);
+  if (sig === segSig) return;   // 没变就不重建，免得鼠标悬停时按钮闪
+  segSig = sig;
+  segEl.replaceChildren(...FILTERS.map(([key, label]) => {
+    const b = btn('', key === filter ? 'on' : '', () => {
+      filter = key;
+      page = 0;
+      try { localStorage.setItem('panel.filter', key); } catch (e) {}
+      render();
+    });
+    b.append(label, el('span', 'n', String(counts[key])));
+    return b;
+  }));
+}
+
+// 各分组的身份数（'__none__' = 未分组）
+function groupCounts() {
+  const count = new Map();
+  for (const i of identities) count.set(i.group || '__none__', (count.get(i.group || '__none__') || 0) + 1);
+  return count;
+}
+
+// 要显示的分组，分成 [钉住的, 其它的]：没有成员的不显示（keep 除外，比如正在筛的那个，免得下拉框跳走）。
+// 两段里都按"最近一次有身份移进来"的时间倒序（group_at = 身份移进当前分组的时间）；没有时间的按 groups 原顺序
+function visibleGroups(count, keep = '') {
+  const latest = new Map();
+  for (const i of identities) if (i.group && (i.group_at || 0) > (latest.get(i.group) || 0)) latest.set(i.group, i.group_at);
+  const vis = groups.filter(g => count.get(g) || g === keep).sort((a, b) => (latest.get(b) || 0) - (latest.get(a) || 0));
+  const pinned = vis.filter(g => pinnedGroups.includes(g));
+  return [pinned, vis.filter(g => !pinned.includes(g))];
+}
+
+// 分组筛选下拉：全部分组 / 未分组 / 钉住的分组 / 其它分组（带数量）
+let groupSig = '';
+function renderGroupFilter() {
+  // 当前选中的分组可能已被删/改名，兜底回"全部"。分组名单还没拉到时不判断：打开页面时脚本列表常常先回来、
+  // 先画一次，那时 groups 还是空的，会把记住的分组误清掉（刷新页面后分组筛选跳回「全部」）
+  if (groupsLoaded && groupFilter && groupFilter !== '__none__' && !groups.includes(groupFilter)) groupFilter = '';
+  renderPinBtn();
+  const count = groupCounts();
+  const [pinned, rest] = visibleGroups(count, groupFilter);
+  const label = g => [g, `${g}（${count.get(g) || 0}）`];
+  const head = [['', `全部分组（${identities.length}）`]];
+  if (count.get('__none__') || groupFilter === '__none__') head.push(['__none__', `未分组（${count.get('__none__') || 0}）`]);
+  const sig = JSON.stringify([head, pinned.map(label), rest.map(label), groupFilter]);
+  // 没变不重建；下拉正打开着也先不动（重建会把它收起来），下次刷新再说
+  if (sig === groupSig || document.activeElement === groupSelect) return;
+  groupSig = sig;
+  const opt = ([v, text]) => { const o = el('option', '', text); o.value = v; return o; };
+  const section = (title, list) => { const og = el('optgroup'); og.label = title; og.append(...list.map(label).map(opt)); return og; };
+  groupSelect.replaceChildren(...head.map(opt),
+    ...(pinned.length ? [section('📌 置顶', pinned), ...(rest.length ? [section('其它分组', rest)] : [])] : rest.map(label).map(opt)));
+  groupSelect.value = groupFilter;
+}
+
+// 置顶按钮：先在下拉里选一个分组，点它钉到下拉框顶部 / 取消
+function renderPinBtn() {
+  const g = groupFilter && groupFilter !== '__none__' ? groupFilter : '';
+  const on = !!g && pinnedGroups.includes(g);
+  if (pinBtn.dataset.sig === `${g}|${on}`) return;
+  pinBtn.dataset.sig = `${g}|${on}`;
+  pinBtn.innerHTML = ICON_PIN;
+  pinBtn.classList.toggle('on', on);
+  pinBtn.disabled = !g;
+  pinBtn.title = !g ? '先在左边下拉里选一个分组，再点这里把它钉到下拉框顶部'
+    : on ? `取消置顶「${g}」` : `把「${g}」钉到下拉框顶部`;
+  pinBtn.setAttribute('aria-label', on ? '取消置顶分组' : '置顶分组');
+}
+
+// 新身份提示条：后来新出现的身份（自动注册等）先不插进列表，点了才放进来、回到第一页
+function renderNewbar() {
+  const n = pendingNew.length;
+  newbarEl.hidden = !n;
+  if (!n || newbarEl.dataset.n === String(n)) return;
+  newbarEl.dataset.n = String(n);
+  newbarEl.replaceChildren(btn(`↑ 有 ${n} 个新身份，点击显示`, '', () => {
+    for (const name of pendingNew) shown.add(name);
+    rebuildIdentities();
+    page = 0;
+    render();
+    window.scrollTo({ top: 0 });
+  }));
+}
+
+function renderRunner() {
+  const n = selected.size;
+  // 全局脚本（GLOBAL = True）和身份无关：不用勾选就能执行，勾了也不看
+  const glob = !!scripts.find(s => s.name === scriptSelect.value)?.global;
+  taskRunBtn.textContent = glob || !n ? '执行' : `执行（${n}）`;
+  taskRunBtn.title = glob ? '这个脚本和身份无关，不用勾选身份，直接执行' : n ? `对选中的 ${n} 个身份执行所选脚本` : '先在列表里勾选身份';
+  taskRunBtn.disabled = glob ? false : (!n || !scripts.length);
+  deleteBtn.textContent = n ? `删除（${n}）` : '删除';
+  deleteBtn.title = n ? `删除选中的 ${n} 个身份` : '先在列表里勾选要删除的身份';
+  deleteBtn.disabled = !n;
+  moveBtn.textContent = n ? `移动分组（${n}）` : '移动分组';
+  moveBtn.title = n ? `把选中的 ${n} 个移到某分组` : '先勾选身份；或直接点行里的分组标签';
+  moveBtn.disabled = !n;
+  proxyBatchBtn.textContent = n ? `改代理（${n}）` : '改代理';
+  proxyBatchBtn.title = n ? `给选中的 ${n} 个身份批量换代理，一行一个、一个身份一个` : '先在列表里勾选要改代理的身份';
+  proxyBatchBtn.disabled = !n;
+  const cands = selectable();
+  const allOn = cands.length > 0 && cands.every(i => selected.has(i.name));
+  selectAllBtn.textContent = allOn ? '取消全选' : '全选';
+  selectAllBtn.disabled = !cands.length;
+  // 自动注册开关
+  const auOn = autoreg && autoreg.on;
+  autoregBtn.textContent = auOn ? '自动注册中…' : '自动注册';
+  autoregBtn.classList.toggle('del', !!auOn);   // 开着时标红，点一下停止
+}
+
+function renderAutoreg() {
+  // 自动注册状态条：开着、或还有在跑的收尾时显示
+  const a = autoreg;
+  if (!a || (!a.on && !a.running && a.stopped)) { autobarEl.hidden = true; return; }
+  autobarEl.hidden = false;
+  const stat = (cls, label, n) => { const s = el('span', 'bstat ' + cls, ''); s.append(label + ' ', el('b', '', String(n))); return s; };
+  autobarEl.replaceChildren(
+    el('b', '', a.on ? `自动注册中（${a.threads} 线程${a.desktop >= 2 ? ' · 桌面' + a.desktop : ''}）` : (a.running ? '自动注册停止中…' : '自动注册已停')),
+    stat('running', '运行', a.running),
+    stat('done', '成功', a.done),
+    stat('failed', '失败', a.failed),
+    Object.assign(stat('manual', 'IP 失败', a.ip_failed || 0),
+                  { title: '打开浏览器前就失败：代理连不上 claude.ai、查不到出口 IP、出口不在支持地区。没进入注册流程，不算在「失败」里' }),
+    Object.assign(stat('manual', '弹图', a.captcha_failed || 0),
+                  { title: '浏览器里出码弹了选图题，按设定（不走打码平台）直接判失败。不算在「失败」里' }),
+    a.on ? btn('停止', 'danger', stopAutoreg) : el('span', 'bstat', '关掉后不再建新号'),
+  );
+}
+
+async function stopAutoreg() {
+  try { autoreg = await api('/api/autoreg', { on: false }); render(true); } catch (e) { toast(e.message); }
+}
+
+let shownStopReason = '';   // 已经弹过框的停止原因（同一批只弹一次）
+
+function renderBatch() {
+  // 批量执行状态条：在跑、或还有在收尾时显示
+  const a = batch;
+  // 脚本要求停掉这一批（如 aka 出口 IP 容量满了要换 IP）：弹框说明，排队的已经不执行了
+  if (a && a.stop_reason && a.stop_reason !== shownStopReason) {
+    shownStopReason = a.stop_reason;
+    showDialog({ title: `批量执行「${a.title}」已停止`,
+                 body: [el('p', '', a.stop_reason), el('div', 'hint', '排队中的身份都没有执行，正在执行的会跑完；处理好后重新勾选执行即可。')],
+                 actions: [{ label: '知道了' }] });
+  }
+  if (!a || (!a.on && !a.running && !a.queued && a.stopped)) { batchbarEl.hidden = true; return; }
+  batchbarEl.hidden = false;
+  const stat = (cls, label, n) => { const s = el('span', 'bstat ' + cls, ''); s.append(label + ' ', el('b', '', String(n))); return s; };
+  const left = a.on ? `执行「${a.title}」（并发 ${a.concurrency}）`
+    : a.stop_reason ? `已停止：${a.stop_reason.slice(0, 40)}…`
+    : (a.running || a.queued ? '批量执行停止中…' : '批量执行已完成');
+  batchbarEl.replaceChildren(
+    el('b', '', left),
+    stat('running', '执行中', a.running),
+    stat('', '排队', a.queued),
+    stat('done', '完成', a.done),
+    stat('failed', '失败', a.failed),
+    (a.on || a.queued) ? btn('停止', 'danger', stopBatch) : el('span', 'bstat', `共 ${a.total} 个`),
+  );
+}
+
+async function stopBatch() {
+  try {
+    batch = await api('/api/task/batch', { on: false }); render(true);
+    if (batch.running) toast(`已停止：排队的不再执行，正在跑的 ${batch.running} 个已发取消，几秒内退出`);
+  } catch (e) { toast(e.message); }
+}
+
+// 平台概况：每个平台一张卡片。点状态小块 = 按这个状态搜索（列表里只剩这种状态的身份），再点一次取消
+let platSig = '';
+function renderPlatforms() {
+  const sig = JSON.stringify([plats, search]);
+  if (sig === platSig) return;
+  platSig = sig;
+  platbarEl.hidden = !plats.length;
+  platbarEl.replaceChildren(...plats.map((p) => {
+    const card = el('div', 'pcard' + (p.error ? ' err' : ''));
+    const head = el('div', 'phead');
+    const name = el('b', '', p.label);
+    name.title = `${p.label} 平台`;
+    head.append(name);
+    const when = p.error ? `${p.checked_at} 失败` : p.updated_at ? `${p.updated_at} 更新` : '';
+    head.append(el('span', 'pwhen', when));
+    const r = btn('↻', 'prefresh', refreshPlatforms);
+    r.title = '马上重新拉一次平台状态（平时自动每分钟一次）';
+    head.append(r);
+    card.append(head);
+
+    const stats = el('div', 'pstats');
+    if (p.pending) stats.append(el('span', 'pstat', '正在拉状态…'));
+    for (const [label, level, n] of p.counts || []) {
+      const on = search === label.toLowerCase();
+      const b = btn('', 'pstat ' + (['ok', 'warn', 'bad'].includes(level) ? level : '') + (on ? ' on' : ''),
+                    () => setSearch(on ? '' : label));
+      b.append(label, el('b', '', String(n)));
+      b.title = on ? '再点一次取消筛选' : `列表里只看平台上「${label}」的身份`;
+      stats.append(b);
+    }
+    if (p.not_in_panel) {
+      const s = el('span', 'pstat');
+      s.append('面板外', el('b', '', String(p.not_in_panel)));
+      s.title = '平台上有、但面板里没有对应邮箱的身份的号';
+      stats.append(s);
+    }
+    if (stats.childNodes.length) card.append(stats);
+    if (p.error) {
+      const e = el('div', 'perr', '拉状态失败：' + p.error);
+      e.title = p.error;
+      card.append(e);
+    }
+    return card;
+  }));
+}
+
+async function refreshPlatforms() {
+  try {
+    await api('/api/platforms/refresh', {});
+    toast('正在重新拉平台状态，几秒后列表自动更新');
+  } catch (e) { toast(e.message); }
+}
+
+function setSearch(text) {
+  searchEl.value = text;
+  search = text.trim().toLowerCase();
+  page = 0;
+  render();
+}
+
+async function startBatch(script, params, concurrency) {
+  try { localStorage.setItem('panel.batchConc', String(concurrency)); } catch (e) {}
+  if (script.name === 'claude_join_team') toast('先查一下 team 还有没有空闲席位…');
+  try {
+    batch = await api('/api/task/batch', { on: true, names: [...selected], script: script.name, params, concurrency });
+    toast(script.admin ? `「${script.title}」交给 ${batch.total} 个管理员执行` + (batch.note ? `（${batch.note}）` : '')
+      : `开始执行「${script.title}」（${batch.total} 个，并发 ${batch.concurrency}）`);
+    render(true); refresh();
+  } catch (e) {
+    if (e.code !== 'no_seats') { toast(e.message); return false; }
+    // 加入 team 前查席位不够：关掉执行弹框（要改勾选），另弹框说明，说明可能有好几行
+    toastEl.classList.remove('show');
+    showDialog({ title: `「${script.title}」没有执行`, body: e.message.split('\n').map((line) => el('p', '', line)),
+                 actions: [{ label: '知道了' }] });
+  }
+}
+
+// 按行复用：每行算一个签名（数据 + 启动中），没变就沿用原来的 DOM，变了才重建这一行。
+// 勾选、日志区在看哪个不进签名（10-30 用户：勾选时页面上下乱跳、勾选会乱跑——原来勾一下 / 日志一刷新整行连日志框重建），
+// 每次画完在原来的行上改（syncRow）。只画当前页（默认 100 个），身份再多也不卡。
+const rowCache = new Map();   // 身份名 -> { sig, el }
+const emptyEls = new Map();
+let headSig = '';
+
+function rowSig(item) {
+  return JSON.stringify([item, starting.has(item.name), item.group ? groupAdmins[item.group] || '' : '']);
+}
+
+// 勾选状态、日志区高亮：直接改已有的行，不重建
+function syncRow(node) {
+  const on = selected.has(node._name);
+  node.classList.toggle('selected', on);
+  if (node._check && node._check.checked !== on) node._check.checked = on;
+  node.classList.toggle('logon', node._name === logName);
+}
+
+function emptyRow(text) {
+  if (!emptyEls.has(text)) emptyEls.set(text, el('div', 'empty', text));
+  return emptyEls.get(text);
+}
+
+function rowNode(item) {
+  const sig = rowSig(item);
+  const hit = rowCache.get(item.name);
+  if (hit && hit.sig === sig) return hit.el;
+  const r = row(item);
+  rowCache.set(item.name, { sig, el: r });
+  return r;
+}
+
+// ---------- 分段（选了某个分组时） ----------
+// 10-30 用户要求"有席位的、无席位的、异常的聚合一下"，分类和顺序用户定的，只对当前分组有效（全部分组 / 未分组照旧按时间排）：
+// 有套餐 → 在 team 没套餐 → 有上架历史标记（平台状态列有标签，含归档、异常的）→ 没在 team → 其他（组没设管理员 / 还没查过席位）。
+// 一个号只进第一个对得上的段，段内仍按创建时间新→旧。段标题点一下折叠（按分组记在浏览器里），标题上的勾选框勾这一段（含别的页）
+const SEGS = [['seat', '有套餐'], ['free', '在 team、没套餐'], ['plat', '有上架历史标记'], ['out', '没在 team'], ['other', '其他']];
+let collapsedSegs = new Set();
+try { collapsedSegs = new Set(JSON.parse(localStorage.getItem('panel.collapsedSegs') || '[]')); } catch (e) {}
+const segHeads = new Map();   // 段 + 是否「续」 -> { sig, el }
+
+const segmented = () => !!groupFilter && groupFilter !== '__none__';
+const segKey = seg => groupFilter + '\n' + seg;
+
+function segOf(item) {
+  const s = item.seat;
+  if (s && s.tier) return s.tier === 'unassigned' ? 'free' : 'seat';
+  if ((item.platforms || []).length) return 'plat';
+  return s && s.absent ? 'out' : 'other';
+}
+
+function toggleSegFold(seg) {
+  const k = segKey(seg);
+  collapsedSegs.has(k) ? collapsedSegs.delete(k) : collapsedSegs.add(k);
+  try { localStorage.setItem('panel.collapsedSegs', JSON.stringify([...collapsedSegs])); } catch (e) {}
+  render();
+}
+
+function toggleSegSelect(seg) {
+  const cands = identities.filter(i => matches(i) && !i.locked && segOf(i) === seg);
+  const allOn = cands.every(i => selected.has(i.name));
+  cands.forEach(i => (allOn ? selected.delete(i.name) : selected.add(i.name)));
+  render();
+}
+
+function segHeadNode(seg, items, cont) {
+  const cands = items.filter(i => !i.locked), n = cands.filter(i => selected.has(i.name)).length;
+  const folded = collapsedSegs.has(segKey(seg));
+  const key = seg + (cont ? '+' : ''), sig = JSON.stringify([items.length, cands.length, n, folded]);
+  const hit = segHeads.get(key);
+  if (hit && hit.sig === sig) return hit.el;
+  const h = el('div', 'seghead ' + seg);
+  const box = el('input');
+  box.type = 'checkbox';
+  box.checked = n > 0 && n === cands.length;
+  box.indeterminate = n > 0 && n < cands.length;
+  box.disabled = !cands.length;
+  box.title = '勾选 / 取消这一段（含别的页，跳过锁定的）';
+  box.addEventListener('click', ev => ev.stopPropagation());
+  box.addEventListener('change', () => toggleSegSelect(seg));
+  const ck = el('span', 'ck');
+  ck.append(box);
+  h.append(ck, el('span', 'caret', folded ? '▸' : '▾'), el('b', '', SEGS.find(([k]) => k === seg)[1]),
+    el('span', 'n', String(items.length)), ...(cont ? [el('span', 'n', '（续上页）')] : []),
+    ...(n ? [el('span', 'n', `已勾 ${n}`)] : []));
+  h.title = folded ? '点击展开这一段' : '点击折叠这一段';
+  h.addEventListener('click', () => toggleSegFold(seg));
+  segHeads.set(key, { sig, el: h });
+  return h;
+}
+
+// 分段时这一页要画的：段标题放在这段第一行所在的页（折叠了的放在它的位置所在的页），一段跨页时下一页顶上补一个「续」
+function segmentedNodes(segs, total, pages) {
+  const from = page * pageSize, to = from + pageSize, last = page === pages - 1;
+  const out = [];
+  let idx = 0;
+  for (const [k] of SEGS) {
+    const items = segs.get(k);
+    if (!items.length) continue;
+    const at = idx;
+    if (at >= from && (at < to || last)) out.push(segHeadNode(k, items, false));
+    if (collapsedSegs.has(segKey(k))) continue;
+    for (const item of items) {
+      if (idx >= from && idx < to) {
+        if (idx === from && at < from) out.push(segHeadNode(k, items, true));
+        out.push(rowNode(item));
+      }
+      idx++;
+    }
+  }
+  return out;
+}
+
+function renderList() {
+  const { matched, visible, segs, pages, slice } = listView();
+
+  // 表头（全选框的状态）变了才重建
+  const cands = slice.filter(i => !i.locked);
+  const nSel = cands.filter(i => selected.has(i.name)).length;
+  const hs = `${cands.length}/${nSel}`;
+  if (!headEl || hs !== headSig) {
+    const h = headRow(cands, nSel);
+    headEl ? headEl.replaceWith(h) : listEl.prepend(h);
+    headEl = h;
+    headSig = hs;
+  }
+
+  let desired;
+  if (!identities.length) desired = [emptyRow(pendingNew.length ? '新身份在上面的提示里，点一下显示' : '还没有身份，在上面输入邮箱或点「随机生成」新建一个')];
+  else if (!matched.length) desired = [emptyRow('没有符合条件的身份')];
+  else desired = segs ? segmentedNodes(segs, visible.length, pages) : slice.map(rowNode);
+  // 把 #rows 的子节点调成 desired 的顺序：位置对的不动，只插入 / 挪动 / 删掉需要变的
+  let ref = rowsEl.firstChild;
+  for (const node of desired) {
+    if (ref === node) ref = ref.nextSibling;
+    else rowsEl.insertBefore(node, ref);
+  }
+  while (ref) { const next = ref.nextSibling; ref.remove(); ref = next; }
+  for (const node of desired) if (node._name) syncRow(node);
+  if (rowCache.size > identities.length + 300) {
+    for (const name of [...rowCache.keys()]) if (!byName.has(name)) rowCache.delete(name);
+  }
+  renderPager(visible.length, pages);
+}
+
+// 分页条：上面一个简版（多页时才有），下面一个带「每页几个」
+let pagerSig = '';
+function renderPager(total, pages) {
+  const sig = JSON.stringify([total, pages, page, pageSize]);
+  if (sig === pagerSig || document.activeElement?.closest?.('.pager select')) return;
+  pagerSig = sig;
+  const go = (p) => () => {
+    page = Math.min(Math.max(0, p), pages - 1);
+    render();
+    listEl.scrollIntoView({ block: 'start' });
+  };
+  const nav = () => {
+    const box = el('span', 'pg');
+    const first = btn('首页', 'ghost', go(0)), prev = btn('‹ 上一页', 'ghost', go(page - 1));
+    const next = btn('下一页 ›', 'ghost', go(page + 1)), last = btn('末页', 'ghost', go(pages - 1));
+    first.disabled = prev.disabled = page === 0;
+    next.disabled = last.disabled = page >= pages - 1;
+    box.append(first, prev, next, last);
+    return box;
+  };
+  const info = () => {
+    const s = el('span', '');
+    s.append('共 ', el('b', '', String(total)), ' 个');
+    if (pages > 1) s.append(' · 第 ', el('b', '', String(page + 1)), ` / ${pages} 页`);
+    return s;
+  };
+  pagerTopEl.hidden = pages <= 1;
+  if (pages > 1) pagerTopEl.replaceChildren(info(), nav());
+  pagerEl.hidden = total <= PAGE_SIZES[0];
+  if (pagerEl.hidden) return;
+  const size = el('select');
+  size.setAttribute('aria-label', '每页显示几个');
+  size.replaceChildren(...PAGE_SIZES.map((n) => { const o = el('option', '', `每页 ${n} 个`); o.value = n; return o; }));
+  size.value = String(pageSize);
+  size.addEventListener('change', () => {
+    const firstIndex = page * pageSize;   // 换每页个数后，尽量停在原来那一批身份附近
+    pageSize = Number(size.value);
+    page = Math.floor(firstIndex / pageSize);
+    try { localStorage.setItem('panel.pageSize', String(pageSize)); } catch (e) {}
+    size.blur();
+    render();
+  });
+  const right = el('span', 'pg');
+  right.append(size, nav());
+  pagerEl.replaceChildren(info(), right);
+}
+
+// 表头：最左边的勾选框 = 全选/取消全选（只管当前页）
+function headRow(cands, n) {
+  const head = el('div', 'cells head');
+  for (const [key, label] of COLUMNS) head.append(el('div', 'c-' + key, label));
+  const all = el('input');
+  all.type = 'checkbox';
+  all.checked = n > 0 && n === cands.length;
+  all.indeterminate = n > 0 && n < cands.length;
+  all.disabled = !cands.length;
+  all.title = '全选 / 取消全选（当前页里没锁定的身份）';
+  all.addEventListener('change', toggleSelectAll);
+  head.firstChild.append(all);
+  return head;
+}
+
+// 一个身份一行；有日志可看时，点「脚本任务」那格或箭头在底部日志区看（不在行里展开）
+function row(item) {
+  const isStarting = starting.has(item.name);
+  const running = item.status === 'running';
+  const locked = !!item.locked;
+  const t = item.task;
+  const failLog = item.status === 'failed' && item.detail;
+  // 列表数据里不带日志，只有条数 log_n（旧后端还是整份 log）；点了才单独取
+  const nLog = t ? (t.log_n ?? (t.log || []).length) : 0;
+  const hasDetail = !!(nLog || failLog);
+  const toggle = () => showLog(item.name);
+
+  const r = el('div', 'item' + (locked ? ' locked' : ''));
+  r._name = item.name;   // syncRow 用：勾选、日志区高亮直接改这一行
+  r.style.setProperty('--c', item.color);
+  const cells = el('div', 'cells');
+  const cell = (key, ...kids) => { const c = el('div', 'c-' + key); c.append(...kids); cells.append(c); return c; };
+
+  // 勾选框：只改勾选集合和这一行的样式，行不重建（重建会让页面跳、点到别的行）
+  const check = el('input');
+  check.type = 'checkbox';
+  check.disabled = locked;
+  check.title = locked ? '已锁定，不能选中执行' : '勾选后可以批量执行脚本';
+  check.addEventListener('change', () => {
+    check.checked ? selected.add(item.name) : selected.delete(item.name);
+    syncRow(r);
+    render();   // 表头全选框、分段标题、执行按钮上的数字
+  });
+  r._check = check;
+  cell('check', check);
+
+  cell('email', ...identityCell(item));
+  cell('group', ...adminBtn(item), groupChip(item));   // 单独一列，不再挤在邮箱后面把邮箱截断
+  cell('seat', seatBtn(item));
+
+  // 备注：点格子就地改
+  const noteEl = cell('note', noteText(item));
+  noteEl.addEventListener('click', () => editNote(item, noteEl));
+
+  cell('plat', ...platCell(item));
+
+  // 浏览器状态
+  const status = isStarting ? '启动中…' : { running: '运行中', failed: '启动失败', stopped: '未打开' }[item.status];
+  cell('status', el('span', 'pill ' + (isStarting ? 'starting' : item.status), status));
+
+  cell('use', ...useCell(item));
+
+  cell('task', ...taskCell(item, hasDetail, toggle));
+
+  const created = el('span', 'created mono', (item.created_at || '').slice(5, 16));
+  created.title = '创建于 ' + item.created_at;
+  cell('created', created);
+
+  // 操作按钮；账号按钮带小绿点 = 除了邮箱还填了别的账号配置（密码、2FA 等）
+  const keys = Object.keys(item.account || {});
+  const filled = keys.some(k => k !== 'email');
+  const accountBtn = btn('账号', 'ghost' + (filled ? ' has' : ''), () => editAccount(item));
+  accountBtn.title = filled ? '账号配置里的键：' + keys.join('、') : '账号配置里只有邮箱，密码、2FA 等在这里填，脚本用 ctx.get("键名") 读取';
+  const proxyBtn = btn('代理', 'ghost', () => editProxy(item));
+  proxyBtn.title = '当前代理：' + proxyText(item) + '\n点击修改';
+  const openBtn = btn(running ? '已打开' : isStarting ? '启动中…' : '打开', 'open', () => openIdentity(item));
+  accountBtn.disabled = proxyBtn.disabled = locked;
+  openBtn.disabled = locked || running || isStarting;
+  if (locked) accountBtn.title = proxyBtn.title = openBtn.title = '已锁定，先解锁';
+  const actBtns = [accountBtn, proxyBtn, openBtn];
+  if (running) {
+    // 运行中才有「关闭」：在浏览器内部关掉，不管窗口在哪个虚拟桌面都能关（点 X 有时关不干净）
+    const closeBtn = btn('关闭', 'ghost del', () => closeIdentity(item));
+    closeBtn.title = '在浏览器内部关闭这个身份（不受窗口在哪个桌面影响）';
+    actBtns.push(closeBtn);
+  }
+  cell('act', ...actBtns);
+
+  // 锁
+  const lockBtn = btn('', 'lock-btn', () => (locked ? confirmUnlock(item) : lockIdentity(item)));
+  lockBtn.innerHTML = locked ? ICON_LOCK : ICON_UNLOCK;
+  lockBtn.title = locked ? '已锁定，点击解锁' : '锁定：锁定后不能打开、执行脚本、改代理和账号配置';
+  lockBtn.setAttribute('aria-label', locked ? '解锁' : '锁定');
+  cell('lock', lockBtn);
+
+  r.append(cells);
+  syncRow(r);
+  return r;
+}
+
+// 第一列：颜色点 + 邮箱（就是身份）+ ✎ 改邮箱。邮箱点一下就复制，手动登录时方便粘贴。
+// 代理、语言没有单独的列，创建时间在窄窗口里会被藏掉，都在悬停邮箱的提示里
+function identityCell(item) {
+  const dot = el('span', 'dot');
+  dot.title = '浏览器窗口顶部色条和工具栏身份标签是这个颜色';
+  const text = label(item);
+  const s = el('span', 'name ell copy', text);
+  s.title = [
+    text,
+    ...(item.email ? [] : ['（还没设邮箱，点 ✎ 设置）']),
+    ...(item.email && item.name !== item.email ? ['身份目录：' + item.name] : []),
+    '代理 ' + proxyText(item),
+    '语言 ' + (item.locale || '待定（首次打开时按出口国家确定）'),
+    '创建于 ' + item.created_at,
+    '点击复制',
+  ].join('\n');
+  s.addEventListener('click', async () => {
+    toast((await copyText(text)) ? '已复制 ' + text : '复制失败，请手动选中复制');
+  });
+  const edit = btn('', 'edit-btn', () => editEmail(item));
+  edit.innerHTML = ICON_EDIT;
+  edit.disabled = !!item.locked;
+  edit.title = item.locked ? '已锁定，先解锁' : '修改邮箱';
+  edit.setAttribute('aria-label', '修改邮箱');
+  return [dot, s, edit];
+}
+
+// 行里的分组小标签：点击把这个身份移到别的组
+function groupChip(item) {
+  const g = item.group;
+  const c = el('span', 'gchip' + (g ? '' : ' empty') + (item.locked ? ' disabled' : ''), g || '＋组');
+  c.title = item.locked ? '已锁定' : (g ? `分组：${g}（点击移动）` : '点击加入分组');
+  if (!item.locked) c.addEventListener('click', (e) => { e.stopPropagation(); moveGroup([item]); });
+  return c;
+}
+
+// 分组标签前的 👑：亮的是这个组的管理员；组里其它号悬停这一行才显示，点它设为管理员（一组一个，替换旧的要确认）。
+// 管理员脚本（踢人、改域名）勾组里的号执行时，都换到管理员的浏览器里跑
+function adminBtn(item) {
+  const g = item.group;
+  if (!g) return [];
+  const cur = groupAdmins[g] || '';
+  const on = cur === item.name;
+  const b = btn('', 'admin-btn' + (on ? ' on' : ''), () => (on ? unsetAdmin(g, item)
+    : cur ? replaceAdmin(g, cur, item) : setAdmin(g, item)));
+  b.innerHTML = ICON_CROWN;
+  b.title = on ? `「${g}」组的管理员：勾组里的号执行管理员脚本（踢人、改域名）时，都在这个号的浏览器里执行\n点击取消`
+    : `设为「${g}」组的管理员` + (cur ? `（现在是 ${labelOf(cur)}）` : '');
+  b.setAttribute('aria-label', on ? '取消分组管理员' : '设为分组管理员');
+  return [b];
+}
+
+async function setAdmin(group, item) {
+  try {
+    groupAdmins = (await api('/api/group/admin', { group, name: item.name })).admins || {};
+    toast(`「${group}」组的管理员：${label(item)}`);
+    render();
+  } catch (e) { toast(e.message); }
+}
+
+function replaceAdmin(group, cur, item) {
+  showDialog({
+    title: `换「${group}」组的管理员？`,
+    body: [el('p', '', `现在是 ${labelOf(cur)}，换成 ${label(item)}。以后这个组的管理员脚本都在新管理员的浏览器里执行。`)],
+    actions: [{ label: '取消', kind: 'ghost' }, { label: '换', onClick: () => setAdmin(group, item) }],
+  });
+}
+
+function unsetAdmin(group, item) {
+  showDialog({
+    title: `取消「${group}」组的管理员？`,
+    body: [el('p', '', `取消后 ${label(item)} 只是普通组员，这个组没有管理员，勾组里的号执行管理员脚本会被跳过。`)],
+    actions: [{ label: '取消', kind: 'ghost' }, {
+      label: '取消管理员', kind: 'danger', onClick: async () => {
+        try {
+          groupAdmins = (await api('/api/group/admin', { group, name: '' })).admins || {};
+          toast(`「${group}」组没有管理员了`);
+          render();
+        } catch (e) { toast(e.message); }
+      },
+    }],
+  });
+}
+
+// 管理员脚本执行前的预览：勾选的身份按分组换成管理员，每个管理员带几个组员；找不到管理员的列出来
+function adminPreview() {
+  const plan = new Map(), skip = new Map();
+  for (const n of selected) {
+    const it = byName.get(n);
+    const g = it && it.group;
+    const admin = g && groupAdmins[g];
+    if (!admin) { const why = g ? `「${g}」组没设管理员` : '没分组'; skip.set(why, (skip.get(why) || 0) + 1); continue; }
+    if (!plan.has(admin)) plan.set(admin, [g, 0]);
+    if (n !== admin) plan.get(admin)[1]++;
+  }
+  const box = el('div', 'hint admin-plan');
+  box.append(el('div', '', '管理员脚本：不在勾选的号上执行，换到各组管理员（👑）的浏览器里执行，勾选的组员是操作对象。'));
+  for (const [admin, [g, n]] of plan) box.append(el('div', '', `👑 ${labelOf(admin)}（${g}）：组员 ${n} 个`));
+  for (const [why, n] of skip) box.append(el('div', 'warn-text', `跳过 ${n} 个：${why}`));
+  if (!plan.size) box.append(el('div', 'bad-text', '勾选的号都找不到管理员：先在分组列点 👑 给分组设管理员'));
+  return box;
+}
+
+// ---------- team 席位（「套餐」列） ----------
+// 席位数据来自分组管理员的席位快照（item.seat；面板直接走接口查的，或席位脚本存的），点按钮弹出席位面板，
+// 点某种席位直接在管理员浏览器里改
+
+const SEAT_SCRIPT = 'claude_team_seat';
+const ACTIVE = ['queued', 'running', 'waiting'];
+
+// 高级席位各 team 叫法不一样：team_bendep_nonprofit_premium、team_tier_1（和 team_standard 并存）；和 claude_web.seat_kind 一致
+function tierKind(t) {
+  t = (t || '').toLowerCase();
+  if (t === 'unassigned') return 'unassigned';
+  if (t.includes('premium') || /tier_\d/.test(t)) return 'premium';
+  return t.includes('standard') ? 'standard' : '';
+}
+function tierLabel(t) {
+  return { premium: '高级', standard: '标准', unassigned: '无席位' }[tierKind(t)] || t || '?';
+}
+const tierClass = t => ({ premium: 'premium', standard: 'standard' })[tierKind(t)] || '';
+
+function seatBtn(item) {
+  const admin = item.group && groupAdmins[item.group];
+  const s = admin ? item.seat : null;
+  const b = btn(!s ? '套餐' : (s.absent ? '不在team' : tierLabel(s.tier)) + (s.stale ? '?' : ''),
+    'seat-btn ' + (!admin ? 'none' : !s ? '' : s.absent ? 'absent' : tierClass(s.tier)) + (s && s.stale ? ' stale' : ''),
+    () => seatDialog(item));
+  b.disabled = !!item.locked;
+  b.title = item.locked ? '已锁定，先解锁'
+    : !admin ? (item.group ? `「${item.group}」组还没设管理员（分组列点 👑），设了才能查、改席位` : '没分组：先移进分组、给分组设管理员，才能查、改席位')
+    : !s ? '还没查过这个 team 的席位，点开查看、修改'
+    : (s.stale ? `席位数据过期：管理员 ${admin} 从 ${fmtTime(s.updated)} 起一直没查成功（登录失效？），下面是那时的状态，暂停按它自动查用量\n` : '')
+      + (s.absent ? '管理员上次查的时候，这个号不在 team 里（还没加入，或已被踢）\n点开刷新'
+        : `team 席位：${tierLabel(s.tier)}（${s.tier}）` + (s.role && s.role !== 'user' ? `\n角色：${s.role}` : '') + '\n点开查看、修改');
+  return b;
+}
+
+function fmtTime(sec) {
+  const d = new Date(sec * 1000), p = n => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// 席位面板：team 各种席位 已用/总数，这个号现在是哪种；点卡片选中，确认条里点「确认修改」才在管理员浏览器里改
+// （防误点，满了的、当前的点不了）。
+// 打开先显示上次的快照，同时用管理员的登录态直接走接口查一次（不开浏览器，几秒）；直接查失败可以退回用管理员浏览器查。
+// 改席位时每 1.5 秒看一次管理员的任务进度，跑完显示结果、刷新数字
+function seatDialog(item) {
+  if (!item.group) return toast('没分组：先移进分组，再给分组设管理员（分组列点 👑）');
+  if (!groupAdmins[item.group]) return toast(`「${item.group}」组还没设管理员：在分组列点 👑 设置`);
+  const head = el('div', 'seat-head'), cards = el('div', 'seat-tiers'), foot = el('div', 'hint'), result = el('div', 'result');
+  const confirmBar = el('div', 'seat-confirm');
+  const refreshBtn = btn('刷新', 'mini ghost', () => query());
+  refreshBtn.title = '用管理员的登录态直接走接口重新查（不开浏览器，几秒）';
+  const browserBtn = btn('用管理员浏览器查', 'mini ghost', () => run(''));
+  browserBtn.title = '直接查不了时的退路：打开管理员的浏览器，在里面查一次（约半分钟）';
+  let info = null, waitId = null, busy = false, other = null;   // other = 管理员正在跑的别的脚本
+  let querying = false, qerr = '';   // 直接查：进行中 / 上次失败的原因
+  let pending = null;                 // 点了、还没确认的席位
+  const alive = () => document.body.contains(cards);
+  const say = (cls, text) => { result.className = 'result' + (cls ? ' ' + cls : ''); result.textContent = text; };
+
+  const tierState = (snap, me, t) => {
+    const used = snap.counts[t] || 0, cap = snap.quantities[t] || 0;
+    const unlimited = t === 'unassigned' || (snap.unlimited || []).includes(t);
+    const full = !unlimited && used >= cap;
+    const cur = !!me && me.tier === t;
+    return { used, cap, unlimited, full, cur, off: cur || full || busy || querying || !me || !!other };
+  };
+
+  const card = (snap, me, t) => {
+    const { used, cap, unlimited, full, cur, off } = tierState(snap, me, t);
+    const pick = pending === t;
+    const b = btn('', 'seat-card' + (cur ? ' cur' : '') + (full ? ' full' : '') + (pick ? ' pick' : ''), () => {
+      pending = pick ? null : t;   // 再点一次 = 取消选中
+      draw();
+    });
+    b.append(el('span', 'k', tierLabel(t)),
+      el('span', 'n', t === 'unassigned' ? `${used} 人` : unlimited ? `${used}` : `${used}/${cap}`),
+      el('span', 't', cur ? '当前' : full ? '已满' : pick ? '待确认' : `点击改成${tierLabel(t)}`));
+    b.disabled = off;
+    b.title = t + (full ? '\n满了：先把别人改成别的席位再改（不会自动加购席位）' : '');
+    return b;
+  };
+
+  const draw = () => {
+    const snap = info && info.snapshot, me = info && info.member;
+    // 数据刷新后选中的已经选不了（变成当前的 / 满了 / 不在 team 了）就取消选中
+    const st = pending && snap && (snap.tiers || []).includes(pending) ? tierState(snap, me, pending) : null;
+    if (pending && (!st || st.cur || st.full || !me)) pending = null;
+    const ok = btn('确认修改', 'mini', () => { const t = pending; pending = null; run(t); });
+    ok.disabled = busy || querying || !!other;
+    confirmBar.replaceChildren(...(!pending ? [] : [
+      el('span', 'grow', `把 ${label(item)} 从「${tierLabel(me.tier)}」改成「${tierLabel(pending)}」？`
+        + `（在管理员 ${labelOf(info.admin)} 的浏览器里执行）`),
+      btn('取消', 'mini ghost', () => { pending = null; draw(); }),
+      ok,
+    ]));
+    head.replaceChildren(el('span', '', `👑 ${labelOf((info && info.admin) || groupAdmins[item.group])}（${item.group}）`),
+      el('span', 'grow'), el('span', 'faint', querying ? '正在查…' : snap ? '更新于 ' + fmtTime(snap.updated) : '还没查过'),
+      ...(qerr ? [browserBtn] : []), refreshBtn);
+    refreshBtn.disabled = busy || querying;
+    browserBtn.disabled = busy || querying || !!other;
+    cards.replaceChildren(...(snap ? (snap.tiers || []).map(t => card(snap, me, t)) : []));
+    foot.textContent = !snap ? '' : `共 ${snap.total} 人` + (snap.pending ? `，待接受邀请 ${snap.pending}` : '')
+      + (me ? `；这个号现在是「${tierLabel(me.tier)}」` + (me.role && me.role !== 'user' ? `（${me.role}）` : '')
+         : '；这个号不在 team 成员里（还没加入？），改不了席位');
+    if (other) say('warn', `管理员正在执行「${other.title || other.script}」，等它跑完再改`);
+  };
+
+  const load = async () => {
+    try { apply(await api('/api/seats?name=' + encodeURIComponent(item.name))); }
+    catch (e) { say('bad', e.message); }
+  };
+
+  // 直接走接口查（不开浏览器）
+  const query = async () => {
+    querying = true;
+    draw();
+    try {
+      const r = await api('/api/seats/query', { name: item.name });
+      if (qerr) say('', '');
+      qerr = '';
+      querying = false;
+      apply(r);
+      if (busy) poll();   // 查的时候正好有人点了改席位
+    } catch (e) {
+      qerr = e.message;
+      say('bad', qerr + '（可以点「用管理员浏览器查」）');
+    }
+    querying = false;
+    if (alive()) draw();
+  };
+
+  const apply = r => {
+    info = r;
+    const t = info.task || {};
+    const active = ACTIVE.includes(t.state);
+    if (!waitId && active && t.script === SEAT_SCRIPT) waitId = t.id;   // 之前点的还没跑完（关了弹框又打开）
+    other = null;
+    if (waitId && t.id === waitId) {
+      busy = active;
+      if (t.state === 'queued') say('', `等管理员 ${labelOf(info.admin)} 的浏览器${info.admin_running ? '接任务' : '打开（约半分钟）'}…`);
+      else say(active ? '' : t.state === 'done' ? 'ok' : 'bad', t.message || t.state);
+      if (!active) waitId = null;
+    } else {
+      busy = false;
+      waitId = null;
+      if (active) other = t;
+    }
+    draw();
+  };
+
+  const poll = async () => {
+    while (alive()) {
+      await load();
+      if (!busy) return;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  };
+
+  async function run(tier) {
+    busy = true;
+    qerr = '';
+    draw();
+    say('', tier ? `正在把这个号改成「${tierLabel(tier)}」…` : '正在用管理员浏览器查…');
+    try {
+      const r = await api('/api/seats', { name: item.name, tier });
+      waitId = r.task_id;
+      if (r.opening) say('', `管理员 ${labelOf(r.admin)} 的浏览器没开，正在打开（约半分钟），打开后执行…`);
+    } catch (e) { busy = false; say('bad', e.message); draw(); return; }
+    poll();
+  }
+
+  showDialog({ title: `套餐 · ${label(item)}`, body: [head, cards, foot, confirmBar, result], actions: [{ label: '关闭', kind: 'ghost' }] });
+  draw();
+  (async () => {
+    await load();
+    if (!alive() || !info) return;
+    if (busy) poll();   // 之前点的改席位还没跑完：等它（跑完脚本自己会存最新快照）
+    else query();
+  })();
+}
+
+// navigator.clipboard 只在安全来源（127.0.0.1 / localhost / https）可用，用局域网 IP 打开面板时退回 execCommand
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const ta = el('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
+// 平台状态格：上架了的平台每个一个标签「平台名 状态」（状态文字、颜色照平台），多个平台并排、放不下换行；
+// 平台名后面跟 tag（aka 是方案 ID：「aka3」，同一个号上了几个方案好区分）；
+// 悬停看原因和用量（5 小时用量另有一列，见 useCell）
+function platCell(item) {
+  return (item.platforms || []).map((p) => {
+    const c = el('span', `pchip ${p.level}${p.archived ? ' archived' : ''}`);
+    c.append(el('span', 'pn', (plats.find(x => x.name === p.platform)?.label || p.platform) + (p.tag || '')), p.label);
+    c.title = [
+      `${p.platform}${p.tag || ''}：${p.label}${p.archived ? '（平台上已归档）' : ''}`,
+      ...(p.detail ? ['原因：' + p.detail] : []),
+      ...Object.entries(p.extra || {}).map(([k, v]) => `${k}：${v}`),
+      `平台账号 ID：${p.account_id}`,
+    ].join('\n');
+    return c;
+  });
+}
+
+function noteText(item) {
+  if (!item.note) return el('span', 'empty-note', '添加备注');
+  const s = el('span', 'ell', item.note);
+  s.title = item.note + '\n点击修改';
+  return s;
+}
+
+// 就地改备注：回车或点别处保存，Esc 取消，清空 = 删除备注。锁定的身份也能改（备注不碰账号）
+function editNote(item, cellEl) {
+  if (noteEditing) return;
+  noteEditing = item.name;
+  const input = el('input');
+  input.value = item.note || '';
+  input.maxLength = 500;
+  input.placeholder = '回车保存，Esc 取消';
+  input.spellcheck = false;
+  input.autocomplete = 'off';
+  cellEl.replaceChildren(input);
+  input.focus();
+  input.select();
+  let finished = false;
+  const finish = async (save) => {
+    if (finished) return;   // 回车保存后重绘会让输入框失焦，再触发一次 blur，这里挡掉
+    finished = true;
+    const value = input.value.trim();
+    if (save && value !== (item.note || '')) {
+      try {
+        const r = await api('/api/note', { name: item.name, note: value });
+        // 先改本地数据再重绘，不用等下一次刷新，不会闪回旧备注
+        for (const it of [item, identities.find(i => i.name === item.name)]) if (it) it.note = r.note;
+        toast(r.note ? '已保存备注' : '已清除备注');
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+    noteEditing = null;
+    render(true);
+    refresh();
+  };
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+// 代理（悬停提示里用）：有 sid 写 sid（同一家代理主机都一样，区分身份靠 sid），后面跟打码后的完整地址
+function proxyText(item) {
+  if (!item.proxy) return '⚠ 未配置代理';
+  const disp = item.proxy_display || '';
+  const sid = disp.match(/sid-([A-Za-z0-9]+)/);
+  return sid ? `sid-${sid[1]}（${disp}）` : disp;
+}
+
+// 用量格：已用百分比，<70% 绿 / 70~90% 黄 / >90% 红（按四舍五入后的整数判）。
+// 2026-12-01 用户定：数据取自外部平台（ccmax）——item.usage 是面板后端从平台账号列表里挑出来的（panel.platform_usage，
+// 带 platform = 平台名）：5 小时 + 周，后面是 5 小时额度的重置倒计时（每秒走，到点显示「已重置」并把 5 小时那个数字收起来：
+// 平台上还是重置前的数字）。点一下让面板马上向平台重拉一次。没上架到 ccmax、平台上是异常 / 停用 / 已归档的留空。
+// 本地直接查 claude.ai 的做法屏蔽了（panel.USAGE_LOCAL）；下面 no_seat / dead 那些分支是它的，现在走不到，留着没删。
+const useLevel = pct => (pct > 90 ? 'bad' : pct >= 70 ? 'warn' : 'ok');
+
+function useCell(item) {
+  const u = item.usage;
+  if (u && (u.five || u.week || u.error)) return claudeUseCell(item, u);
+  return [];
+}
+
+const fmtIso = iso => (iso ? fmtTime(Date.parse(iso) / 1000) : '');
+
+// 剩余时间 → 4:59:59 / 12:05；到点了是「已重置」
+function fmtLeft(ms) {
+  if (ms <= 0) return '已重置';
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), p = n => String(n).padStart(2, '0');
+  return (h ? `${h}:${p(Math.floor(s / 60) % 60)}` : `${Math.floor(s / 60)}`) + `:${p(s % 60)}`;
+}
+
+// 倒计时每秒走一次（只改文字，不重画行）
+setInterval(() => {
+  const now = Date.now();
+  for (const cd of document.querySelectorAll('.use-cd')) {
+    const left = cd.dataset.reset - now;
+    cd.textContent = fmtLeft(left);
+    const wrap = cd.closest('.usewrap');
+    if (wrap && wrap.dataset.noSeat === 'true') {
+      for (const chip of wrap.querySelectorAll('.pchip.use')) chip.hidden = left <= 0;
+    } else if (wrap && wrap.dataset.plat === 'true') {
+      for (const chip of wrap.querySelectorAll('.pchip.use.five')) chip.hidden = left <= 0;   // 平台的数据：只收 5 小时那个
+    }
+  }
+}, 1000);
+
+function claudeUseCell(item, u) {
+  const w = el('span', 'usewrap' + (u.no_seat ? ' stale' : ''));
+  w.dataset.noSeat = String(!!u.no_seat);
+  const fromPlat = !!u.platform;            // 外部平台记的用量（现在都是这种）
+  w.dataset.plat = String(fromPlat);
+  const platName = fromPlat ? (plats.find(x => x.name === u.platform)?.label || u.platform) : '';
+  const platAt = fromPlat ? (plats.find(x => x.name === u.platform)?.updated_at || '') : '';
+  const gone = x => !!(x && Date.parse(x.reset || '') <= Date.now());   // 这个窗口已经过了重置时间
+  const resetElapsed = u.no_seat && gone(u.five);
+  if (u.dead) {
+    // 登录失效 / 没登录：旧百分比没意义，只显示状态；后台不再自动查，重新登录后自动恢复
+    w.append(el('span', 'pchip use bad', u.error_kind === 'no_login' ? '没登录' : '失效'));
+  } else if (u.five || u.week) {
+    if (!resetElapsed && u.five && !(fromPlat && gone(u.five))) w.append(el('span', `pchip use five ${useLevel(Math.round(u.five.pct))}`, `${Math.round(u.five.pct)}%`));
+    if (!resetElapsed && u.week && !(fromPlat && gone(u.week))) w.append(el('span', `pchip use ${useLevel(Math.round(u.week.pct))}`, `周${Math.round(u.week.pct)}%`));
+    const reset = u.five && Date.parse(u.five.reset || '');
+    if (reset) {
+      const cd = el('span', 'use-cd', fmtLeft(reset - Date.now()));
+      cd.dataset.reset = reset;
+      w.append(cd);
+    }
+  } else {
+    w.append(el('span', `pchip use ${u.error_kind === 'session' ? 'bad' : 'warn'}`, u.error_kind === 'session' ? '失效' : '查不到'));
+  }
+  const line = (label, x) => `${label}：已用 ${x.pct}%` + (x.reset ? `，${fmtIso(x.reset)} 重置` : '');
+  w.title = [
+    u.dead && `${u.error_kind === 'no_login' ? '浏览器里没登录 claude.ai' : '登录失效'}，后台不再自动查；重新登录后自动恢复`,
+    u.no_seat && !u.dead && (u.seat_stale
+      ? `管理员的席位数据过期了（一直查不到），不知道现在有没有席位，暂停自动查；下面是 ${fmtTime(u.at)} 最后查到的数据`
+      : `现在没席位，不再自动查；下面是 ${fmtTime(u.at)} 最后查到的数据，重置时间到达后显示「已重置」（不代表已重新查询或确认当前额度）`),
+    u.five && line('5 小时', u.five),
+    u.week && line('7 天', u.week),
+    ...(u.scoped || []).map(s => line(`${s.name} 周额度`, s)),
+    u.extra && '超额付费：已开',
+    fromPlat && (gone(u.five) || gone(u.week)) && '过了重置时间的窗口不显示数字：平台上记的还是重置前的（这个号之后没再被用过）',
+    fromPlat && `（${platName} 平台记的数据${u.account ? '，平台账号 ' + u.account : ''}${platAt ? '，面板 ' + platAt + ' 拉的' : ''}）`,
+    u.at && !fromPlat && `（claude.ai 的数据，${fmtTime(u.at)} 查的）`,
+    u.error && `最近一次没查到（${fmtTime(u.error_at)}）：${u.error}`,
+    fromPlat ? '点击让面板马上向平台重拉一次' : '点击马上重查',
+  ].filter(Boolean).join('\n');
+  w.addEventListener('click', () => refreshUsage(item, w));
+  return [w];
+}
+
+async function refreshUsage(item, w) {
+  if (w.classList.contains('busy')) return;
+  w.classList.add('busy');
+  try {
+    const u = await api('/api/usage', { name: item.name });
+    toast(u.error ? `${label(item)} 没查到：${u.error}`
+      : u.platform ? `${label(item)}：已让面板向平台重拉，几秒后更新（现在 5 小时 ${u.five ? u.five.pct + '%' : '?'}，7 天 ${u.week ? u.week.pct + '%' : '?'}）`
+      : `${label(item)}：5 小时 ${u.five ? u.five.pct + '%' : '?'}，7 天 ${u.week ? u.week.pct + '%' : '?'}`);
+    refresh();
+  } catch (e) { toast(e.message); }
+  w.classList.remove('busy');
+}
+
+// 脚本任务格：状态标签 + 最新消息 + 继续/取消 + 看日志的箭头（日志在底部日志区）
+function taskCell(item, hasDetail, toggle) {
+  const t = item.task;
+  const out = [];
+  if (t) {
+    const stateLabel = TASK_STATES[t.state] || t.state;
+    const msg = t.message && t.message !== stateLabel ? t.message : '';
+    out.push(el('span', 'tpill ' + t.state, stateLabel));
+    // 格子窄，只放最新消息；脚本名在悬停提示和日志区里
+    const text = el('span', 'tmsg ell ' + t.state + (hasDetail ? ' toggle' : ''), msg || t.title);
+    text.title = `脚本「${t.title}」· ${stateLabel}` + (msg ? '\n' + msg : '') + (hasDetail ? '\n点击在底部日志区查看日志' : '');
+    if (hasDetail) text.addEventListener('click', toggle);
+    out.push(text);
+    if (t.state === 'waiting' && !item.locked) out.push(btn('继续', 'mini', () => signalTask(item, 'continue')));
+    if (['queued', 'running', 'waiting'].includes(t.state)) out.push(btn('取消', 'mini ghost', () => signalTask(item, 'cancel')));
+  } else {
+    out.push(el('span', 'tmsg faint', item.status === 'failed' && item.detail ? '启动失败日志' : '—'));
+  }
+  if (hasDetail) {
+    const more = btn('', 'more', toggle);
+    more.innerHTML = ICON_CHEVRON;
+    more.title = '在底部日志区查看日志（再点一次关掉）';
+    out.push(more);
+  }
+  return out;
+}
+
+// ---------- 底部日志区 ----------
+// 10-30 用户："加一个全局的日志显示区域 然后每个身份的日志框 点击了再加载"。一次看一个身份：脚本日志（历次任务追加，
+// 最多 200 行）+ 浏览器启动失败日志。每 2 秒刷新时只有这个身份有新进展才重取、只改这里的文字，列表的行不动。
+// 停在最底下就跟着滚到最新，往上翻着看的不动它。收起 / 高度记在本浏览器。
+const dockEl = $('logdock');
+let dockMin = true, dockH = 280;
+try { dockMin = localStorage.getItem('panel.dockMin') !== '0'; dockH = Number(localStorage.getItem('panel.dockH')) || 280; } catch (e) {}
+if (logName) dockMin = false;
+const dock = (() => {
+  const grip = el('div', 'grip');
+  grip.title = '拖动改高度';
+  const bar = el('div', 'dbar');
+  const who = el('span', 'dwho ell'), sub = el('span', 'dsub ell');
+  const copyBtn = btn('复制', 'ghost', () => copyText(pre.textContent).then(() => toast('日志已复制')));
+  const minBtn = btn('', 'ghost', () => setDockMin(!dockMin));
+  const closeBtn = btn('关闭', 'ghost', () => closeLog());
+  bar.append(el('span', 'dt', '日志'), who, sub, copyBtn, minBtn, closeBtn);
+  bar.addEventListener('dblclick', (ev) => { if (ev.target === bar || ev.target.classList.contains('dt')) setDockMin(!dockMin); });
+  const body = el('div', 'dbody');
+  const head = el('div', 'dhead'), pre = el('pre', ''), badHead = el('div', 'dhead', '浏览器启动失败日志'), bad = el('pre', 'bad');
+  const empty = el('div', 'dempty', '点身份「脚本任务」那一格（或右边的箭头），日志显示在这里');
+  dockEl.append(grip, bar, body);
+  // 拖上边缘改高度
+  grip.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    grip.setPointerCapture(ev.pointerId);
+    const move = (e) => {
+      dockH = Math.round(Math.min(window.innerHeight * 0.8, Math.max(140, window.innerHeight - e.clientY)));
+      layoutDock();
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      try { localStorage.setItem('panel.dockH', String(dockH)); } catch (e) {}
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up, { once: true });
+  });
+  return { bar, who, sub, copyBtn, minBtn, closeBtn, body, head, pre, badHead, bad, empty, shown: null };
+})();
+
+function layoutDock() {
+  dockEl.classList.toggle('min', dockMin);
+  document.documentElement.style.setProperty('--dock-h', dockH + 'px');
+  document.documentElement.style.setProperty('--dock-shown', (dockMin ? 38 : dockH) + 'px');
+  dock.minBtn.textContent = dockMin ? '展开' : '收起';
+}
+
+function setDockMin(v) {
+  dockMin = v;
+  try { localStorage.setItem('panel.dockMin', v ? '1' : '0'); } catch (e) {}
+  layoutDock();
+  if (!v) dock.pre.scrollTop = dock.pre.scrollHeight;
+}
+
+function setLogName(name) {
+  logName = name;
+  try { name ? localStorage.setItem('panel.logName', name) : localStorage.removeItem('panel.logName'); } catch (e) {}
+  for (const node of rowsEl.children) if (node._name) syncRow(node);
+  renderDock();
+}
+
+function closeLog() {
+  setLogName(null);
+  setDockMin(true);
+}
+
+// 点了某个身份的日志：同一个身份、日志区开着 → 关掉；否则换成它、展开日志区、取一次日志
+async function showLog(name) {
+  if (logName === name && !dockMin) return closeLog();
+  setLogName(name);
+  setDockMin(false);
+  const t = byName.get(name)?.task;
+  if (t && t.log_n !== undefined) {
+    await loadLog(name);
+    renderDock();
+  }
+}
+
+function renderDock() {
+  layoutDock();
+  const item = logName ? byName.get(logName) : null;
+  const t = item?.task;
+  const switched = dock.shown !== logName;
+  dock.shown = logName;
+  dock.who.textContent = item ? label(item) : '';
+  dock.who.title = item ? item.name : '';
+  const state = t ? TASK_STATES[t.state] || t.state : '';
+  dock.sub.textContent = t ? `脚本「${t.title}」· ${state}` + (t.message && t.message !== state ? ' · ' + t.message : '') : '';
+  dock.sub.className = 'dsub ell ' + (t ? t.state : '');
+  dock.sub.title = t ? `脚本「${t.title}」· ${state}\n${t.message || ''}` : '';
+  dock.copyBtn.hidden = dock.closeBtn.hidden = !item;
+  if (!item) {
+    dock.body.replaceChildren(dock.empty);
+    return;
+  }
+  const kids = [];
+  if (t) {
+    const log = (logs.get(logName) || {}).log || t.log || [];
+    const text = log.length ? log.join('\n') : t.log_n ? '读取日志中…' : '（没有日志）';
+    const pre = dock.pre;
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;
+    if (pre.textContent !== text) pre.textContent = text;
+    kids.push(pre);
+    if (switched || atBottom) requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+  }
+  if (item.status === 'failed' && item.detail) {
+    if (dock.bad.textContent !== item.detail) dock.bad.textContent = item.detail;
+    kids.push(dock.badHead, dock.bad);
+  }
+  if (!kids.length) kids.push(dock.empty);
+  // 子节点没变就不动（不然 pre 会被拿下来再放回去，滚动位置丢掉）
+  if (kids.length !== dock.body.children.length || kids.some((k, i) => dock.body.children[i] !== k)) dock.body.replaceChildren(...kids);
+}
+
+async function signalTask(item, action) {
+  try {
+    await api('/api/task/' + action, { name: item.name });
+  } catch (e) {
+    toast(e.message);
+  }
+  refresh();
+}
+
+// ---------- 数据刷新 ----------
+
+let refreshing = false;
+let lastRefreshAt = 0;
+let lastRefreshSig = '';
+let lastSlowAt = 0;
+const SLOW_EVERY = 30000;   // 分组/平台/管理员很少变，不必每次切回或每 2 秒都打
+async function refresh() {
+  if (refreshing || document.hidden) return;   // 页面在后台时不轮询
+  refreshing = true;
+  try {
+    const now = Date.now();
+    const needSlow = !lastSlowAt || now - lastSlowAt >= SLOW_EVERY;
+    const [changed, ar, gs, bt, ps, ga] = await Promise.all([
+      loadIdentities(),
+      api('/api/autoreg/status'),
+      needSlow ? api('/api/groups') : Promise.resolve(groups),
+      api('/api/task/batch/status'),
+      needSlow ? api('/api/platforms').catch(() => plats || []) : Promise.resolve(plats),
+      needSlow ? api('/api/group/admins').catch(() => groupAdmins || {}) : Promise.resolve(groupAdmins),
+    ]);
+    if (needSlow) lastSlowAt = now;
+    autoreg = ar; // 没开过自动注册时后端返回 null
+    batch = bt;   // 没跑过批量执行时后端返回 null
+    groups = gs || [];
+    if (needSlow) groupsLoaded = true;
+    groupAdmins = ga || {};
+    plats = ps || [];
+    // 日志区里的身份：这一轮数据变了（任务有新进展）才重取日志，别的身份不取
+    if (logName && byName.has(logName) && (changed.has(logName) || !logs.has(logName))) await loadLog(logName);
+    connEl.hidden = true;
+    const sig = JSON.stringify([[...changed].sort(), starting.size, ar, gs, bt, ps, ga, pendingNew.length, logName]);
+    if (sig !== lastRefreshSig || starting.size) {
+      lastRefreshSig = sig;
+      render();
+    }
+    lastRefreshAt = now;
+  } catch (e) {
+    connEl.hidden = false;
+  } finally {
+    refreshing = false;
+  }
+}
+
+// 增量拉身份：只拿上次之后变过的；有增删时后端附上完整名单。返回这一轮变过的身份名。
+// 面板还没重启（旧后端没有增量接口）时退回全量接口，照样能用，只是慢一些。
+async function loadIdentities() {
+  let d = null;
+  if (deltaOk) {
+    try {
+      d = await api(`/api/identities/delta?since=${deltaVer}&epoch=${encodeURIComponent(deltaEpoch)}`);
+    } catch (e) {
+      if (e.status !== 404) throw e;
+      deltaOk = false;
+    }
+  }
+  if (!d) {
+    const all = await api('/api/identities');
+    d = { epoch: 'full', ver: 0, names: all.map(i => i.name), items: all, full: true };
+  }
+  if (d.full || d.epoch !== deltaEpoch) byName.clear();   // 全量 / 面板重启过：从头来
+  deltaEpoch = d.epoch;
+  deltaVer = d.ver;
+  const changed = new Set();
+  for (const it of d.items) {
+    byName.set(it.name, it);
+    changed.add(it.name);
+  }
+  if (d.names) {
+    const keep = new Set(d.names);
+    for (const name of [...byName.keys()]) {
+      if (!keep.has(name)) { byName.delete(name); rowCache.delete(name); logs.delete(name); shown.delete(name); }
+    }
+    // 后端按创建时间从早到晚，列表要最新的在前
+    order = d.names.slice().reverse();
+    for (const name of order) {
+      if (shown.has(name)) continue;
+      // 第一次打开页面：全部显示；之后新出现的先放进"新身份"提示，本页手动新建的直接显示
+      if (firstLoad || createdHere.delete(name)) shown.add(name);
+    }
+    firstLoad = false;
+  }
+  rebuildIdentities();
+  return changed;
+}
+
+// identities = 已放进列表的身份（最新的在前）；pendingNew = 新出现、还没放进来的
+function rebuildIdentities() {
+  identities = [];
+  pendingNew = [];
+  for (const name of order) {
+    const item = byName.get(name);
+    if (!item) continue;
+    if (shown.has(name)) identities.push(item);
+    else pendingNew.push(name);
+  }
+}
+
+async function loadLog(name) {
+  try {
+    logs.set(name, (await api('/api/task/log?name=' + encodeURIComponent(name))) || {});
+  } catch (e) {
+    if (e.status === 404) logs.set(name, byName.get(name)?.task || {});   // 旧后端：列表数据里本来就带日志
+  }
+}
+
+// ---------- 锁定 ----------
+
+async function lockIdentity(item) {
+  try {
+    await api('/api/lock', { name: item.name, locked: true });
+    selected.delete(item.name);
+    toast(`已锁定「${label(item)}」`);
+  } catch (e) {
+    toast(e.message);
+  }
+  refresh();
+}
+
+function confirmUnlock(item) {
+  showDialog({
+    title: `解锁「${label(item)}」？`,
+    body: [el('p', '', '解锁后可以对它打开浏览器、执行脚本、修改代理和账号配置。')],
+    actions: [
+      { label: '取消', kind: 'ghost' },
+      {
+        label: '解锁', kind: 'danger', onClick: async () => {
+          try {
+            await api('/api/lock', { name: item.name, locked: false });
+            toast(`已解锁「${label(item)}」`);
+          } catch (e) {
+            toast(e.message);
+          }
+          refresh();
+        },
+      },
+    ],
+  });
+}
+
+// 服务端返回"已锁定"（比如在别的标签页刚锁上）时统一处理
+function handleLocked(e) {
+  if (e.code !== 'locked') return false;
+  toast(e.message);
+  refresh();
+  return true;
+}
+
+// ---------- 打开 ----------
+
+// confirm 记录用户已经确认过的提醒：noProxy（没配代理）、notUs（出口不在美国）
+async function openIdentity(item, confirm = {}) {
+  if (item.locked) return;
+  if (!item.proxy && !confirm.noProxy) return confirmNoProxy(item, confirm);
+  starting.set(item.name, Date.now());
+  render();
+  try {
+    await api('/api/open', {
+      name: item.name, confirm_no_proxy: !!confirm.noProxy, confirm_not_us: !!confirm.notUs,
+    });
+    toast(`正在打开「${label(item)}」`);
+  } catch (e) {
+    starting.delete(item.name);
+    if (handleLocked(e)) return;
+    // 代理可能刚被清除，以服务端为准
+    if (e.code === 'no_proxy') confirmNoProxy(item, confirm);
+    else if (e.code === 'not_us') confirmNotUs(item, e.data.exit, confirm);
+    else if (e.code === 'exit_failed') showOpenError(item, e.message);
+    else toast(e.message);
+  }
+  refresh();
+}
+
+async function closeIdentity(item) {
+  try {
+    await api('/api/close', { name: item.name });
+    toast(`正在关闭「${label(item)}」`);
+    starting.delete(item.name);
+  } catch (e) {
+    if (handleLocked(e)) return;
+    toast(e.message);
+  }
+  refresh();
+}
+
+function confirmNoProxy(item, confirm) {
+  showDialog({
+    title: '没有配置代理',
+    body: [
+      el('p', '', `「${label(item)}」还没有配置代理。继续打开会直接使用本机网络（包括系统代理），所有没配代理的身份都会共用同一个出口 IP，容易被关联。`),
+      el('p', 'hint', '确定要不用代理打开吗？'),
+    ],
+    actions: [
+      { label: '去配置代理', kind: 'ghost', left: true, onClick: () => { editProxy(item); } },
+      { label: '取消', kind: 'ghost' },
+      { label: '仍然打开', kind: 'danger', onClick: () => { openIdentity(item, { ...confirm, noProxy: true }); } },
+    ],
+  });
+}
+
+function confirmNotUs(item, exit, confirm) {
+  const where = (exit.region || '未知国家') + (exit.timezone ? `（${exit.timezone}）` : '');
+  showDialog({
+    title: '出口不在 Claude 支持地区或无法识别',
+    body: [
+      el('p', '', `「${label(item)}」现在的出口 IP 是 ${exit.ip}，在 ${where}，不在 Claude 支持地区或无法识别。`),
+      el('p', 'hint', '建议更换为 Claude 支持地区的代理。确定要用这个 IP 打开吗？'),
+    ],
+    actions: [
+      { label: '去改代理', kind: 'ghost', left: true, onClick: () => { editProxy(item); } },
+      { label: '取消', kind: 'ghost' },
+      { label: '仍然打开', kind: 'danger', onClick: () => { openIdentity(item, { ...confirm, notUs: true }); } },
+    ],
+  });
+}
+
+function showOpenError(item, message) {
+  showDialog({
+    title: '没有打开',
+    body: [el('p', '', message)],
+    actions: [
+      { label: '去改代理', kind: 'ghost', left: true, onClick: () => { editProxy(item); } },
+      { label: '知道了' },
+    ],
+  });
+}
+
+// ---------- 代理 / 账号配置 ----------
+
+function editProxy(item) {
+  if (item.locked) return;
+  const input = el('input');
+  input.value = item.proxy || '';
+  input.placeholder = '用户名:密码@IP:端口';
+  input.spellcheck = false;
+  const result = el('div', 'result');
+  const body = [input, el('div', 'hint', PROXY_HINT), result];
+  if (item.status === 'running') body.push(el('div', 'hint warn', '浏览器正在运行，修改后下次打开才生效'));
+
+  const save = async (value) => {
+    try {
+      await api('/api/proxy', { name: item.name, proxy: value });
+      toast(value.trim() ? `已保存「${label(item)}」的代理` : `已清除「${label(item)}」的代理`);
+      refresh();
+    } catch (e) {
+      if (handleLocked(e)) return;
+      result.className = 'result bad';
+      result.textContent = e.message;
+      return false;
+    }
+  };
+  const test = async (b) => {
+    result.className = 'result';
+    result.textContent = '检测中…';
+    b.textContent = '检测中…';
+    try {
+      const r = await api('/api/proxy/test', { proxy: input.value });
+      const desc = `出口 IP ${r.ip}` + (r.region ? ` · ${r.region}` : '') + (r.timezone ? ` · ${r.timezone}` : '');
+      const supported = r.supported;
+      result.className = 'result ' + (supported ? 'ok' : 'warn');
+      result.textContent = supported ? '✓ ' + desc : `⚠ ${desc}，非支持地区或未知`;
+    } catch (e) {
+      result.className = 'result bad';
+      result.textContent = '✗ ' + e.message;
+    } finally {
+      b.textContent = '检测';
+    }
+    return false;
+  };
+
+  const actions = [{ label: '检测', kind: 'ghost', left: true, onClick: test }];
+  if (item.proxy) actions.push({ label: '清除代理', kind: 'ghost', onClick: () => save('') });
+  actions.push({ label: '取消', kind: 'ghost' }, { label: '保存', onClick: () => save(input.value) });
+  const { close } = showDialog({ title: `「${label(item)}」的代理`, body, actions });
+  input.addEventListener('keydown', async (ev) => {
+    if (ev.key === 'Enter' && (await save(input.value)) !== false) close();
+  });
+  input.focus();
+}
+
+// 改邮箱：存进账号配置的 email（以它为准），身份目录名不变
+function editEmail(item) {
+  if (item.locked) return;
+  const input = el('input');
+  input.value = item.email || '';
+  input.placeholder = 'john.smith@example.com';
+  input.spellcheck = false;
+  input.autocomplete = 'off';
+  const result = el('div', 'result');
+  const body = [
+    input,
+    el('div', 'hint', '改的是这个身份记录的邮箱（账号配置 account.json 的 email），脚本下次执行就用新邮箱。已经在网站上注册好的账号，邮箱不会跟着改。'),
+  ];
+  if (item.name !== input.value) body.push(el('div', 'hint', `身份目录名 ${item.name} 不变，只当内部编号用`));
+  if (item.status === 'running') body.push(el('div', 'hint warn', '浏览器正在运行：正在跑的脚本还用旧邮箱，下次执行才用新的'));
+  body.push(result);
+
+  const save = async () => {
+    const email = input.value.trim();
+    if (email === (item.email || '')) return;   // 没改，直接关
+    try {
+      const r = await api('/api/email', { name: item.name, email });
+      toast(`邮箱已改成 ${r.email}`);
+      refresh();
+    } catch (e) {
+      if (handleLocked(e)) return;
+      result.className = 'result bad';
+      result.textContent = e.message;
+      return false;
+    }
+  };
+  const { close } = showDialog({
+    title: item.email ? `修改邮箱：${item.email}` : `设置「${item.name}」的邮箱`,
+    body,
+    actions: [{ label: '取消', kind: 'ghost' }, { label: '保存', onClick: save }],
+  });
+  input.addEventListener('keydown', async (ev) => {
+    if (ev.key === 'Enter' && (await save()) !== false) close();
+  });
+  input.focus();
+  input.select();
+}
+
+// 账号配置里还没填别的键时给的模板，键可以随便改、随便加
+const ACCOUNT_TEMPLATE = { password: '', totp_secret: '' };
+
+function editAccount(item) {
+  if (item.locked) return;
+  const editor = el('textarea');
+  // 邮箱固定第一行；只有邮箱时补上模板，方便填密码和 2FA
+  const acc = item.account || {};
+  const rest = Object.keys(acc).some(k => k !== 'email') ? acc : { ...ACCOUNT_TEMPLATE, ...acc };
+  const shown = { email: acc.email || item.email || '' };
+  for (const [k, v] of Object.entries(rest)) if (k !== 'email') shown[k] = v;
+  editor.value = JSON.stringify(shown, null, 2);
+  editor.spellcheck = false;
+  const result = el('div', 'result');
+  showDialog({
+    title: `「${label(item)}」的账号配置`,
+    body: [
+      editor,
+      el('div', 'hint', '任意 JSON 对象，键名自己定，脚本里用 ctx.get("键名") 取值。email 就是这个身份的邮箱（列表第一列），在这里改和点 ✎ 改一样；删掉 email 会保留原邮箱。totp_secret 是 2FA 密钥，ctx.totp() 会用它算验证码。明文保存在这个身份的 account.json 里'),
+      result,
+    ],
+    actions: [
+      // Cookie 不单独占操作列的按钮（列宽已经满了），从账号弹框进
+      { label: 'Cookie', kind: 'ghost', left: true, onClick: () => { setTimeout(() => editCookies(item)); } },
+      { label: '取消', kind: 'ghost' },
+      {
+        label: '保存', onClick: async () => {
+          let data;
+          try {
+            data = JSON.parse(editor.value || '{}');
+          } catch (e) {
+            result.className = 'result bad';
+            result.textContent = 'JSON 格式不对：' + e.message;
+            return false;
+          }
+          try {
+            await api('/api/account', { name: item.name, data });
+            toast(`已保存「${label(item)}」的账号配置`);
+            refresh();
+          } catch (e) {
+            if (handleLocked(e)) return;
+            result.className = 'result bad';
+            result.textContent = e.message;
+            return false;
+          }
+        },
+      },
+    ],
+  });
+  editor.focus();
+}
+
+// ---------- Cookie（账号弹框左下角「Cookie」进来） ----------
+// 加载 = 读这个身份 cookies.sqlite 的副本，浏览器开不开都行；会话 cookie（没过期时间的）Firefox 不存库，看不到。
+// 写入 = 浏览器没开直接写库（写前备份成 profile/cookies.sqlite.panel-bak）；开着就交给浏览器里的 _cookies 脚本，立即生效。
+const COOKIE_HINT = '写入支持：上面加载出来的 JSON（改完直接写回）、Playwright / Cookie-Editor / EditThisCookie 导出的 JSON、'
+  + 'Netscape cookies.txt、请求头格式 name=value; name2=value2（用上面的域名，写成 .域名 含子域）。'
+  + '同名同域同路径的会覆盖；没给过期时间的按 1 年后过期写。';
+
+function editCookies(item) {
+  if (item.locked) return;
+  const domainIn = el('input');
+  domainIn.value = localStorage.getItem('panel.cookieDomain') || 'claude.ai';
+  domainIn.placeholder = '域名或网址，如 claude.ai（含子域）';
+  domainIn.spellcheck = false;
+  const loadBtn = btn('加载', '', () => load());
+  const bar = el('div', 'ckbar');
+  bar.append(domainIn, loadBtn);
+  const info = el('div', 'hint');
+  const table = el('div', 'cktable');
+  const editor = el('textarea', 'ckedit');
+  editor.spellcheck = false;
+  editor.placeholder = '粘贴要写入的 cookie（格式见上面说明）';
+  const clearBox = el('input');
+  clearBox.type = 'checkbox';
+  const clearLabel = el('label', 'check');
+  clearLabel.append(clearBox, el('span', '', '写入前先清空这个域名（含子域）下原有的 cookie'));
+  const result = el('div', 'result');
+  let last = null;
+
+  const fmtExp = (s) => (s > 0 ? new Date(s * 1000).toLocaleString('zh-CN', { hour12: false }) : '会话');
+  const say = (cls, text) => { result.className = 'result ' + cls; result.textContent = text; };
+
+  function renderTable(cookies) {
+    if (!cookies.length) {
+      table.replaceChildren(el('div', 'empty', '这个域名下没有 cookie'));
+      return;
+    }
+    const t = el('table');
+    const head = el('tr');
+    for (const h of ['名称', '值（点击复制）', '域', '路径', '过期', '属性']) head.append(el('th', '', h));
+    t.append(head);
+    for (const c of cookies) {
+      const tr = el('tr');
+      const v = el('td', 'v', c.value);
+      v.title = c.value;
+      v.addEventListener('click', async () => {
+        if (await copyText(c.value)) toast(`已复制 ${c.name} 的值`);
+      });
+      const flags = el('td', 'f');
+      if (c.httpOnly) flags.append(el('span', 'chip', 'HttpOnly'));
+      if (c.secure) flags.append(el('span', 'chip', 'Secure'));
+      flags.append(el('span', 'chip', c.sameSite));
+      if (c.partitioned || c.originAttributes) {
+        const p = el('span', 'chip', '分区');
+        p.title = c.originAttributes || '';
+        flags.append(p);
+      }
+      tr.append(el('td', 'mono', c.name), v, el('td', '', c.domain), el('td', '', c.path), el('td', 'mono', fmtExp(c.expires)), flags);
+      t.append(tr);
+    }
+    table.replaceChildren(t);
+  }
+
+  async function load() {
+    const domain = domainIn.value.trim();
+    if (!domain) { say('bad', '先填域名'); domainIn.focus(); return; }
+    loadBtn.disabled = true;
+    info.textContent = '读取中…';
+    try {
+      const d = await api(`/api/cookies?name=${encodeURIComponent(item.name)}&domain=${encodeURIComponent(domain)}`);
+      last = d;
+      domainIn.value = d.domain;
+      localStorage.setItem('panel.cookieDomain', d.domain);
+      info.textContent = !d.has_db ? '这个身份还没打开过浏览器，没有 cookie 库'
+        : `${d.domain}（含子域）共 ${d.cookies.length} 个 · 浏览器${d.running ? '开着：写入会直接进运行中的浏览器，立即生效' : '没开：写入直接改 cookie 库，下次打开生效'}`;
+      renderTable(d.cookies);
+      editor.value = d.cookies.length ? JSON.stringify(d.cookies, null, 2) : '';
+      say('', '');
+    } catch (e) {
+      info.textContent = '';
+      table.replaceChildren();
+      say('bad', e.message);
+    } finally {
+      loadBtn.disabled = false;
+    }
+  }
+
+  async function write(b) {
+    if (!editor.value.trim()) { say('bad', '没有要写入的内容'); return false; }
+    b.textContent = '写入中…';
+    say('', '');
+    try {
+      const r = await api('/api/cookies', { name: item.name, domain: domainIn.value.trim(), text: editor.value, clear: clearBox.checked });
+      say(r.pending ? 'warn' : 'ok', '✓ ' + r.message);
+      toast(r.pending ? '已发给浏览器' : `已写入「${label(item)}」的 Cookie`);
+      clearBox.checked = false;
+      // 运行中的浏览器写完后 Firefox 异步落库，稍等一下再重新加载
+      setTimeout(load, r.mode === 'browser' ? 800 : 0);
+      refresh();
+    } catch (e) {
+      if (handleLocked(e)) return;
+      say('bad', '✗ ' + e.message);
+    } finally {
+      b.textContent = '写入';
+    }
+    return false;   // 写完不关弹框，方便看结果、接着改
+  }
+
+  const copyOut = async (kind) => {
+    if (!last || !last.cookies.length) { say('bad', '先加载出 cookie'); return false; }
+    const text = kind === 'json' ? JSON.stringify(last.cookies, null, 2) : last.header;
+    if (await copyText(text)) toast(kind === 'json' ? '已复制 JSON' : '已复制 Cookie 请求头');
+    return false;
+  };
+
+  const { dialog } = showDialog({
+    title: `「${label(item)}」的 Cookie`,
+    body: [bar, info, table, el('div', 'hint', COOKIE_HINT), editor, clearLabel, result],
+    actions: [
+      { label: '复制 Cookie 头', kind: 'ghost', left: true, onClick: () => copyOut('header') },
+      { label: '复制 JSON', kind: 'ghost', onClick: () => copyOut('json') },
+      { label: '关闭', kind: 'ghost' },
+      { label: '写入', onClick: write },
+    ],
+  });
+  dialog.classList.add('wide');
+  domainIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') load(); });
+  load();
+}
+
+// ---------- 脚本 ----------
+
+// 每次点开下拉框都重新扫描 scripts 目录，新写的脚本马上能选到
+async function loadScripts() {
+  try {
+    scripts = await api('/api/scripts');
+  } catch (e) {
+    toast('读取脚本列表失败：' + e.message);
+    return;
+  }
+  const keep = scriptSelect.value;
+  scriptSelect.replaceChildren(...(scripts.length ? scripts.map(s => {
+    const o = el('option', '', s.title);
+    o.value = s.name;
+    return o;
+  }) : [el('option', '', 'scripts 目录里还没有脚本')]));
+  if (scripts.some(s => s.name === keep)) scriptSelect.value = keep;
+  render(true);
+}
+
+scriptSelect.addEventListener('focus', loadScripts);
+scriptSelect.addEventListener('change', renderRunner);   // 换成全局脚本时「执行」按钮不用勾选也能点
+
+// ---------- 全局脚本（不用勾选身份）----------
+
+// ---------- 卡号管理（12-01 用户：「弄个卡号管理 可以增减卡 开启关闭 维护卡信息和余额信息 使用时自动获取」）----------
+// 余额不到这个数的卡后台自动关掉（card_store.LOW_BALANCE，12-07 用户：「卡管理 当余额小于25时 就关闭」）
+const CARD_LOW = 25;
+// 因为余额不足被自动关掉的（12-07 之前自动关的写的是「余额用完」）
+const lowClosed = c => /余额不足|余额用完/.test(c.problem || '');
+// 订阅流程付款用的卡。列表里没有完整卡号和 CVC（后端不给）：加卡时填，改卡时这两项留空 = 不改。
+// 流程每一队开始前按列表顺序取第一张「开着、没过期、余额够」的；扣款成功后余额自动减掉、记一笔。
+const fmtMoney = v => (v === null || v === undefined ? '' : '$' + Number(v).toFixed(2));
+// 卡号显示成 4 位一组（12-07 用户：「卡号输入时4位一组的显示」）；美国运通 15 位按卡面印的 4-6-5。
+// 只是显示，存的时候后端（card_store._clean_number）把空格去掉
+const cardDigits = v => String(v || '').replace(/\D/g, '');
+const isAmex = d => /^3[47]/.test(d);
+const cardBrand = d => isAmex(d) ? '美国运通' : /^4/.test(d) ? 'Visa' : /^(5[1-5]|2[2-7])/.test(d) ? 'Mastercard'
+  : /^(6011|65|64[4-9])/.test(d) ? 'Discover' : /^35/.test(d) ? 'JCB' : /^62/.test(d) ? '银联' : '';
+const groupCard = d => isAmex(d) ? [d.slice(0, 4), d.slice(4, 10), d.slice(10, 15)].filter(Boolean).join(' ') : d.replace(/(\d{4})(?=\d)/g, '$1 ');
+function luhnOk(d) {              // 卡号最后一位是校验位：敲错一位、两位挨着的敲反，基本都能查出来
+  let sum = 0;
+  for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } sum += n; }
+  return sum % 10 === 0;
+}
+function cardForm(card) {
+  const box = el('div', 'cardform');
+  const field = (label, opts = {}) => {
+    const wrap = el('label', 'field' + (opts.wide ? ' wide' : ''));
+    const input = el('input');
+    input.type = 'text'; input.autocomplete = 'off'; input.spellcheck = false;
+    if (opts.placeholder) input.placeholder = opts.placeholder;
+    if (opts.value !== undefined && opts.value !== null) input.value = opts.value;
+    wrap.append(el('span', '', label), input);
+    box.append(wrap);
+    return input;
+  };
+  const label = field('备注（哪张卡，随便写）', { wide: true, value: card ? card.label : '' });
+  const number = field('卡号', { wide: true, placeholder: card ? `不改就留空（现在是 •••• ${card.last4}）` : '敲数字就行，自动 4 位一组' });
+  const exp = field('有效期（月/年）', { value: card ? card.exp : '', placeholder: '08/29，也认 8/2029、2029-08' });
+  const cvc = field('安全码 CVV / CVC', { placeholder: card ? '不改就留空' : '•••' });
+  // 有效期：只敲数字时自动补成 MM/YY（敲 8 → 08/，敲 0829 → 08/29）；带年份 4 位、年在前这些别的写法不动它，交给后端认。
+  // 旁边实时显示认成了几月几年，认不出来标红
+  const expHint = el('span', 'lh');
+  exp.parentNode.append(expHint);
+  const readExp = (raw) => {
+    const parts = raw.match(/\d+/g) || [];
+    let m, y;
+    if (parts.length === 1) {
+      const d = parts[0];
+      if (d.length === 3 || d.length === 5) [m, y] = [d.slice(0, 1), d.slice(1)];
+      else if (d.length === 4) [m, y] = [d.slice(0, 2), d.slice(2)];
+      else if (d.length === 6) [m, y] = +d.slice(0, 2) >= 1 && +d.slice(0, 2) <= 12 ? [d.slice(0, 2), d.slice(2)] : [d.slice(4), d.slice(0, 4)];
+    } else if (parts.length >= 2) {
+      const at = parts.findIndex(p => p.length === 4);
+      if (at === 0) [y, m] = [parts[0], parts[1]];
+      else if (at > 0) [m, y] = [parts[0], parts[at]];
+      else [m, y] = [parts[0], parts[1]];
+    }
+    if (!m || !y || m.length > 2 || ![2, 4].includes(y.length) || +m < 1 || +m > 12) return null;
+    return { month: +m, year: 2000 + +y.slice(-2) };
+  };
+  const showExp = () => {
+    const raw = exp.value.trim(), got = readExp(raw);
+    exp.style.borderColor = '';
+    if (!raw || (!got && /^\d{1,2}\/?\d?$/.test(raw) && document.activeElement === exp)) { expHint.textContent = ''; return; }   // 还没敲完，先不报错
+    if (!got) { expHint.textContent = '认不出来，写成 月/年，例如 08/29'; expHint.style.color = 'var(--bad)'; exp.style.borderColor = 'var(--bad)'; return; }
+    const now = new Date(), gap = got.year * 12 + got.month - (now.getFullYear() * 12 + now.getMonth() + 1);
+    expHint.textContent = `${got.year} 年 ${got.month} 月到期` + (gap < 0 ? '（已经过期）' : gap <= 1 ? '（快到期了）' : '');
+    expHint.style.color = gap < 0 ? 'var(--bad)' : gap <= 1 ? 'var(--warn)' : 'var(--muted)';
+  };
+  exp.inputMode = 'numeric';
+  exp.addEventListener('input', (ev) => {
+    const raw = exp.value;
+    if (ev.inputType && ev.inputType.startsWith('delete')) return showExp();      // 在删字就别再往回补了
+    if (/^\d{2}\/\/+/.test(raw)) {
+      exp.value = raw.replace(/\/+/, '/');                                        // 自动补了斜杠、自己又敲了一个：只留一个
+    } else if (/^\d{1,4}$/.test(raw)) {
+      let d = raw;
+      if (d.length === 1 && +d > 2) d = '0' + d;                                  // 敲 8 → 08（2 不补：可能是 2029 这种年在前的开头）
+      // 前两位是个月份（01~12）才补斜杠；20、13 这种不是月份的不动它——可能是年在前（2029-08），由离开输入框时再认
+      if (d.length >= 2 && +d.slice(0, 2) >= 1 && +d.slice(0, 2) <= 12) exp.value = d.slice(0, 2) + '/' + d.slice(2);
+      else exp.value = d;
+    } else if (/^\d{2}\/\d{3,}$/.test(raw) && !/^\d{2}\/20\d{0,2}$/.test(raw)) {
+      exp.value = raw.slice(0, 5);                                                // 08/295 → 08/29（08/2029 这种 4 位年份不截）
+    }
+    showExp();
+  });
+  exp.addEventListener('blur', () => { const got = readExp(exp.value.trim()); if (got) exp.value = String(got.month).padStart(2, '0') + '/' + String(got.year).slice(-2); showExp(); });
+  showExp();
+  // ---- 卡号：4 位一组、认卡种、校验位 ----
+  const numHint = el('span', 'lh');
+  number.parentNode.append(numHint);
+  number.inputMode = 'numeric'; number.classList.add('mono');
+  const showNumber = () => {
+    const d = cardDigits(number.value), brand = cardBrand(d), typing = document.activeElement === number;
+    const full = d.length >= (isAmex(d) ? 15 : 16);
+    number.style.borderColor = '';
+    if (!d) { numHint.textContent = ''; return; }
+    let text = (brand ? brand + ' · ' : '') + `${d.length} 位`, color = 'var(--muted)';
+    if (d.length < 12) {
+      if (!typing) { text += ' · 位数不够（要 12~19 位）'; color = 'var(--bad)'; }
+    } else if (luhnOk(d)) {
+      text += ' · 校验位对得上'; color = 'var(--ok)';
+    } else if (full || !typing) {
+      text += ' · 校验位对不上，多半敲错了一位'; color = 'var(--bad)';
+    }
+    if (color === 'var(--bad)') number.style.borderColor = 'var(--bad)';
+    numHint.textContent = text; numHint.style.color = color;
+  };
+  // 重新分组，光标留在原来那位数字后面（不然每敲一个字光标都跳到最后）
+  const formatNumber = () => {
+    const raw = number.value, at = number.selectionStart ?? raw.length;
+    const before = cardDigits(raw.slice(0, at)).length;
+    let d = cardDigits(raw);
+    d = d.slice(0, isAmex(d) ? 15 : 19);
+    const out = groupCard(d);
+    if (out === raw) return;
+    number.value = out;
+    let pos = 0, seen = 0;
+    while (pos < out.length && seen < before) { if (/\d/.test(out[pos])) seen++; pos++; }
+    number.setSelectionRange(pos, pos);
+  };
+  // 卡号框里贴进来一整行「卡号|月|年|CVC」「卡号,月/年,CVC」这种（发卡的常这么给）：自动拆到各个框里。拆成了返回 true
+  const splitLine = () => {
+    const parts = number.value.split(/[|｜,，;；\t]+|-{2,}/).map(x => x.trim()).filter(Boolean);
+    if (parts.length < 3 || !/^[\d ]{12,23}$/.test(parts[0])) return false;
+    const last = parts[parts.length - 1];
+    if (!/^\d{3,4}$/.test(last)) return false;
+    const mid = parts.slice(1, -1).join('/');
+    if (!readExp(mid)) return false;
+    number.value = groupCard(cardDigits(parts[0]));
+    exp.value = mid; exp.dispatchEvent(new Event('blur'));
+    cvc.value = last;
+    toast('已把贴进来的一行拆成卡号、有效期、CVV，核对一下');
+    return true;
+  };
+  let lastDigits = cardDigits(number.value);
+  number.addEventListener('input', (ev) => {
+    if (!splitLine()) {
+      if (/[|｜,，;；\t]/.test(number.value)) { showNumber(); return; }        // 像是贴了一整行但没认出来：先不动它，看清楚再改
+      if (ev.inputType === 'deleteContentBackward' && cardDigits(number.value) === lastDigits && lastDigits) {
+        // 退格删掉的是分组的空格：连它前面那位数字一起删，不然一重新分组空格又回来了，像是删不动
+        const at = number.selectionStart ?? number.value.length;
+        const before = cardDigits(number.value.slice(0, at)).length;
+        if (before > 0) {
+          const d = lastDigits.slice(0, before - 1) + lastDigits.slice(before);
+          number.value = groupCard(d);
+          let pos = 0, seen = 0;
+          while (pos < number.value.length && seen < before - 1) { if (/\d/.test(number.value[pos])) seen++; pos++; }
+          number.setSelectionRange(pos, pos);
+        }
+      }
+      formatNumber();
+    }
+    lastDigits = cardDigits(number.value);
+    showNumber(); fixCvc(); showCvc();
+  });
+  number.addEventListener('blur', showNumber);
+  // ---- CVV：只收数字，位数跟卡种走（美国运通 4 位，别的 3 位），窄一点、等宽字 ----
+  const cvcHint = el('span', 'lh');
+  cvc.parentNode.append(cvcHint);
+  cvc.inputMode = 'numeric'; cvc.maxLength = 4; cvc.classList.add('mono', 'cvc');
+  // 要几位：这次敲了卡号就按卡号认；改卡没动卡号就不知道卡种，3、4 位都行
+  const cvcNeed = () => { const d = cardDigits(number.value); return d.length >= 2 ? (isAmex(d) ? [4] : [3]) : [3, 4]; };
+  const fixCvc = () => {
+    const max = Math.max(...cvcNeed()), v = cardDigits(cvc.value).slice(0, max);
+    if (v !== cvc.value) cvc.value = v;
+    cvc.placeholder = card ? '不改就留空' : '•'.repeat(max);
+  };
+  const showCvc = () => {
+    const v = cvc.value, need = cvcNeed(), typing = document.activeElement === cvc;
+    cvc.style.borderColor = '';
+    if (!v) {
+      cvcHint.textContent = card ? (card.has_cvc ? '已经存着，不改就留空' : '这张卡还没存 CVV，补上') : `${need.join(' 或 ')} 位数字，在卡背面签名栏旁边`;
+      cvcHint.style.color = card && !card.has_cvc ? 'var(--bad)' : 'var(--muted)';
+      return;
+    }
+    if (need.includes(v.length)) { cvcHint.textContent = `${v.length} 位 ✓`; cvcHint.style.color = 'var(--ok)'; return; }
+    cvcHint.textContent = typing ? `${v.length}/${Math.max(...need)} 位` : `要 ${need.join(' 或 ')} 位，现在 ${v.length} 位`
+      + (need.length === 1 && need[0] === 4 ? '（美国运通是 4 位）' : '');
+    cvcHint.style.color = typing ? 'var(--muted)' : 'var(--bad)';
+    if (!typing) cvc.style.borderColor = 'var(--bad)';
+  };
+  cvc.addEventListener('input', () => { fixCvc(); showCvc(); });
+  cvc.addEventListener('blur', showCvc);
+  cvc.addEventListener('focus', showCvc);
+  fixCvc(); showCvc();
+  const balance = field('余额（美元；不知道就留空，留空不按余额挑）', { wide: true, value: card && card.balance !== null ? card.balance : '' });
+  return { box, read: () => ({ label: label.value, number: number.value, exp: exp.value, cvc: cvc.value, balance: balance.value }), first: card ? label : number };
+}
+function showCards() {
+  const wrap = el('div', 'cards'), scroll = el('div', 'scroll'), note = el('div', 'note');
+  wrap.append(scroll, note);
+  const act = async (body) => {
+    try { render(await api('/api/cards', body)); return true; } catch (e) { toast(e.message); return false; }
+  };
+  const edit = (card) => {
+    const form = cardForm(card);
+    showDialog({
+      title: card ? `改卡（•••• ${card.last4}）` : '加一张卡',
+      body: [form.box],
+      actions: [{ label: '取消', kind: 'ghost' },
+                { label: card ? '保存' : '加上', onClick: async () => (await act({ action: card ? 'update' : 'add', id: card && card.id, ...form.read() })) || false }],
+    }).dialog.classList.add('form-wide');
+    form.first.focus();
+  };
+  // 批量添加（12-05 用户：「优化卡片管理界面 支持这种格式批量添加」）：一行一张「卡号｜MM/YY｜CVC」，
+  // 竖线全角半角都行，也认逗号 / Tab / 空格分隔、月和年分成两项。下面实时显示每行认成了什么（只显示末 4 位）
+  const bulk = () => {
+    const box = el('div', 'cardform');
+    const area = el('textarea', 'param-lines');
+    area.rows = 8; area.spellcheck = false; area.autocomplete = 'off';
+    area.placeholder = '一行一张：卡号｜有效期｜安全码\n例如 4111111111111111｜12/29｜123\n竖线全角半角都行，也认逗号、Tab、空格分隔';
+    area.style.cssText = 'width:100%;box-sizing:border-box;font:12.5px/1.6 Consolas,ui-monospace,monospace;';
+    const areaWrap = el('label', 'field wide'); areaWrap.append(el('span', '', '卡（一行一张）'), area);
+    const mk = (labelText, ph) => {
+      const wrap = el('label', 'field'), input = el('input');
+      input.type = 'text'; input.autocomplete = 'off'; input.spellcheck = false; input.placeholder = ph;
+      wrap.append(el('span', '', labelText), input); return [wrap, input];
+    };
+    const [labelWrap, labelIn] = mk('备注（每张都写这个，可留空）', '例如 12-05 这批');
+    const [balWrap, balIn] = mk('余额（美元，每张一样；不知道就留空）', '留空 = 不按余额挑');
+    const preview = el('div', 'hint');
+    preview.style.cssText = 'white-space:pre-wrap;max-height:22vh;overflow:auto;font:12px/1.6 Consolas,ui-monospace,monospace;';
+    box.append(areaWrap, labelWrap, balWrap, preview);
+    // 和后端 card_store.parse_line 一样的拆法，只用来预览；真正认不认得以后端为准
+    const split = line => {
+      let parts = line.trim().split(/\s*[|｜,，;；\t]\s*/).filter(x => x.trim());
+      if (parts.length < 3) parts = line.trim().split(/\s+/);
+      return parts;
+    };
+    const look = () => {
+      const lines = area.value.split(/\r?\n/).map((t, i) => [i + 1, t]).filter(([, t]) => t.trim());
+      let ok = 0;
+      const rows = lines.map(([no, t]) => {
+        const p = split(t), num = (p[0] || '').replace(/\D/g, ''), cvc = (p[p.length - 1] || '').replace(/\s/g, '');
+        const why = p.length < 3 || p.length > 4 ? '认不出来' : num.length < 12 || num.length > 19 ? '卡号位数不对'
+          : !/^\d{3,4}$/.test(cvc) ? '安全码不是 3~4 位数字' : '';
+        if (!why) ok++;
+        return `第 ${no} 行  ${num.length >= 12 ? '•••• ' + num.slice(-4) : '????'}  ${why ? '✗ ' + why : '✓ ' + p.slice(1, -1).join('/')}`;
+      });
+      preview.textContent = lines.length ? `认出 ${ok} 张，有问题 ${lines.length - ok} 行（有效期以加上后为准）\n` + rows.join('\n') : '';
+    };
+    area.addEventListener('input', look);
+    showDialog({
+      title: '批量添加卡',
+      body: [box],
+      actions: [{ label: '取消', kind: 'ghost' }, { label: '加上', onClick: async () => {
+        if (!area.value.trim()) { toast('先把卡贴进来'); return false; }
+        let data;
+        try { data = await api('/api/cards', { action: 'add_many', text: area.value, label: labelIn.value, balance: balIn.value }); }
+        catch (e) { toast(e.message); return false; }
+        render(data);
+        const r = data.result || {}, added = r.added || [], skipped = r.skipped || [];
+        const text = `加上了 ${added.length} 张` + (added.length ? `：${added.map(c => '•••• ' + c.last4 + ' ' + c.exp).join('、')}` : '')
+          + (skipped.length ? `\n\n没加的 ${skipped.length} 行：\n` + skipped.map(s => `第 ${s.line} 行${s.last4 ? '（•••• ' + s.last4 + '）' : ''}：${s.why}`).join('\n') : '');
+        const pre = el('div', 'hint'); pre.style.whiteSpace = 'pre-wrap'; pre.textContent = text;
+        showDialog({ title: skipped.length ? '批量添加：有几行没加上' : '批量添加完成', body: [pre], actions: [{ label: '知道了' }] });
+        return true;
+      } }],
+    }).dialog.classList.add('form-wide');
+    area.focus();
+  };
+  const history = (card) => {
+    const pre = el('pre', 'glog');
+    pre.style.cssText = 'margin:0;padding:8px 10px;max-height:46vh;width:100%;box-sizing:border-box;overflow:auto;white-space:pre-wrap;'
+      + 'font:11.5px/1.6 Consolas,ui-monospace,monospace;color:var(--text-2);background:var(--card-2);border:1px solid var(--border);border-radius:8px;';
+    pre.textContent = (card.history || []).slice().reverse().map(h =>
+      `${h.at}  付 ${fmtMoney(h.amount)}` + (h.balance !== null && h.balance !== undefined ? `  余额 ${fmtMoney(h.balance)}` : '') + `  ${h.note || ''}`).join('\n') || '还没用过';
+    showDialog({ title: `用卡记录（${card.label || ''} •••• ${card.last4}）`, body: [pre], actions: [{ label: '关闭' }] }).dialog.classList.add('form-wide');
+  };
+  let fallback = '';
+  const render = (data) => {
+    if (data.fallback !== undefined) fallback = data.fallback;
+    const cards = data.cards || [];
+    const table = el('table'), head = el('tr');
+    ['', '备注', '卡号', '有效期', '余额', '状态', '已用', '最后一次', ''].forEach(t => head.append(el('th', '', t)));
+    table.append(head);
+    cards.forEach((c, i) => {
+      const tr = el('tr', c.enabled ? '' : 'off');
+      const td = (node, cls) => { const d = el('td', cls || ''); if (node instanceof Node) d.append(node); else d.textContent = node ?? ''; tr.append(d); return d; };
+      const on = el('input'); on.type = 'checkbox'; on.checked = c.enabled; on.title = '开着才会被流程取用';
+      on.addEventListener('change', () => act({ action: 'update', id: c.id, enabled: on.checked }));
+      td(on);
+      td(c.label || '（没写备注）');
+      td('•••• '.repeat(Math.max(1, Math.ceil(c.digits / 4) - 1)) + c.last4, 'num');
+      const expCell = td(c.exp, 'num');
+      if (c.expired) { expCell.style.color = 'var(--bad)'; expCell.title = '已经过期'; }
+      else if (c.expiring) { expCell.style.color = 'var(--warn)'; expCell.title = '这个月或者下个月到期'; }
+      const bal = el('input', 'bal'); bal.type = 'text'; bal.value = c.balance === null ? '' : Number(c.balance).toFixed(2);
+      bal.placeholder = '没填'; bal.title = '改完按回车或者点别处保存；留空 = 不按余额挑';
+      bal.addEventListener('change', async () => { if (!(await act({ action: 'update', id: c.id, balance: bal.value }))) bal.value = c.balance === null ? '' : Number(c.balance).toFixed(2); });
+      td(bal);
+      const tag = c.expired ? ['过期了', 'bad'] : c.problem ? (lowClosed(c) ? ['余额不足·已关', 'warn'] : ['被拒付·已关', 'bad']) : !c.enabled ? ['关着', 'warn'] : !c.has_cvc ? ['缺 CVC', 'bad']
+        : c.expiring ? ['可用·快到期', 'warn'] : ['可用', 'ok'];
+      const tagEl = el('span', 'tag ' + tag[1], tag[0]);
+      // 付款时被拒的卡流程会自动关掉：鼠标停上去看原因；核对好余额、把前面的勾重新打上就恢复
+      if (c.problem) tagEl.title = c.problem + (lowClosed(c)
+        ? `\n把余额改到 $${CARD_LOW} 以上就会自动重新开起来` :'\n核对好之后把前面的勾重新打上，就会再被取用');
+      td(tagEl);
+      td((c.used ? `${c.used} 次 · ${fmtMoney(c.spent)}` : '没用过')
+         + (c.daily_max ? ` · 24h ${c.today || 0}/${c.daily_max}` + (c.free_at ? `（${c.free_at} 后可用）` : '') : ''), 'num');
+      td(c.last_used ? c.last_used.slice(5, 16) : '', 'num');
+      const ops = el('div', 'ops');
+      const b = (text, title, fn, kind) => { const x = btn(text, kind || 'ghost', fn); x.title = title; ops.append(x); return x; };
+      b('↑', '往前挪：排前面的先用', () => act({ action: 'move', id: c.id, step: -1 })).disabled = i === 0;
+      b('↓', '往后挪', () => act({ action: 'move', id: c.id, step: 1 })).disabled = i === cards.length - 1;
+      b('记录', '看这张卡最近的扣款记录', () => history(c));
+      b('改', '改备注、卡号、有效期、CVC、余额', () => edit(c));
+      b('删', '删掉这张卡', () => showDialog({
+        title: `删掉这张卡？（${c.label || ''} •••• ${c.last4}）`,
+        body: [el('div', 'hint', '删了就没了，卡号和 CVC 找不回来；只是暂时不用的话，把前面的勾去掉就行。')],
+        actions: [{ label: '取消', kind: 'ghost' }, { label: '删掉', onClick: () => { act({ action: 'delete', id: c.id }); } }],
+      }));
+      td(ops);
+      table.append(tr);
+    });
+    if (!cards.length) { const tr = el('tr'), d = el('td', 'empty', '还没有卡。点下面的「加一张卡」，或者「批量添加」一次贴一批。'); d.colSpan = 9; tr.append(d); table.append(tr); }
+    scroll.replaceChildren(table);
+    const usable = cards.filter(c => c.enabled && !c.expired && c.has_cvc);
+    const total = usable.filter(c => c.balance !== null).reduce((a, c) => a + Number(c.balance), 0);
+    note.textContent = cards.length
+      ? `共 ${cards.length} 张，能用的 ${usable.length} 张，填了余额的合计 ${fmtMoney(total)}。`
+        + '订阅流程每一队开始前，从上往下取第一张「开着、没过期、余额够付这一队」的卡；扣款成功后余额自动减掉（按席位数算：高级 $125、标准 $25）。'
+        + `余额不到 $${CARD_LOW} 的卡自动关掉，余额改到 $${CARD_LOW} 以上会自动重新开起来。`
+        + '余额是这里自己记的账，不是从发卡方查的，隔一阵对一下。没填余额的卡不看余额、一直会被取用。姓名和账单地址还是用 config/secrets.ini 的 [team_billing]。'
+      : '卡号管理是空的时候，付款页照旧用 config/secrets.ini 的 [team_billing] 里那张卡'
+        + (fallback ? `（末 4 位 ${fallback}）` : '（现在那里也没填卡）') + '。在这里加了第一张卡之后，就只用这里的卡了。';
+  };
+  showDialog({
+    title: '卡号管理',
+    body: [wrap],
+    actions: [{ label: '加一张卡', kind: 'ghost', left: true, onClick: () => { edit(null); return false; } },
+              { label: '批量添加', kind: 'ghost', left: true, onClick: () => { bulk(); return false; } },
+              { label: '扣款记录', kind: 'ghost', left: true, onClick: () => { showLedger(); return false; } }, { label: '关闭' }],
+  }).dialog.style.cssText += 'max-width:none;width:auto;';
+  api('/api/cards').then(render).catch(e => { scroll.textContent = e.status === 404 ? '面板后端还是旧的，重启面板后才能用卡号管理' : e.message; });
+}
+// ---------- 代理管理（12-01 用户：「把代理管理像卡一样弄出来管理」）----------
+// 订阅流程里成员用的代理池（一队用一条，订阅成功时用掉）。能加（一行一条，可以一次贴很多）、删、开关、写备注、调顺序、检测出口；
+// 下面是使用记录：哪条给了哪个域名的队、哪条因为什么不能用。密码后端不给，页面上只有打码后的。
+// 关着的代理流程不会取，订阅流程弹框的「成员代理」文本框里也不显示。
+function showMemberProxies() {
+  const wrap = el('div', 'cards mproxy'), scroll = el('div', 'scroll'), note = el('div', 'note');
+  const histTitle = el('h3', '', '使用记录（最新的在上面）'), hist = el('div', 'scroll hist');
+  wrap.append(scroll, note, histTitle, hist);
+  let data = { pool: [], history: [] };
+  const act = async (body) => {
+    try { const d = await api('/api/member_proxies', body); render(d); return d; } catch (e) { toast(e.message); return null; }
+  };
+  const checkOne = async (p, quiet) => {
+    const d = await act({ action: 'check', id: p.id });
+    if (d && !quiet) toast(d.check.ok ? `能用：出口 ${d.check.ip} ${d.check.region}` : `不能用：${d.check.why}`);
+    return d;
+  };
+  const addDialog = () => {
+    const box = el('div', 'mproxy'), area = el('textarea');
+    box.style.width = 'min(620px, 84vw)';
+    area.rows = 10; area.spellcheck = false;
+    area.placeholder = '一行一条，可以一次贴很多。两种写法都行：\nhost:port:user:pass\nhttp://user:pass@host:port';
+    box.append(area, el('div', 'hint', '池里已经有的不会重复加；以前用掉过的（给过某一队）不会再加，免得一条代理用到两支队伍上。'));
+    showDialog({
+      title: '加代理',
+      body: [box],
+      actions: [{ label: '取消', kind: 'ghost' },
+                { label: '加进去', onClick: async () => {
+                  if (!area.value.trim()) { toast('先贴代理进来'); return false; }
+                  const d = await act({ action: 'add', text: area.value });
+                  if (!d) return false;
+                  const a = d.added;
+                  toast(`新加 ${a.added} 条` + (a.duplicate ? `，池里已经有的 ${a.duplicate} 条` : '') + (a.used ? `，以前用掉过没再加的 ${a.used} 条` : '')
+                    + (a.bad.length ? `，格式不对没加的 ${a.bad.length} 条` : ''));
+                  if (a.bad.length && !a.added) return false;
+                } }],
+    });
+    area.focus();
+  };
+  const render = (d) => {
+    data = d;
+    const table = el('table'), head = el('tr');
+    ['', '代理（密码已打码）', '备注', '出口', '状态', ''].forEach(t => head.append(el('th', '', t)));
+    table.append(head);
+    d.pool.forEach((p, i) => {
+      const tr = el('tr', p.enabled ? '' : 'off');
+      const td = (node, cls) => { const x = el('td', cls || ''); if (node instanceof Node) x.append(node); else x.textContent = node ?? ''; tr.append(x); return x; };
+      const on = el('input'); on.type = 'checkbox'; on.checked = p.enabled; on.title = '开着才会被流程取用';
+      on.addEventListener('change', () => act({ action: 'toggle', id: p.id, enabled: on.checked }));
+      td(on);
+      td(p.shown.replace(/^https?:\/\//, ''), 'num');
+      const noteIn = el('input', 'note-in'); noteIn.type = 'text'; noteIn.value = p.note; noteIn.placeholder = '备注';
+      noteIn.addEventListener('change', () => act({ action: 'note', id: p.id, note: noteIn.value }));
+      td(noteIn);
+      const c = p.check;
+      const exit = td(c ? (c.ok || c.ip ? `${c.ip} ${c.region}` : '—') : '没测过', 'num');
+      if (c) exit.title = `上次检测 ${c.at}` + (c.why ? `：${c.why}` : '');
+      const tag = !p.enabled ? ['关着', 'warn'] : !c ? ['待用', 'ok'] : c.ok ? ['待用·出口正常', 'ok'] : ['检测没过', 'bad'];
+      const tagEl = el('span', 'tag ' + tag[1], tag[0]);
+      if (c && !c.ok) tagEl.title = c.why;
+      td(tagEl);
+      const ops = el('div', 'ops');
+      const b = (text, title, fn) => { const x = btn(text, 'ghost', fn); x.title = title; ops.append(x); return x; };
+      b('↑', '往前挪：排前面的先用', () => act({ action: 'move', id: p.id, step: -1 })).disabled = i === 0;
+      b('↓', '往后挪', () => act({ action: 'move', id: p.id, step: 1 })).disabled = i === d.pool.length - 1;
+      const chk = b('检测', '连一下看出口在哪、是不是支持的地区（和流程取用前测的一样）', async () => { chk.disabled = true; chk.textContent = '检测中…'; await checkOne(p); });
+      b('删', '从池里删掉（以后还能再加进来）', () => showDialog({
+        title: '删掉这条代理？',
+        body: [el('div', 'hint', p.shown + '\n只是暂时不用的话，把前面的勾去掉就行。')],
+        actions: [{ label: '取消', kind: 'ghost' }, { label: '删掉', onClick: () => { act({ action: 'delete', id: p.id }); } }],
+      }));
+      td(ops);
+      table.append(tr);
+    });
+    if (!d.pool.length) { const tr = el('tr'), x = el('td', 'empty', '池里没有代理。点下面的「加代理」。'); x.colSpan = 6; tr.append(x); table.append(tr); }
+    scroll.replaceChildren(table);
+    const open = d.pool.filter(p => p.enabled).length, used = d.history.filter(h => h.kind === '用了').length, bad = d.history.length - used;
+    note.textContent = `池里 ${d.pool.length} 条，开着的 ${open} 条（够做 ${open} 队）；已经用掉 ${used} 条，判成不能用的 ${bad} 条。`
+      + '订阅流程每一队从上往下取第一条开着的，取之前会测一次出口，连不上或者不在支持地区的自动挪到下面的记录里、换下一条；订阅成功时这一条才算用掉。';
+    const ht = el('table'), hh = el('tr');
+    ['时间', '结果', '给了哪一队 / 原因', '代理'].forEach(t => hh.append(el('th', '', t)));
+    ht.append(hh);
+    d.history.slice().reverse().forEach(h => {
+      const tr = el('tr', h.kind === '用了' ? '' : 'off');
+      tr.append(el('td', 'num', h.at.slice(5, 16)), el('td', '', h.kind === '用了' ? '用掉了' : '不能用'), el('td', 'why', h.note),
+                el('td', 'num', h.shown.replace(/^https?:\/\//, '')));
+      ht.append(tr);
+    });
+    if (!d.history.length) { const tr = el('tr'), x = el('td', 'empty', '还没有记录'); x.colSpan = 4; tr.append(x); ht.append(tr); }
+    hist.replaceChildren(ht);
+  };
+  showDialog({
+    title: '代理管理（订阅流程的成员代理池）',
+    body: [wrap],
+    actions: [{ label: '加代理', kind: 'ghost', left: true, onClick: () => { addDialog(); return false; } },
+              { label: '全部检测', kind: 'ghost', left: true, onClick: async (b) => {
+                const list = data.pool.filter(p => p.enabled);
+                if (!list.length) { toast('没有开着的代理'); return false; }
+                let ok = 0, n = 0;
+                for (const p of list) {            // 一条一条测：同时测太多，查出口的服务会限流
+                  b.textContent = `检测中 ${++n}/${list.length}…`;
+                  const d = await checkOne(p, true);
+                  if (d && d.check.ok) ok++;
+                }
+                b.textContent = '全部检测';
+                toast(`测了 ${list.length} 条：能用 ${ok} 条，不行 ${list.length - ok} 条`);
+                return false;
+              } },
+              { label: '关闭' }],
+  }).dialog.style.cssText += 'max-width:none;width:auto;';
+  api('/api/member_proxies').then(render).catch(e => { scroll.textContent = e.status === 404 ? '面板后端还是旧的，重启面板后才能用代理管理' : e.message; });
+}
+document.getElementById('mproxy-btn').addEventListener('click', showMemberProxies);
+
+// 扣款总账（12-01 用户：「总的卡扣款信息做好记录 哪个账号 消费多少」）：每一笔付款是哪张卡、哪个账号、多少钱，
+// 上面按卡汇总、下面逐笔明细，可以按日期和卡筛，能导出成 CSV
+function showLedger() {
+  const wrap = el('div', 'ledger'), bar = el('div', 'bar');
+  const daySel = el('select'), cardSel = el('select'), onlyPaid = el('input'), total = el('span', 'sum');
+  onlyPaid.type = 'checkbox';
+  const paidLabel = el('label', ''); paidLabel.style.cssText = 'display:flex;gap:6px;align-items:center;white-space:nowrap;cursor:pointer;';
+  onlyPaid.style.cssText = 'width:16px;height:16px;flex:none;margin:0;';
+  paidLabel.append(onlyPaid, el('span', '', '只看扣款成功的'));
+  bar.append(el('span', '', '日期'), daySel, el('span', '', '卡'), cardSel, paidLabel, total);
+  const sumBox = el('div', 'scroll small'), rowBox = el('div', 'scroll');
+  wrap.append(bar, el('h3', '', '按卡汇总'), sumBox, el('h3', '', '逐笔明细（最新的在上面）'), rowBox);
+  let all = [], shown = [];
+  const money = v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const table = (heads, rows) => {
+    const t = el('table'), h = el('tr');
+    heads.forEach(([text, cls]) => h.append(el('th', cls || '', text)));
+    t.append(h, ...rows);
+    return t;
+  };
+  const render = () => {
+    const day = daySel.value, card = cardSel.value;
+    shown = all.filter(r => (!day || r.at.startsWith(day)) && (!card || r.last4 === card) && (!onlyPaid.checked || r.status === 'paid'));
+    const paid = shown.filter(r => r.status === 'paid');
+    total.textContent = `扣款成功 ${paid.length} 笔，合计 ${money(paid.reduce((a, r) => a + r.amount, 0))}`
+      + (shown.length > paid.length ? `；没扣款 ${shown.length - paid.length} 次` : '');
+    const by = new Map();
+    for (const r of shown) {
+      const c = by.get(r.last4) || { last4: r.last4, label: '', n: 0, amount: 0, bad: 0, accounts: new Set(), first: r.at, last: r.at };
+      c.label = r.label || c.label; c.last = r.at > c.last ? r.at : c.last; c.first = r.at < c.first ? r.at : c.first;
+      if (r.status === 'paid') { c.n++; c.amount += r.amount; c.accounts.add(r.account); } else c.bad++;
+      by.set(r.last4, c);
+    }
+    sumBox.replaceChildren(table([['卡'], ['备注'], ['扣款成功', 'r'], ['合计', 'r'], ['账号数', 'r'], ['没扣款', 'r'], ['第一笔'], ['最后一笔']],
+      [...by.values()].sort((a, b) => a.first < b.first ? -1 : 1).map(c => {
+        const tr = el('tr');
+        [['•••• ' + c.last4, 'num'], [c.label, ''], [c.n + ' 笔', 'r'], [money(c.amount), 'r'], [c.accounts.size, 'r'], [c.bad ? c.bad + ' 次' : '', 'r'],
+         [c.first.slice(5, 16), 'num'], [c.last.slice(5, 16), 'num']].forEach(([v, cls]) => tr.append(el('td', cls, String(v))));
+        return tr;
+      })));
+    rowBox.replaceChildren(table([['时间'], ['卡'], ['账号（管理员）'], ['席位'], ['金额', 'r'], ['结果'], ['说明']],
+      shown.slice().reverse().map(r => {
+        const tr = el('tr', r.status === 'paid' ? '' : 'bad');
+        const why = el('td', 'why', r.status === 'paid' ? '' : (r.note || '').replace('按流程日志补录：', ''));
+        why.title = r.note || '';
+        tr.append(el('td', 'num', r.at.slice(5, 19)), el('td', 'num', '•••• ' + r.last4), el('td', '', r.account), el('td', '', r.seats || ''),
+                  el('td', 'r', r.status === 'paid' ? money(r.amount) : '—'),
+                  el('td', '', r.status === 'paid' ? '已扣款' : r.status === 'declined' ? '卡被拒' : '没付成'), why);
+        return tr;
+      })));
+  };
+  [daySel, cardSel, onlyPaid].forEach(x => x.addEventListener('change', render));
+  const csv = () => {
+    const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const lines = [['时间', '卡末4位', '卡备注', '账号', '域名', '组织', '席位', '金额USD', '结果', '说明'].map(esc).join(',')]
+      .concat(shown.map(r => [r.at, r.last4, r.label, r.account, r.domain, r.org, r.seats, r.status === 'paid' ? r.amount : 0,
+                              r.status === 'paid' ? '已扣款' : r.status === 'declined' ? '卡被拒' : '没付成', r.note].map(esc).join(',')));
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = `扣款记录_${daySel.value || '全部'}${cardSel.value ? '_' + cardSel.value : ''}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  showDialog({
+    title: '扣款记录',
+    body: [wrap],
+    actions: [{ label: '导出 CSV（按现在筛的）', kind: 'ghost', left: true, onClick: () => { csv(); return false; } }, { label: '关闭' }],
+  }).dialog.style.cssText += 'max-width:none;width:auto;';
+  api('/api/cards/ledger').then(d => {
+    all = d.rows || [];
+    const days = [...new Set(all.map(r => r.at.slice(0, 10)))].sort().reverse();
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    daySel.replaceChildren(...[['', '全部']].concat(days.map(x => [x, x === today ? x + '（今天）' : x])).map(([v, t]) => { const o = el('option', '', t); o.value = v; return o; }));
+    if (days.includes(today)) daySel.value = today;
+    cardSel.replaceChildren(...[['', '全部']].concat((d.cards || []).map(c => [c.last4, '•••• ' + c.last4 + (c.label ? ' ' + c.label : '')])).map(([v, t]) => { const o = el('option', '', t); o.value = v; return o; }));
+    render();
+  }).catch(e => { rowBox.textContent = e.status === 404 ? '面板后端还是旧的，重启面板后才能看扣款记录' : e.message; });
+}
+document.getElementById('cards-btn').addEventListener('click', showCards);
+
+// 进度条（12-01 用户：「缺一个进度条展示 完全不知道任务执行到哪了」）。数据是脚本用 ctx.progress 报上来的 st.progress：
+// 第几队 / 域名 / 管理员还是第几个成员 / 第几步 / 百分比；没报进度的脚本就画一条来回滑的条、文字用它最新一行日志
+function fmtSpan(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s2 = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s2).padStart(2, '0');
+}
+function progressNode(withTitle) {
+  const root = el('div', 'gp'), head = el('div', 'gp-head');
+  const title = el('span', 'gp-title'), text = el('span', 'gp-text'), time = el('span', 'gp-time'), pct = el('span', 'gp-pct');
+  const bar = el('div', 'gp-bar'), fill = el('i');
+  bar.append(fill);
+  head.append(...(withTitle ? [title] : []), text, time, pct);
+  root.append(head, bar);
+  let ticks = 0;
+  const update = (st) => {
+    const p = st.progress || {}, running = st.state === 'running';
+    root.className = 'gp ' + (running ? '' : st.state);
+    title.textContent = (st.title || st.script || '').split('（')[0];
+    const parts = [];
+    if (Array.isArray(p.running)) {
+      // 几队同时做：已完成几队 + 正在做的每一队到哪了
+      parts.push(`同时做 ${p.parallel} 队`, `已完成 ${p.done}/${p.teams}`);
+      for (const r of p.running) {
+        const where = r.stage === 'admin' ? `管理员 ${r.step || '?'}/${r.steps || '?'}` : r.stage === 'member' ? `成员 ${r.seat || '?'}/${r.seats || '?'}` : '准备';
+        parts.push(`${r.domain || '选域名'} ${where}`);
+      }
+    } else if (p.teams > 1) parts.push(`第 ${p.team}/${p.teams} 队`);
+    if (p.domain) parts.push(p.domain);
+    if (p.stage === 'admin') parts.push('管理员');
+    else if (p.stage === 'member') parts.push(`成员 ${p.seat || '?'}/${p.seats || '?'}`);
+    if (p.stage && p.stage !== 'prep' && p.steps) parts.push(`第 ${p.step}/${p.steps} 步 ${p.label || ''}`);
+    else if (p.label) parts.push(p.label);
+    const where = parts.join(' · ');
+    text.textContent = running ? (where || st.message || '') : `${TASK_STATES[st.state] || st.state}：${st.message || ''}`;
+    text.title = text.textContent;
+    const value = st.state === 'done' ? 100 : (typeof p.pct === 'number' ? p.pct : null);
+    bar.classList.toggle('unknown', value === null && running);
+    fill.style.width = (value === null ? 0 : Math.min(100, value)) + '%';
+    pct.textContent = value === null ? '' : (value >= 100 ? '100%' : value.toFixed(value < 10 ? 1 : 0) + '%');
+    // 几队之间的分隔线
+    const n = p.teams > 1 && p.teams <= 40 ? p.teams : 0;
+    if (ticks !== n) {
+      bar.querySelectorAll('b').forEach(b => b.remove());
+      for (let k = 1; k < n; k++) { const b = el('b'); b.style.left = (k / n * 100) + '%'; bar.append(b); }
+      ticks = n;
+    }
+    if (st.started_at) {
+      const used = (running ? Date.now() / 1000 : (st.ended_at || st.updated || Date.now() / 1000)) - st.started_at;
+      let t = '用时 ' + fmtSpan(used);
+      if (running && value !== null && value >= 5 && value < 100) t += ' · 大约还要 ' + fmtSpan(used * (100 - value) / value);
+      time.textContent = t;
+    } else time.textContent = '';
+  };
+  return { root, update };
+}
+
+// 首页顶上：正在跑的全局脚本各一条进度条，点一下看日志；跑完留着（显示结果），点 × 才收掉
+const gprogBox = document.getElementById('gprog');
+const gprogItems = new Map();   // 脚本名 -> { node, st, final }
+function gprogShow(st) {
+  let item = gprogItems.get(st.script);
+  if (!item || item.final) {
+    if (item) item.node.root.remove();
+    item = { node: progressNode(true), final: false };
+    item.node.root.title = '点一下看执行日志';
+    item.node.root.addEventListener('click', () => showGlobalLog({ name: item.st.script, title: item.st.title || item.st.script }));
+    gprogBox.append(item.node.root);
+    gprogItems.set(st.script, item);
+  }
+  item.st = st;
+  item.node.update(st);
+  return item;
+}
+// 多实例的全局脚本（团队轮换：一个队伍一份，可以同时跑很多份）不一份一条进度条：合成一条入口，
+// 点一下打开总览页（单独一个窗口，/rotate），在那里看每一队的状态、详情和日志
+let gmulti = null;
+function openRotate() { window.open('/rotate', 'team-rotate', 'width=1180,height=800'); }
+function gmultiShow(list) {
+  if (!list.length) { if (gmulti) { gmulti.root.remove(); gmulti = null; } return; }
+  if (!gmulti) {
+    const root = el('div', 'gp'), head = el('div', 'gp-head');
+    const title = el('span', 'gp-title', '团队轮换'), text = el('span', 'gp-text');
+    head.append(title, text, el('span', 'gp-time', '点开看总览'));
+    root.append(head);
+    root.title = '打开团队轮换的总览窗口';
+    root.addEventListener('click', openRotate);
+    gprogBox.prepend(root);
+    gmulti = { root, text };
+  }
+  const waiting = list.filter(st => (st.progress || {}).next_check > Date.now() / 1000).length;
+  gmulti.text.textContent = `${list.length} 队在轮换` + (waiting ? `（${waiting} 队在等下次查用量）` : '')
+    + '：' + list.map(st => st.instance).join('、');
+  gmulti.text.title = gmulti.text.textContent;
+}
+async function tickGlobalProgress() {
+  let list;
+  try { list = await api('/api/task/global'); } catch (e) { return; }
+  if (!Array.isArray(list)) return;
+  gmultiShow(list.filter(st => st.instance));
+  list = list.filter(st => !st.instance);
+  const running = new Set(list.map(st => st.script));
+  list.forEach(gprogShow);
+  for (const [name, item] of gprogItems) {
+    if (running.has(name)) continue;
+    if (!item.final) {
+      // 刚跑完：取一次最后的状态，换成结果，加一个 × 收掉
+      item.final = true;
+      try {
+        const st = await api('/api/task/global?script=' + encodeURIComponent(name));
+        if (st) { item.st = st; item.node.update(st); }
+      } catch (e) {}
+      const x = el('button', 'gp-x', '×');
+      x.title = '收起';
+      x.addEventListener('click', (ev) => { ev.stopPropagation(); item.node.root.remove(); gprogItems.delete(name); });
+      item.node.root.querySelector('.gp-head').append(x);
+    } else {
+      item.node.update(item.st);
+    }
+  }
+}
+setInterval(tickGlobalProgress, 2000);
+tickGlobalProgress();
+
+// 运行中改参数：只列脚本里标了 live 的参数（改了不会把正在做的那一轮做乱的），填的是现在正在用的值
+async function editLiveParams(scriptName) {
+  let info, st;
+  try {
+    info = (await api('/api/scripts')).find(x => x.name === scriptName);
+    st = await api('/api/task/global?script=' + encodeURIComponent(scriptName));
+  } catch (e) { toast(e.message); return; }
+  if (!st || st.state !== 'running') { toast('已经不在执行了'); return; }
+  const live = ((info && info.params) || []).filter(p => p.live);
+  if (!live.length) { toast('这个脚本没有能在运行中改的参数'); return; }
+  const now = st.params || {}, inputs = [];
+  const rows = live.map(p => {
+    const row = el('label', 'row');
+    row.style.cssText = 'display:flex;gap:8px;align-items:center;margin:8px 0;font-size:13px;';
+    const input = el('input');
+    const cur = now[p.name] === undefined ? p.default : now[p.name];
+    if (p.type === 'bool') { input.type = 'checkbox'; input.checked = !!cur; row.append(input, el('span', '', p.label)); }
+    else { input.type = p.type === 'int' ? 'number' : 'text'; input.value = cur ?? ''; input.style.width = '120px'; row.append(el('span', '', p.label), input); }
+    if (p.hint) row.title = p.hint;
+    inputs.push([p, input]);
+    return row;
+  });
+  showDialog({
+    title: '运行中改参数',
+    body: [...rows, el('div', 'hint', '改完不会打断正在做的这一步；脚本下一次读到这个参数时生效（订阅流程是下一队的成员加入开始）。')],
+    actions: [{ label: '取消', kind: 'ghost' },
+              { label: '改', onClick: async () => {
+                const params = {};
+                for (const [p, input] of inputs) params[p.name] = p.type === 'bool' ? input.checked : p.type === 'int' ? Number(input.value) : input.value;
+                try {
+                  const r = await api('/api/task/global', { script: scriptName, update: true, params });
+                  toast(r.changed && r.changed.length ? '已改：' + r.changed.join('；') : '没有变化');
+                } catch (e) { toast(e.message); return false; }
+              } }],
+  });
+}
+
+// 执行日志弹框：每秒取一次状态，跑完停；关掉弹框不影响脚本继续跑，再点「执行」能重新看到
+function showGlobalLog(script) {
+  // 弹框里三样东西（状态行、进度条、日志）宽度固定成一样；状态行固定两行高，长了省略、鼠标停上去看全文
+  // （12-01 用户：「面板的执行日志 有时候很长 会改变ui」——以前状态行跟着文字长短变高变宽，把弹框撑来撑去）
+  const WIDTH = 'min(900px,82vw)';
+  const sub = el('div', 'result', '读取中…');
+  sub.style.cssText = `width:${WIDTH};box-sizing:border-box;height:40px;line-height:20px;overflow:hidden;`
+    + 'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;';
+  const prog = progressNode(false);
+  prog.root.style.cssText = `margin:8px 0;width:${WIDTH};box-sizing:border-box;`;
+  const pre = el('pre', 'glog');
+  pre.style.cssText = 'margin:0;padding:8px 10px;height:46vh;width:min(900px,82vw);box-sizing:border-box;overflow:auto;white-space:pre-wrap;word-break:break-all;'
+    + 'font:11.5px/1.55 Consolas,ui-monospace,monospace;color:var(--text-2);background:var(--card-2);border:1px solid var(--border);border-radius:8px;';
+  let timer = 0, state = '';
+  const tick = async () => {
+    let st;
+    try { st = await api('/api/task/global?script=' + encodeURIComponent(script.name)); } catch (e) { sub.textContent = e.message; return; }
+    if (!st) { sub.textContent = '还没执行过'; return; }
+    state = st.state;
+    sub.className = 'result ' + (st.state === 'done' ? 'ok' : st.state === 'failed' ? 'bad' : st.state === 'cancelled' ? 'warn' : '');
+    sub.textContent = `${TASK_STATES[st.state] || st.state} · ${st.message || ''}`;
+    sub.title = sub.textContent;
+    prog.update(st);
+    const text = (st.log || []).join('\n');
+    if (pre.textContent !== text) {
+      const atBottom = !pre.textContent || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;
+      pre.textContent = text;
+      if (atBottom) pre.scrollTop = pre.scrollHeight;
+    }
+    if (st.state !== 'running' && timer) { clearInterval(timer); timer = 0; refresh(); }
+  };
+  const d = showDialog({
+    title: `「${script.title}」执行日志`,
+    body: [sub, prog.root, pre],
+    actions: [
+      { label: '取消执行', kind: 'ghost', left: true, onClick: async () => {
+        if (state !== 'running') { toast('已经不在执行了'); return false; }
+        try { await api('/api/task/global', { script: script.name, cancel: true }); toast('已发取消，脚本下一步会停下'); } catch (e) { toast(e.message); }
+        return false;
+      } },
+      { label: '改参数', kind: 'ghost', left: true, onClick: () => {
+        if (state !== 'running') { toast('已经不在执行了'); return false; }
+        editLiveParams(script.name);
+        return false;
+      } },
+      { label: '关闭' },
+    ],
+  });
+  d.dialog.style.maxWidth = 'none';
+  d.dialog.style.width = 'auto';
+  timer = setInterval(() => { if (!d.dialog.isConnected) { clearInterval(timer); timer = 0; return; } tick(); }, 1000);
+  tick();
+}
+
+async function runGlobal(script) {
+  // 多实例脚本（团队轮换）：每次启动一个队伍，可以启动很多次；状态和日志在总览窗口里看
+  const multi = !!script.instance_param;
+  // 还在跑：直接看日志，不重复起
+  if (!multi) try {
+    const st = await api('/api/task/global?script=' + encodeURIComponent(script.name));
+    if (st && st.state === 'running') return showGlobalLog(script);
+  } catch (e) {
+    if (e.status === 404) return toast('面板后端还是旧的，重启面板后才能执行全局脚本');
+  }
+  const form = paramForm(script.params || [], script.name);
+  const fields = el('div', form.grid ? 'fields grid' : 'fields'); fields.append(...form.fields);
+  const shown = showDialog({
+    title: `执行「${script.title}」`,
+    body: [fields, el('div', 'hint', multi ? '一次启动一个队伍，可以启动很多次；每一队的状态和日志在总览窗口里看。'
+                                           : '这个脚本和身份无关，不用勾选身份；在面板后台执行，不开浏览器。')],
+    actions: [{ label: multi ? '打开总览' : '看上次日志', kind: 'ghost', left: true, onClick: () => { multi ? openRotate() : showGlobalLog(script); } },
+              { label: '取消', kind: 'ghost' },
+              { label: '开始执行', onClick: async () => {
+                const miss = form.missing();
+                if (miss) { toast(`先填「${miss}」`); return false; }
+                const values = form.read();
+                try { await api('/api/task/global', { script: script.name, params: values }); }
+                catch (e) { toast(e.message); return false; }
+                form.remember(values);       // 参数写了 recent 的：记进「最近」，下次点一下就能填上
+                multi ? openRotate() : showGlobalLog(script);
+              } }],
+  });
+  if (form.grid) shown.dialog.classList.add('form-wide');
+  loadParamDefaults(script, form);
+  form.first?.focus();
+}
+
+selectAllBtn.addEventListener('click', toggleSelectAll);
+
+// 按脚本声明的 PARAMS 造一组输入框，返回 { fields(DOM数组), read()取值 }。
+// type: text / int / select（options = [[值, 显示文字], …]）/ bool（勾选框）/ textarea（多行文本框，一行一条的那种）
+// 排版：width = third / half（一行三个 / 两个；有参数写了 width 整个表单就按分栏排，没写的独占一行）；
+//       hint = 鼠标停在上面显示的详细说明（label 写短的）；hidden = 不显示；default_from / loaded_flag 见 loadParamDefaults
+// 记住上次的值（存在本机浏览器里，下次弹框自动填上）：
+//   下拉框、勾选框、数字框默认都记（下拉和勾选 10-30 用户要求；数字框 12-01 用户：「参数要有记忆功能」——订阅流程的席位数、
+//   连续做几队每次都要重填），写了 remember: false 的不记（会批量改账号、记住了容易顺手改错的）；
+//   文字输入框只有写了 remember: true 的才记（如 aka 的代理、邀请链接；授权链接这类一次性的不记）
+function paramForm(params, script = '') {
+  // hidden 的参数弹框里不显示、也不提交（后端用默认值）；它的值只会由 apply() 带出来的初始值顺带置上（loaded_flag）
+  params = (params || []).filter(p => !p.hidden);
+  const grid = params.some(p => p.width);
+  const hiddenValues = {};
+  const dress = (wrap, p) => {
+    if (p.width) wrap.classList.add('w-' + p.width);
+    if (p.hint) { wrap.title = p.hint; wrap.dataset.hint = '1'; }
+    return wrap;
+  };
+  const inputs = {};
+  const memKey = p => `panel.param.${script}.${p.name}`;
+  const remembers = p => (p.type === 'bool' || p.type === 'select' || p.type === 'radio' || p.type === 'int' ? p.remember !== false : !!p.remember);
+  const recall = p => { if (!remembers(p)) return null; try { return localStorage.getItem(memKey(p)); } catch (e) { return null; } };
+  const fields = (params || []).map(p => {
+    if (p.type === 'bool') {
+      const wrap = el('label', 'check');
+      const saved = recall(p);
+      const input = el('input'); input.type = 'checkbox'; input.checked = saved === null ? !!p.default : saved === 'true';
+      wrap.append(input, el('span', '', p.label || p.name));
+      inputs[p.name] = [input, p];
+      return dress(wrap, p);
+    }
+    const wrap = el('label', 'field');
+    wrap.append(el('span', '', p.label || p.name));
+    let input;
+    if (p.type === 'radio') {
+      // 单选框：几个选项排一行，只能选一个。值放在一个隐藏的 input 里，读值、记住上次的选择都和下拉框一样
+      input = el('input'); input.type = 'hidden';
+      const saved = recall(p);
+      input.value = saved !== null && (p.options || []).some(([v]) => String(v) === saved) ? saved : String(p.default ?? '');
+      const row = el('div', 'radios');
+      (p.options || []).forEach(([v, text, tip]) => {
+        const item = el('label', 'check');
+        const r = el('input'); r.type = 'radio'; r.name = `radio-${script}-${p.name}`; r.value = String(v); r.checked = r.value === input.value;
+        r.addEventListener('change', () => { if (r.checked) { input.value = r.value; input.dispatchEvent(new Event('change')); } });
+        item.append(r, el('span', '', text));
+        if (tip) item.title = tip;
+        row.append(item);
+      });
+      inputs[p.name] = [input, p];
+      // 外面用 div 不用 label：label 里套 label，点标题那行字会选中第一项
+      const box = el('div', 'field');
+      box.append(el('span', '', p.label || p.name), input, row);
+      return dress(box, p);
+    }
+    if (p.type === 'select') {
+      input = el('select');
+      input.replaceChildren(...(p.options || []).map(([v, text]) => { const o = el('option', '', text); o.value = String(v); return o; }));
+      const saved = recall(p);   // 脚本改过选项、记住的值已经没有了，就用默认
+      input.value = saved !== null && (p.options || []).some(([v]) => String(v) === saved) ? saved : String(p.default ?? '');
+    } else if (p.type === 'textarea') {
+      input = el('textarea', 'param-lines');
+      input.value = recall(p) ?? p.default ?? '';
+      input.rows = p.rows || 5;
+      input.spellcheck = false;
+      if (p.placeholder) input.placeholder = p.placeholder;
+    } else {
+      input = el('input');
+      input.type = p.type === 'int' ? 'number' : 'text';
+      input.value = recall(p) ?? p.default ?? '';
+      if (p.type === 'int') { if (p.min != null) input.min = p.min; if (p.max != null) input.max = p.max; }
+    }
+    inputs[p.name] = [input, p];
+    wrap.append(input);
+    return dress(wrap, p);
+  });
+  // 写了 domain_from_email 的文字参数（队伍的域名）：填邮箱也行，取 @ 后面的域名（12-05 用户：「同时支持输入邮箱 自动获取域名」）
+  const emailToDomain = (p, v) => (p.domain_from_email && String(v).includes('@') ? String(v).trim().toLowerCase().split('@').pop().trim() : v);
+  const read = () => ({ ...Object.fromEntries(Object.entries(inputs).map(([k, [inp, p]]) => {
+    if (p.domain_from_email) inp.value = emailToDomain(p, inp.value);
+    if (remembers(p)) { try { localStorage.setItem(memKey(p), p.type === 'bool' ? String(inp.checked) : inp.value); } catch (e) {} }
+    return [k, p.type === 'bool' ? inp.checked : p.type === 'int' ? Number(inp.value) : inp.value];
+  })), ...hiddenValues });
+  // 面板带出来的初始值（/api/script/defaults）：填进对应的输入框——用户已经动过的不覆盖；参数写了 loaded_flag 的把那个隐藏参数置真
+  const apply = (values, options) => {
+    // 动态选项（options_from）：接在写死的那几项后面；一个都没有时在第一项上说明
+    for (const [name, more] of Object.entries(options || {})) {
+      const hit = inputs[name];
+      if (!hit || hit[1].type !== 'select') continue;
+      const [sel, p] = hit;
+      const keep = sel.value;
+      sel.replaceChildren(...[...(p.options || []), ...more].map(([v, text]) => new Option(text, String(v))));
+      if (!more.length && p.none_text && sel.options[0]) sel.options[0].text = p.none_text;
+      // 明写了 remember: true 的动态下拉（比如 suphive 的池子）：上次选的那一项是现在才加进来的，这里才恢复得了
+      const has = v => [...sel.options].some(o => o.value === v);
+      const back = p.remember === true && keep === String(p.default ?? '') ? recall(p) : null;
+      sel.value = back !== null && has(back) ? back : has(keep) ? keep : String(p.default ?? '');
+      sel.dispatchEvent(new Event('change'));
+    }
+    for (const [name, value] of Object.entries(values || {})) {
+      const hit = inputs[name];
+      if (!hit) continue;
+      const [inp, p] = hit;
+      if (p.type === 'bool') inp.checked = !!value;
+      else if (!inp.dataset.touched) inp.value = value ?? '';
+      if (p.loaded_flag) hiddenValues[p.loaded_flag] = true;
+    }
+  };
+  Object.values(inputs).forEach(([inp]) => inp.addEventListener('input', () => { inp.dataset.touched = '1'; }));
+  // required 的参数没填：返回它的说明文字（调用方提示后不提交），都填了返回 ''
+  const missing = () => { const hit = Object.values(inputs).find(([inp, p]) => p.required && p.type !== 'bool' && !String(inp.value).trim()); return hit ? (hit[1].label || hit[1].name) : ''; };
+  // 分组（参数写了 group）：按出现的先后一组一个框，组里各排各的；没写 group 的归到「其它」
+  let shown = fields;
+  if (params.some(p => p.group)) {
+    const boxes = new Map();
+    params.forEach((p, i) => {
+      const g = p.group || '其它';
+      if (!boxes.has(g)) {
+        const box = el('fieldset', 'pgroup'); box.append(el('legend', '', g));
+        const inner = el('div', grid ? 'fields grid' : 'fields'); box.append(inner);
+        boxes.set(g, { box, inner });
+      }
+      boxes.get(g).inner.append(fields[i]);
+    });
+    shown = [...boxes.values()].map(b => b.box);
+    // 写了 takes_over 的下拉（比如「接着做中断的一队」）：选了东西就把这一组标出来，写在 takes_over 里的那些组变淡（这次用不上）
+    params.forEach(p => {
+      if (!p.takes_over || !inputs[p.name]) return;
+      const sel = inputs[p.name][0];
+      // 选项的值是「…|…|哪一种|数1|数2」：fills 里的参数依次带出后面的数；哪一种 = free_when 时那些组照样能改，不变淡
+      const sync = (fill) => {
+        const on = !!sel.value;
+        const parts = sel.value.split('|');
+        boxes.get(p.group || '其它')?.box.classList.toggle('hot', on);
+        for (const g of p.takes_over) boxes.get(g)?.box.classList.toggle('off', on && parts[2] !== p.free_when);
+        if (fill === true && on) (p.fills || []).forEach((name, i) => {
+          if (inputs[name] && parts[3 + i] !== undefined) inputs[name][0].value = parts[3 + i];
+        });
+      };
+      sel.addEventListener('input', () => sync(true));
+      sel.addEventListener('change', () => sync(false)); sync(false);
+    });
+  }
+  // 写了 show_when: {参数名: 值} 的：那个参数是这个值时才显示（比如开team车的「团队轮换」那一组，单选选了「配置SSO」才出现）。
+  // 藏起来的照样提交（脚本自己按条件认）；一组里全藏了，整组的框也藏
+  params.forEach((p, i) => {
+    if (!p.show_when) return;
+    const [name, want] = Object.entries(p.show_when)[0] || [];
+    const src = inputs[name];
+    if (!src) return;
+    const [inp, sp] = src;
+    const sync = () => {
+      const now = sp.type === 'bool' ? inp.checked : inp.value;
+      fields[i].style.display = String(now) === String(want) ? '' : 'none';
+      const box = fields[i].closest('fieldset.pgroup');
+      if (box) box.style.display = [...box.querySelectorAll(':scope > .fields > *')].every(c => c.style.display === 'none') ? 'none' : '';
+    };
+    inp.addEventListener('change', sync);
+    sync();
+  });
+  // 写了 recent: N 的文字参数（12-05 用户：「团队轮换 新增最近运行的域名缓存 方便下次快速运行」）：输入框下面列出最近用过的 N 个值，
+  // 点一下就填进去，连同那一次的别的参数（上架勾选、间隔、阈值……）一起填上，直接点「开始执行」就行。
+  // 来源：本机浏览器里记的（每次开始执行成功后记一笔）+ recent_from: 'instances' 时面板上各个实例的状态（团队轮换每个域名一份，
+  // 带着那一次的参数，正在跑的标「运行中」）。点 × 是从这里藏起来（再执行一次又会出现），不影响任务本身
+  // 填进邮箱（粘贴、离开输入框时）马上换成域名，看得见换成了什么
+  params.forEach(p => {
+    if (!p.domain_from_email || !inputs[p.name]) return;
+    const [inp] = inputs[p.name];
+    const fix = () => {
+      const got = emailToDomain(p, inp.value);
+      if (got && got !== inp.value) { inp.value = got; toast(`填的是邮箱，已取出域名 ${got}`); }
+    };
+    inp.addEventListener('paste', () => setTimeout(fix, 0));
+    inp.addEventListener('blur', fix);
+  });
+  const recentKey = p => `panel.recent.${script}.${p.name}`;
+  const hideKey = p => `panel.recent.hide.${script}.${p.name}`;
+  const loadJSON = (key, empty) => { try { return JSON.parse(localStorage.getItem(key) || '') ?? empty; } catch (e) { return empty; } };
+  const saveJSON = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} };
+  const recentValue = (p, raw) => { const v = String(raw ?? '').trim(); return p.recent_from === 'instances' ? v.toLowerCase().split('@').pop().trim() : v; };
+  const fillFrom = (saved) => {
+    for (const [k, val] of Object.entries(saved || {})) {
+      const hit = inputs[k];
+      if (!hit) continue;
+      const [inp, sp] = hit;
+      if (sp.type === 'bool') inp.checked = !!val;
+      else {
+        inp.value = val ?? '';
+        if (sp.type === 'radio') inp.closest('.field')?.querySelectorAll('input[type=radio]').forEach(r => { r.checked = r.value === String(val); });
+      }
+      inp.dataset.touched = '1';
+      inp.dispatchEvent(new Event('change'));
+    }
+  };
+  const recentBars = [];
+  params.forEach((p, i) => {
+    if (!p.recent || !inputs[p.name]) return;
+    const [inp] = inputs[p.name];
+    const bar = el('div', 'recent');
+    fields[i].append(bar);
+    let server = [];
+    const draw = () => {
+      const hidden = new Set(loadJSON(hideKey(p), []));
+      const byValue = new Map();
+      for (const r of [...loadJSON(recentKey(p), []), ...server]) {
+        if (!r || !r.v) continue;
+        const old = byValue.get(r.v);
+        const newer = !old || (r.at || 0) >= (old.at || 0);
+        byValue.set(r.v, { ...(newer ? { ...old, ...r } : { ...r, ...old }), run: !!(r.run || (old && old.run)) });
+      }
+      const list = [...byValue.values()].filter(r => !hidden.has(r.v)).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, Number(p.recent) || 8);
+      bar.replaceChildren();
+      if (!list.length) return;
+      bar.append(el('span', '', '最近：'));
+      for (const r of list) {
+        const chip = el('span', 'rc' + (r.run ? ' run' : ''));
+        const when = r.at ? new Date(r.at) : null;
+        const stamp = when ? `${String(when.getMonth() + 1).padStart(2, '0')}-${String(when.getDate()).padStart(2, '0')} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` : '';
+        chip.append(el('span', '', r.v), el('span', 'st', r.run ? '运行中' : stamp));
+        chip.title = (r.run ? '这一队正在跑。' : '') + '点一下填进去' + (r.params ? '（连同上次的参数）' : '');
+        const x = el('button', 'x', '×'); x.type = 'button'; x.title = '从这里藏起来（不影响任务本身）';
+        x.addEventListener('click', (ev) => {
+          ev.preventDefault(); ev.stopPropagation();
+          saveJSON(hideKey(p), [...new Set([...loadJSON(hideKey(p), []), r.v])]);
+          saveJSON(recentKey(p), loadJSON(recentKey(p), []).filter(o => o && o.v !== r.v));
+          draw();
+        });
+        chip.append(x);
+        chip.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          fillFrom({ ...(r.params || {}), [p.name]: r.v });
+          toast(r.params ? `已填上 ${r.v} 上次的参数，核对一下再开始` : `已填上 ${r.v}`);
+        });
+        bar.append(chip);
+      }
+    };
+    draw();
+    if (p.recent_from === 'instances') {
+      api('/api/task/instances?script=' + encodeURIComponent(script)).then(rows => {
+        server = (Array.isArray(rows) ? rows : []).filter(x => x && x.instance).map(x => ({
+          v: String(x.instance), at: (x.started_at || 0) * 1000, params: x.params || null, run: x.state === 'running' }));
+        draw();
+      }).catch(() => {});
+    }
+    recentBars.push(p);
+  });
+  // 开始执行成功后调：把这次用的值和整套参数记进「最近」（藏起来过的这次又用了就不再藏）
+  const remember = (values) => {
+    for (const p of recentBars) {
+      const v = recentValue(p, values && values[p.name]);
+      if (!v) continue;
+      const list = loadJSON(recentKey(p), []).filter(o => o && o.v !== v);
+      saveJSON(recentKey(p), [{ v, at: Date.now(), params: { ...values, [p.name]: v } }, ...list].slice(0, 30));
+      saveJSON(hideKey(p), loadJSON(hideKey(p), []).filter(h => h !== v));
+    }
+  };
+  return { fields: shown, read, missing, apply, remember, grid, first: fields[0]?.querySelector('input, select') };
+}
+
+// 脚本参数里有 default_from 的：弹框打开后问面板要初始值填进去（比如订阅流程的成员代理池）。要不到就算了，框里留空
+async function loadParamDefaults(script, form) {
+  if (!(script.params || []).some(p => p.default_from || p.options_from)) return;
+  try {
+    const d = await api('/api/script/defaults?script=' + encodeURIComponent(script.name));
+    form.apply(d.values || {}, d.options || {});
+  } catch (e) {}
+}
+
+taskRunBtn.addEventListener('click', () => {
+  const script = scripts.find(s => s.name === scriptSelect.value);
+  if (script && script.global) return runGlobal(script);
+  if (!script || !selected.size) return;
+  if (batch && batch.on) return toast('已有一批在执行，先停止再开始');
+  // 并发数输入（记住上次）
+  const conc = el('input'); conc.type = 'number'; conc.min = 1; conc.max = 10;
+  let saved = 3; try { saved = Number(localStorage.getItem('panel.batchConc')) || 3; } catch (e) {}
+  conc.value = String(saved);
+  const cf = el('label', 'field');
+  cf.append(el('span', '', '并发数（同时打开/执行几个）'), conc,
+    el('span', 'lh', '没打开的会自动打开、跑完自动关掉再开下一个，避免一次全开占爆内存'));
+  const form = paramForm(script.params || [], script.name);
+  const fields = el('div', form.grid ? 'fields grid' : 'fields'); fields.append(...form.fields, cf);
+  loadParamDefaults(script, form);
+  showDialog({
+    title: `执行「${script.title}」（${selected.size} 个身份）`,
+    body: script.admin ? [adminPreview(), fields] : [fields],
+    actions: [{ label: '取消', kind: 'ghost' },
+              { label: '开始执行', onClick: () => {
+                const miss = form.missing();
+                if (miss) { toast(`先填「${miss}」`); return false; }   // 弹框保持打开
+                return startBatch(script, form.read(), Number(conc.value) || 3);
+              } }],
+  });
+  (form.first || conc).focus();
+});
+
+// 自动注册开关：开着就停；没开就弹框配线程 + 代理后开始
+autoregBtn.addEventListener('click', async () => {
+  if (autoreg && autoreg.on) return stopAutoreg();
+  // 代理模板：上次填的 > 默认 miyaip 模板（后端从已有身份推导，sid 已换成 {rand}）；顺便拿可用域名数
+  let def = '', nDomains = 0, nDesk = 1, tpls = [];
+  try {
+    const d = await api('/api/defaults');
+    def = d.proxy_template || ''; nDomains = d.domains || 0; nDesk = d.desktops || 1; tpls = d.proxy_templates || [];
+  } catch (e) {}
+  const threads = el('input'); threads.type = 'number'; threads.min = 1; threads.max = 10;
+  let savedThreads = 3; try { savedThreads = Number(localStorage.getItem('panel.autoregThreads')) || 3; } catch (e) {}
+  threads.value = String(savedThreads);
+  const proxy = el('input'); proxy.value = batchProxy || def; proxy.spellcheck = false;
+  proxy.placeholder = '代理模板：g 固定 US，sid 随机；支持 {country}/{rand}';
+  // 模板下拉（config/proxy_templates.json + 最近身份推导的）：选了就填进下面的框，框里手改后切到「自定义」
+  const tplSel = el('select');
+  tpls.forEach((t, i) => tplSel.append(new Option(t.name, String(i))));
+  tplSel.append(new Option('自定义（手填）', ''));
+  const syncTpl = () => { const i = tpls.findIndex(t => t.template === proxy.value.trim()); tplSel.value = i >= 0 ? String(i) : ''; };
+  syncTpl();
+  tplSel.addEventListener('change', () => {
+    if (tplSel.value === '') return proxy.focus();
+    proxy.value = tpls[Number(tplSel.value)].template;
+  });
+  proxy.addEventListener('input', syncTpl);
+  const f1 = el('label', 'field');
+  const lh = el('span', 'lh');
+  lh.append('同时开几个浏览器注册　·　可用域名 ', el('b', 'dcount', String(nDomains)),
+    ' 个（随机不放回取，邮箱域名轮着来）');
+  f1.append(el('span', '', '并发数（线程）'), threads, lh);
+  const f2 = el('div', 'field'); f2.append(el('span', '', '代理模板'), tplSel, proxy,
+    el('span', 'lh', '每个号国家固定 US（g-US / area-us）+ 随机 sid / sessID；as.miyaip.online 自动换成 179.253.232.20。模板没有国家参数时保留原地区路由'));
+  // 注册窗口放到哪个虚拟桌面：有头渲染不能关窗口（无头会改指纹），挪到别的桌面就不抢焦点、不挡屏幕
+  let savedDesk = 0; try { savedDesk = Number(localStorage.getItem('panel.autoregDesktop') || 0) || 0; } catch (e) {}
+  const desk = el('select');
+  desk.append(new Option('当前桌面（不移动）', '0'));
+  for (let i = 2; i <= Math.max(nDesk, 1); i++) desk.append(new Option('桌面' + i, String(i)));
+  const deskDefault = savedDesk || (nDesk >= 2 ? 2 : 0);
+  desk.value = String(deskDefault <= nDesk ? deskDefault : 0);
+  const f3 = el('label', 'field');
+  f3.append(el('span', '', '注册窗口放到'), desk,
+    el('span', 'lh', nDesk >= 2
+      ? '注册窗口会被挪到这个虚拟桌面，不抢你当前桌面的焦点、不挡屏幕（指纹和手动打开完全一致）'
+      : '只检测到 1 个虚拟桌面。先按 Win+Ctrl+D 建一个，再回来选，注册窗口就不打扰你了'));
+  // hCaptcha 出码方式：默认不勾 = 浏览器里出码（不花钱）；勾上 = 这一轮全走打码平台（0.1 元/次，每号 2 次）
+  const hc = el('input'); hc.type = 'checkbox'; hc.checked = false;
+  const f4 = el('label', 'check');
+  f4.append(hc, el('span', '', 'hCaptcha 走打码平台（0.1 元/次，每号 2 次）；不勾 = 浏览器里出码，出不来判失败'));
+  const result = el('div', 'result');
+  showDialog({
+    title: '自动注册（走接口纯注册）',
+    body: [f1, f2, f3, f4, result,
+      el('div', 'hint', '开启后按线程数持续：随机邮箱 → 建号(固定指纹) → 浏览器里走接口注册。成功的保留为已登录身份，失败的自动删除。随时点「停止」关掉。')],
+    actions: [
+      { label: '取消', kind: 'ghost' },
+      {
+        label: '开始', onClick: async () => {
+          const t = Number(threads.value);
+          const dk = Number(desk.value) || 0;
+          batchProxy = proxy.value.trim();
+          try { localStorage.setItem('panel.batchProxy', batchProxy); } catch (e) {}
+          try { localStorage.setItem('panel.autoregDesktop', String(dk)); } catch (e) {}
+          try { localStorage.setItem('panel.autoregThreads', String(t)); } catch (e) {}
+          try {
+            autoreg = await api('/api/autoreg', { on: true, threads: t, proxy: batchProxy, desktop: dk, hc_nocaptcha: hc.checked });
+            toast('已开启自动注册');
+            render(true);
+            refresh();
+          } catch (e) {
+            result.className = 'result bad';
+            result.textContent = e.message;
+            return false;
+          }
+        },
+      },
+    ],
+  });
+  threads.focus();
+});
+
+// ---------- 分组 ----------
+
+groupSelect.addEventListener('change', () => {
+  groupFilter = groupSelect.value;
+  page = 0;
+  try { localStorage.setItem('panel.group', groupFilter); } catch (e) {}
+  render();
+});
+
+pinBtn.addEventListener('click', () => {
+  const g = groupFilter;
+  if (!g || g === '__none__') return;
+  const on = pinnedGroups.includes(g);
+  pinnedGroups = on ? pinnedGroups.filter(x => x !== g) : [...pinnedGroups, g];
+  try { localStorage.setItem('panel.pinnedGroups', JSON.stringify(pinnedGroups)); } catch (e) {}
+  renderGroupFilter();
+  toast(on ? `已取消置顶「${g}」` : `已把「${g}」钉到下拉框顶部`);
+});
+
+moveBtn.addEventListener('click', () => {
+  const items = identities.filter(i => selected.has(i.name) && !i.locked);
+  if (!items.length) return toast('先勾选身份（锁定的不能移）');
+  moveGroup(items);
+});
+
+// 把一批身份移到某分组：可点已有分组、移出分组、或新建分组
+function moveGroup(items) {
+  const names = items.map(i => i.name);
+  const input = el('input'); input.placeholder = '输入新分组名'; input.maxLength = 50; input.spellcheck = false;
+  const result = el('div', 'result');
+  const quick = el('div', 'names');
+  const field = el('label', 'field'); field.append(el('span', '', '或新建分组移入'), input);
+  const body = [];
+  const [pinned, rest] = visibleGroups(groupCounts());   // 没有成员的分组不列，钉住的排前面
+  const targets = [...pinned, ...rest];
+  if (targets.length) body.push(el('div', 'hint', '移到已有分组：'), quick);
+  body.push(field, result);
+  const apply = async (group, close) => {
+    try {
+      await api('/api/group', { names, group });
+      toast(group ? `${names.length} 个已移到「${group}」` : `${names.length} 个已移出分组`);
+      selected.clear();
+      await refresh();
+      close();
+    } catch (e) { result.className = 'result bad'; result.textContent = e.message; }
+  };
+  const dlg = showDialog({
+    title: `移动分组（${names.length} 个身份）`,
+    body,
+    actions: [
+      { label: '取消', kind: 'ghost' },
+      { label: '移出分组', kind: 'ghost', onClick: () => { apply('', dlg.close); return false; } },
+      { label: '移入新分组', onClick: () => {
+          const g = input.value.trim();
+          if (!g) { result.className = 'result bad'; result.textContent = '填个分组名，或点上面已有的分组'; return false; }
+          apply(g, dlg.close); return false;
+        } },
+    ],
+  });
+  quick.replaceChildren(...targets.map(g => {
+    const s = el('span', '', (pinned.includes(g) ? '📌 ' : '') + g); s.style.cursor = 'pointer'; s.title = '移到这个分组';
+    s.addEventListener('click', () => apply(g, dlg.close));
+    return s;
+  }));
+  input.focus();
+}
+
+proxyBatchBtn.addEventListener('click', () => {
+  const items = identities.filter(i => selected.has(i.name) && !i.locked);
+  if (!items.length) return toast('先勾选身份（锁定的不能改代理）');
+  proxyBatch(items);
+});
+
+// 批量改代理：一行一个代理，按列表顺序分给勾选的身份，一个身份一个。
+// 只在勾选的这批里去重（不管没勾选的身份），重复的行只用一次；先预览、确认后才写
+function proxyBatch(items) {
+  const names = items.map(i => i.name);
+  const ta = el('textarea');
+  ta.placeholder = '一行一个代理，例如\nuser:pass@1.2.3.4:8080\n1.2.3.4:8080:user:pass\nuser_sid-{rand}:pass@1.2.3.4:1111（带 {rand} 的能分给多个身份）';
+  ta.spellcheck = false;
+  ta.style.minHeight = '180px';
+  const preview = el('div', 'result');
+  const list = el('div', 'fails');
+  const running = items.filter(isRunning).length;
+  const body = [
+    ta,
+    el('div', 'hint', `按顺序分给勾选的 ${names.length} 个身份（按列表里的顺序），一个身份一个。只在勾选的这批里去重，不管没勾选的身份在用什么；重复的行只用一次。代理不够时，没分到的身份保持原代理（这些原代理不会再分给别人）。带 {rand} 的行是模板，不算重复：固定代理分完后剩下的身份都用它（多条轮流），每个身份各生成一个随机 sid。`),
+  ];
+  if (running) body.push(el('div', 'hint warn', `其中 ${running} 个浏览器开着，改了下次打开才生效`));
+  body.push(preview, list);
+
+  let plan = null, timer = null, seq = 0;
+  const show = (r) => {
+    const parts = [`将修改 ${r.results.length} 个`];
+    if (r.unassigned.length) parts.push(`${r.unassigned.length} 个代理不够没分到（不变）`);
+    if (r.spare) parts.push(`${r.spare} 个代理多余没用上`);
+    const nRand = r.results.filter(x => x.rand).length;
+    if (nRand) parts.push(`${nRand} 个用 {rand} 模板（随机 sid，确认时重新生成）`);
+    if (r.dup) parts.push(`${r.dup} 行重复已去掉`);
+    if (r.taken.length) parts.push(`${r.taken.length} 个是没分到的勾选身份正在用的、跳过`);
+    if (r.bad.length) parts.push(`${r.bad.length} 行格式不对`);
+    if (r.locked.length) parts.push(`${r.locked.length} 个锁定跳过`);
+    preview.className = 'result ' + (r.bad.length || r.taken.length || r.unassigned.length ? 'warn' : 'ok');
+    preview.textContent = parts.join('，');
+    list.replaceChildren(
+      ...r.bad.map(b => el('p', 'hint warn', `第 ${b.line} 行：${b.message}`)),
+      ...r.taken.map(t => el('p', 'hint warn', `第 ${t.line} 行 ${t.proxy} 是「${labelOf(t.owner)}」的原代理（它没分到新代理、保持不变），跳过`)),
+      ...r.results.map(x => el('p', '', `${labelOf(x.name)} → ${x.proxy}` + (x.rand ? '（随机 sid 示例）' : '') + (x.old ? `（原 ${x.old}）` : '（原无代理）'))),
+      ...r.unassigned.map(n => el('p', 'hint', `${labelOf(n)}：没分到代理，不变`)),
+    );
+  };
+  const check = async () => {
+    const my = ++seq;
+    plan = null;
+    if (!ta.value.trim()) { preview.className = 'result'; preview.textContent = ''; list.replaceChildren(); return; }
+    try {
+      const r = await api('/api/proxy/batch', { names, text: ta.value });
+      if (my !== seq) return;
+      plan = r;
+      show(r);
+    } catch (e) {
+      if (my !== seq) return;
+      preview.className = 'result bad'; preview.textContent = e.message; list.replaceChildren();
+    }
+  };
+  ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(check, 300); });
+
+  const apply = async () => {
+    clearTimeout(timer);
+    await check();
+    if (!plan || !plan.results.length) {
+      if (!preview.textContent) { preview.className = 'result bad'; preview.textContent = '先填代理，一行一个'; }
+      return false;
+    }
+    try {
+      const r = await api('/api/proxy/batch', { names, text: ta.value, apply: true });
+      const ok = r.results.filter(x => x.ok);
+      const failed = r.results.filter(x => !x.ok);
+      selected.clear();
+      refresh();
+      if (!failed.length) {
+        toast(`已给 ${ok.length} 个身份换了代理` + (r.unassigned.length ? `，${r.unassigned.length} 个没分到` : ''));
+        return;
+      }
+      const fl = el('div', 'fails');
+      fl.append(...failed.map(x => el('p', '', `${labelOf(x.name)}：${x.message}`)));
+      showDialog({ title: `改了 ${ok.length} 个，${failed.length} 个失败`, body: [fl], actions: [{ label: '知道了' }] });
+    } catch (e) {
+      preview.className = 'result bad'; preview.textContent = e.message;
+      return false;
+    }
+  };
+  showDialog({
+    title: `批量改代理（${names.length} 个身份）`,
+    body,
+    actions: [{ label: '取消', kind: 'ghost' }, { label: '确认修改', onClick: apply }],
+  });
+  ta.focus();
+}
+
+// 删除选中的身份：先弹框列出名字确认。浏览器开着的不发给服务端（服务端也会再拦一次）
+deleteBtn.addEventListener('click', () => {
+  const items = identities.filter(i => selected.has(i.name));
+  if (!items.length) return;
+  const busy = items.filter(isRunning);
+  const todo = items.filter(i => !isRunning(i));
+  if (!todo.length) return toast('选中的身份浏览器都开着，先关闭再删');
+  const names = el('div', 'names');
+  names.append(...items.map(i => {
+    const s = el('span', isRunning(i) ? 'skip' : '', label(i));
+    if (isRunning(i)) s.title = '浏览器开着，会跳过';
+    return s;
+  }));
+  const body = [
+    el('p', '', '会删掉这些身份的整个目录：指纹、Cookie 和登录状态、账号配置、代理，删除后不能恢复。'),
+    names,
+  ];
+  if (busy.length) body.push(el('p', 'hint warn', `其中 ${busy.length} 个浏览器开着（标黄的），会跳过，先关闭再删。`));
+  body.push(el('p', 'hint', '要保留的身份先锁定：锁定的身份勾选不上，也删不掉。'));
+  showDialog({
+    title: `删除 ${todo.length} 个身份？`,
+    body,
+    actions: [
+      { label: '取消', kind: 'ghost' },
+      { label: `删除 ${todo.length} 个`, kind: 'bad', onClick: () => deleteIdentities(todo.map(i => i.name)) },
+    ],
+  });
+});
+
+async function deleteIdentities(names) {
+  try {
+    const { results } = await api('/api/delete', { names });
+    const ok = results.filter(r => r.ok);
+    const failed = results.filter(r => !r.ok);
+    ok.forEach(r => { selected.delete(r.name); if (logName === r.name) setLogName(null); });
+    if (!failed.length) {
+      toast(`已删除 ${ok.length} 个身份`);
+    } else {
+      const list = el('div', 'fails');
+      list.append(...failed.map(r => el('p', '', `${labelOf(r.name)}：${r.message}`)));
+      showDialog({ title: `删除了 ${ok.length} 个，${failed.length} 个没删`, body: [list], actions: [{ label: '知道了' }] });
+    }
+  } catch (e) {
+    toast(e.message);
+  }
+  refresh();
+}
+
+// ---------- 搜索 / 新建 ----------
+
+searchEl.addEventListener('input', () => {
+  search = searchEl.value.trim().toLowerCase();
+  page = 0;
+  render();
+});
+
+document.addEventListener('keydown', (ev) => {
+  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  if (ev.key === '/' && !typing && !document.querySelector('.overlay')) {
+    ev.preventDefault();
+    searchEl.focus();
+  }
+});
+
+// 随机生成：只填表，不建号。代理模板：代理框里已有的（再点一次就换个 sid）> 批量注册记住的模板 > 后端拿最近身份的代理
+randomBtn.addEventListener('click', async () => {
+  randomBtn.disabled = true;
+  try {
+    const r = await api('/api/random', { proxy: proxyEl.value.trim() || batchProxy });
+    nameEl.value = r.name;
+    proxyEl.value = r.proxy || '';
+    if (!r.proxy) toast('没找到代理模板，代理留空了：在代理框填一条带 sid 的代理，再点随机就会自动换 sid');
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    randomBtn.disabled = false;
+  }
+});
+
+$('create').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const name = nameEl.value.trim();
+  if (!name) return toast('请输入邮箱，或点「随机生成」');
+  createBtn.disabled = true;
+  createBtn.textContent = '创建中…';
+  try {
+    // 不带 @ 的名字后端会补随机域名，提示用后端返回的真实名字
+    const meta = await api('/api/identities', { name, proxy: proxyEl.value });
+    createdHere.add(meta.name);   // 自己建的直接显示在列表里，不进"新身份"提示
+    nameEl.value = '';
+    proxyEl.value = '';
+    toast(`已创建「${meta.name}」`);
+    await refresh();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    createBtn.disabled = false;
+    createBtn.textContent = '新建身份';
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (Date.now() - lastRefreshAt < 2000) return;   // 刚刷过就不用再打一轮
+  refresh();
+});
+loadScripts();
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

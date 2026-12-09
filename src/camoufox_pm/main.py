@@ -26,6 +26,7 @@ from camoufox_pm.api.routes import (
     access,
     auth,
     auto_onboarding,
+    automation,
     cookies,
     extensions,
     groups,
@@ -70,6 +71,7 @@ async def lifespan(app: FastAPI):
     scheduler = None
     backup_task = None
     sync_task = None
+    monitor_task = None
     try:
         with maintenance_gate.operation():
             maintenance_gate.register_manager()
@@ -120,6 +122,9 @@ async def lifespan(app: FastAPI):
             sync_task = asyncio.create_task(
                 sync_queue_worker(profile_manager, maintenance_gate), name="profile-sync"
             )
+            from camoufox_pm.automation.background import monitor_loop
+
+            monitor_task = asyncio.create_task(monitor_loop(storage_manager), name="platform-monitor")
         logger.info("API ready")
         yield
     finally:
@@ -127,6 +132,10 @@ async def lifespan(app: FastAPI):
         # neither a heartbeat nor a recovery task holding the database open.
         logger.info("Shutting down API...")
         try:
+            if monitor_task is not None:
+                monitor_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await monitor_task
             if sync_task is not None:
                 sync_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -146,6 +155,12 @@ async def lifespan(app: FastAPI):
                     logger.warning(f"Failed to close browsers on shutdown: {exc}")
                 await profile_manager.release_all_leases()
         finally:
+            try:
+                from camoufox_pm.automation.engine import engine
+
+                engine.stop()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"Automation engine did not stop cleanly: {exc}")
             sync.set_sync_runtime_factory(None)
             sync.set_sync_directory(None)
             recovery.set_backup_manager(None)
@@ -233,6 +248,13 @@ for _prefix, _in_schema in (("/api/v1", True), ("/api", False)):
         auto_onboarding.router,
         prefix=_prefix,
         tags=["Auto onboarding"],
+        dependencies=protected,
+        include_in_schema=_in_schema,
+    )
+    app.include_router(
+        automation.router,
+        prefix=_prefix,
+        tags=["Automation"],
         dependencies=protected,
         include_in_schema=_in_schema,
     )

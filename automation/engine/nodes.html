@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>成员机</title>
+<style>
+  :root { --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --text: #1f2328; --muted: #6b7280; --ok: #1a7f37; --bad: #cf222e; --accent: #0969da; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --card: #161b22; --line: #30363d; --text: #e6edf3; --muted: #8b949e; --ok: #3fb950; --bad: #f85149; --accent: #58a6ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  input[type=number] { width: 64px; } input[type=text] { width: 220px; }
+  input, select, button { font: inherit; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+  button { cursor: pointer; } button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .names { font-size: 12px; color: var(--muted); word-break: break-all; }
+  pre { background: var(--bg); padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; }
+  .toast { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .92; } .toast.bad { background: var(--bad); color: #fff; }
+</style>
+</head>
+<body>
+<h1>成员机</h1>
+<div class="sub" id="sum">读取中…</div>
+
+<div class="card">
+  <table id="table"><thead><tr><th>电脑</th><th>状态</th><th>开着 / 名额</th><th>分到的身份</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+
+<div class="card">
+  <b>新增一台成员机</b>
+  <div class="row" style="margin-top:8px">
+    名字 <input type="text" id="newName" placeholder="比如 pc2（字母、数字、- _）">
+    名额 <input type="number" id="newSlots" value="5" min="0">
+    <button class="primary" id="addBtn">新增</button>
+  </div>
+  <pre id="addOut" hidden></pre>
+</div>
+
+<div class="card">
+  <b>把身份固定到某台电脑</b>（一般不用手动：开team车 / 团队轮换的成员会自动挑；管理员一直在本机）
+  <div class="row" style="margin-top:8px">
+    身份 <input type="text" id="asName" placeholder="邮箱">
+    电脑 <select id="asNode"></select>
+    <button id="asBtn">固定</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const setText = (n, t) => { t = String(t ?? ''); if (n.textContent !== t) n.textContent = t; };
+const selecting = () => { const s = getSelection(); return !!s && !s.isCollapsed && s.toString().length > 0; };
+let toastTimer = null;
+function toast(text, bad) {
+  let n = document.getElementById('toast');
+  if (!n) { n = el('div', 'toast'); n.id = 'toast'; document.body.append(n); }
+  n.textContent = text; n.classList.toggle('bad', !!bad); n.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('show'), 2500);
+}
+async function api(body) {
+  const res = await fetch('/api/nodes', body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+async function act(body, okText) {
+  try { const r = await api(body); if (okText) toast(okText); await tick(true); return r; }
+  catch (e) { toast(e.message, true); return null; }
+}
+const rows = new Map();
+let lastKey = '';
+
+function render(v) {
+  if (!v.enabled) { setText(document.getElementById('sum'), '成员机功能没开（面板启动时成员机接口没起来，看面板窗口的输出）'); return; }
+  const online = v.nodes.filter(n => n.online).length;
+  setText(document.getElementById('sum'), `成员机接口 ${v.listen}；${v.nodes.length} 台成员机，${online} 台在线。只有开team车 / 团队轮换的成员会派出去，管理员一直在本机`);
+  const list = [{ name: '', label: '本机', online: true, slots: v.local.slots, running: v.local.running, local: true }]
+    .concat(v.nodes.map(n => ({ ...n, label: n.name })));
+  const key = JSON.stringify([list.map(n => [n.name, n.enabled, n.note]), Object.keys(v.identities || {})]);
+  const body = document.getElementById('rows');
+  if (key !== lastKey) { body.textContent = ''; rows.clear(); lastKey = key; }
+  for (const n of list) {
+    let r = rows.get(n.name);
+    if (!r) {
+      r = { tr: el('tr'), who: el('td'), state: el('td'), use: el('td'), names: el('td', 'names'), ops: el('td') };
+      r.tr.append(r.who, r.state, r.use, r.names, r.ops);
+      const slots = el('input'); slots.type = 'number'; slots.min = 0; slots.value = n.slots; r.slots = slots;
+      const save = el('button', '', '改名额');
+      save.onclick = () => act(n.local ? { action: 'local_slots', slots: Number(slots.value) } : { action: 'set', node: n.name, slots: Number(slots.value) }, '名额改好了');
+      r.ops.append(slots, ' ', save);
+      if (!n.local) {
+        const toggle = el('button', '', n.enabled ? '停用' : '启用');
+        toggle.onclick = () => act({ action: 'set', node: n.name, enabled: !n.enabled }, n.enabled ? '已停用（不再派新成员给它）' : '已启用');
+        const token = el('button', '', '换令牌');
+        token.onclick = async () => {
+          if (!confirm(`给 ${n.name} 换一个令牌？旧令牌马上失效，那台要用新令牌重新启动。`)) return;
+          const got = await act({ action: 'token', node: n.name });
+          if (got) showStart(got.name, got.token, v.address);
+        };
+        const del = el('button', '', '删除');
+        del.onclick = () => confirm(`删除成员机 ${n.name}？`) && act({ action: 'remove', node: n.name }, '已删除');
+        r.ops.append(' ', toggle, ' ', token, ' ', del);
+      }
+      body.append(r.tr);
+      rows.set(n.name, r);
+    }
+    setText(r.who, n.label + (n.note ? `（${n.note}）` : '') + (n.ip ? `  ${n.ip}` : ''));
+    const st = n.local ? '面板这台' : !n.enabled ? '已停用' : n.online ? `在线（${n.seen_ago}s 前同步）` : (n.seen_ago == null ? '还没连上来过' : `离线 ${Math.round(n.seen_ago)}s`);
+    setText(r.state, st); r.state.className = n.local || n.online ? 'ok' : 'bad';
+    const running = Array.isArray(n.running) ? n.running.length : n.running;
+    setText(r.use, `${running} / ${n.slots}`);
+    if (document.activeElement !== r.slots) r.slots.value = n.slots;
+    const ids = (v.identities || {})[n.name] || [];
+    setText(r.names, n.local ? '没固定到别的电脑的都在本机' : ids.length ? ids.map(i => i.name + (i.running ? '（开着）' : '')).join('、') : '—');
+  }
+  const sel = document.getElementById('asNode');
+  const opts = JSON.stringify(list.map(n => n.name));
+  if (sel.dataset.k !== opts) {
+    sel.textContent = ''; sel.dataset.k = opts;
+    for (const n of list) { const o = el('option', '', n.label); o.value = n.name; sel.append(o); }
+  }
+}
+function showStart(name, token, address) {
+  const out = document.getElementById('addOut');
+  out.hidden = false;
+  out.textContent = `成员机 ${name} 的令牌（只显示这一次，换令牌可以重新拿）：\n${token}\n\n在那台电脑的项目目录里执行：\nstart_node.bat --server ${address} --name ${name} --token ${token}`;
+}
+document.getElementById('addBtn').onclick = async () => {
+  const name = document.getElementById('newName').value.trim();
+  const got = await act({ action: 'add', node: name, slots: Number(document.getElementById('newSlots').value) }, `已新增 ${name}`);
+  if (got) showStart(got.name, got.token, (await api()).address);
+};
+document.getElementById('asBtn').onclick = () => {
+  const name = document.getElementById('asName').value.trim(), node = document.getElementById('asNode').value;
+  act({ action: 'assign', name, node }, `${name} 固定到${node || '本机'}了`);
+};
+async function tick(force) {
+  if (!force && selecting()) return;
+  try { render(await api()); } catch (e) { setText(document.getElementById('sum'), '面板连不上：' + e.message); }
+}
+setInterval(tick, 3000);
+tick();
+</script>
+</body>
+</html>

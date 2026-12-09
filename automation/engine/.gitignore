@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+config/*.ini
+config/cards.json
+config/card_ledger.jsonl
+config/*token*.json
+config/*account*.json
+config/*claim*.json
+config/*usage*.json
+config/proxy_templates.json
+
+# Runtime and machine-local data
+logs/
+identities/
+*.log
+.moz_log
+host_gpu.json
+config/fingerprint_index.json
+group_admins.json
+groups.txt
+config/*.bak
+config/domains.txt
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 实测脚本（会调付费打码接口、读本机身份代理），只留本地
+test_nocaptcha.py
+test_cf_request.py
+config/proxy_occupancy.json
+# 域名流程的记录（真实域名邮箱）
+config/domain_flow.json
+# 域名流程的代理池（带账号密码）
+config/flow_proxies*.txt
+# 订阅流程的成员代理池（带账号密码）
+config/member_proxies*.txt
+config/member_proxies_meta.json
+config/member_proxies_held.json
+config/pro_flow.json
+# 多机：面板这边的成员机配置（带令牌）；成员机那边的连接配置、同步状态
+config/nodes.json
+node.json
+.node/

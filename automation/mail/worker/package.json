@@ -1,0 +1,12 @@
+{
+  "name": "zls-mailbox-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --format=esm --target=es2022 --outfile=dist/index.js"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "postal-mime": "^2.7.6"
+  }
+}
