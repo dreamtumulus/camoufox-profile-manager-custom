@@ -260,6 +260,20 @@ def browser_proxy(url: Optional[str]) -> Optional[str]:
     return parts.geturl()
 
 
+def http_proxy(url: Optional[str]) -> Optional[str]:
+    """给 curl_cffi / requests 用的代理：socks5 改成 socks5h，让代理端解析域名。
+
+    本机 DNS 解析 claude.ai 可能被污染（解析到不可达的地址，握手被断），浏览器那条走 Firefox 的
+    socks_remote_dns，这里这条（打开前的连通检查、查出口、直接查用量）必须自己声明远端解析。
+    """
+    if not url:
+        return url
+    parts = urlsplit(url)
+    if parts.scheme == "socks5":
+        return parts._replace(scheme="socks5h").geturl()
+    return url
+
+
 def mask_proxy(url: Optional[str]) -> Optional[str]:
     """显示用：隐藏密码"""
     if not url:

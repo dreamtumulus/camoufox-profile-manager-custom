@@ -35,7 +35,32 @@ def stage_geoip(destination: Path) -> None:
         shutil.copyfile(database, destination / "mmdb" / database.name)
 
 
+# The automation engine is written against camoufox 0.5.10b2 but was tested
+# against browser 158.0.1-beta.41 (the panel's pinned build, and the last one
+# the mirror still carries). 0.5.10b2's own stamp names 159, whose assets are
+# gone; point the package stamp at the build this product actually runs.
+ENGINE_PIN = {
+    "tag": "v158.0.1-beta.41",
+    "repo": "daijro/camoufox",
+    "repo_name": "Official",
+    "version": "158.0.1",
+    "build": "beta.41",
+}
+
+
+def pin_engine_browser() -> None:
+    import camoufox.browser_pin as browser_pin
+
+    try:
+        current = json.loads(browser_pin.PIN_FILE.read_text("utf-8"))
+    except (OSError, ValueError):
+        current = {}
+    if current.get("tag") != ENGINE_PIN["tag"]:
+        browser_pin.PIN_FILE.write_text(json.dumps(ENGINE_PIN, indent=2) + "\n", "utf-8")
+
+
 def stage_browser() -> Path:
+    pin_engine_browser()
     install_browser()
     from camoufox import multiversion
 

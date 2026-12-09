@@ -463,6 +463,10 @@ def ensure_claude_reachable(name: str, proxy: str, check=None):
     换满 IP_CHECK_TRIES 次还不通就抛 RuntimeError（不开死浏览器）。没 sid 可换时只测一次、不通就抛。"""
     check = check or (lambda: None)
     check()
+    if os.environ.get("ZLS_SKIP_PROXY_CHECK") == "1":
+        # 这条代理用 curl_cffi 测经常超时、浏览器里却 2 秒就过 CF（2026-12-09 实测）：
+        # 跳过开窗前检查，直接开浏览器，让页面自己说话
+        return proxy, "跳过开窗前代理检查（ZLS_SKIP_PROXY_CHECK=1）", None
     # 测浏览器实际走的那条路（网关域名换成 IP）；保存/返回的仍是身份原来的代理地址
     ok, info, exit_info = claude_reachable(browser_proxy(proxy), cancel_check=check)
     check()
@@ -536,10 +540,15 @@ def _open_identity(name, confirm_no_proxy, confirm_not_us, headless, desktop, ta
         try:
             exit_info = lookup_exit(browser_proxy(proxy))
         except ValueError as e:
-            raise ExitLookupFailed(f"查不到「{name}」的出口 IP，没有打开：{e}") from e
+            if os.environ.get("ZLS_SKIP_PROXY_CHECK") == "1":
+                exit_info = {"ip": "", "region": "", "timezone": ""}
+            else:
+                raise ExitLookupFailed(f"查不到「{name}」的出口 IP，没有打开：{e}") from e
         check()
     task_stage(name, "代理连通性和出口检查", time.monotonic() - started, expected_id=task_id)
-    if not supported_region(exit_info["region"]) and not confirm_not_us:
+    if os.environ.get("ZLS_SKIP_PROXY_CHECK") == "1" and not exit_info.get("ip"):
+        pass
+    elif not supported_region(exit_info["region"]) and not confirm_not_us:
         where = exit_info["region"] or "未知国家"
         raise NeedsConfirm("not_us", f"「{name}」的出口 IP {exit_info['ip']} 在 {where}，不在 Claude 支持地区或无法识别", exit=exit_info)
     with _lock:
@@ -816,7 +825,10 @@ def run_script_on(name: str, script: str, params: dict = None, confirm_no_proxy:
     running = identity_status(name)["status"] == "running"
     task_id = queue_job(name, job, running)
     if not running:
-        _open_for_task(name, task_id, confirm_no_proxy=confirm_no_proxy)
+        # ZLS_HEADLESS=1：全局脚本（登录/SSO/拉成员/上架）一律无头跑。有头时窗口初始化在
+        # 某些机器/远程会话上会卡满 60 秒（2026-12-09 实测：同一份指纹无头 1.1s、有头三次全超时）。
+        headless = os.environ.get("ZLS_HEADLESS") == "1"
+        _open_for_task(name, task_id, confirm_no_proxy=confirm_no_proxy, headless=headless)
     return {"task_id": task_id, "opened": not running}
 
 

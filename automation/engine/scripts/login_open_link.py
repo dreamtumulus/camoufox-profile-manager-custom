@@ -76,7 +76,12 @@ def run(ctx):
             # 页面刚打开自己又跳了一次（重新加载 / 改地址），我们这次打开就会被报「被打断」，其实页面照常在走：
             # 12-01 olivia30@ucr1r.cfd 这里报 NS_BINDING_ABORTED 整条流程停了，数据包里 3 秒后验证接口照样返回 200。
             # 所以被打断不算错，接着等验证接口；真没动静的话下面等不到会报超时
+            # 另外：goto 等 load 事件 60 秒没等到（代理慢、个别静态资源挂住）也不当失败——页面/验证接口
+            # 往往已经跑完了，继续等 verify_magic_link（2026-12-09 实测 magic link 打开超时但验证不走）。
             text = str(e)
+            if "Timeout" in type(e).__name__ or "Timeout" in text:
+                ctx.log(f"打开链接 60 秒没等到 load 事件（代理慢），不算错，接着等验证接口")
+                return
             if not any(k in text for k in ("NS_BINDING_ABORTED", "interrupted by another navigation", "frame was detached")):
                 raise
             ctx.log(f"打开链接时页面自己又跳了一次（{text.splitlines()[0][:80]}），不算错，接着等验证接口")

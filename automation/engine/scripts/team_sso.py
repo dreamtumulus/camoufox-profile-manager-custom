@@ -52,6 +52,7 @@ PARAMS = [
                                 "finish = 确认 SSO 已生效 → 开 JIT（→ Restrict）", "type": "select", "default": "all",
      "options": [["all", "全做"], ["setup", "第一段：验证域名 + 设置 SSO"], ["finish", "第二段：确认生效 → 开 JIT"]]},
     {"name": "jit", "label": "SSO 配好后开启 JIT（用 SSO 登录的人自动加入）", "type": "bool", "default": True},
+    {"name": "idp_password", "label": "（内部）authentik 账号的默认密码", "type": "text", "default": "", "hidden": True},
     # 12-05 下午用户改主意：「最后那个“Restrict organization creation” 就不打开了」。默认不开；restrict_creation 留着，要开再勾
     {"name": "restrict", "label": "开了 JIT 之后再打开「Restrict organization creation」（不让这个域名下再建新组织）", "type": "bool", "default": False},
 ]
@@ -73,14 +74,21 @@ STRAY_HOSTS = ("workos.com", "sso.claude.com")
 # ---------- 外部接口（还没给，见文件开头） ----------
 
 def publish_txt(ctx, domain: str, value: str) -> None:
-    """让域名根（@）上有这条 TXT 记录：调加 TXT 的接口（domain_txt.py，Cloudflare 只追加）。
-    接口没加成（域名不在我们的 Cloudflare 账号里、令牌不对…）不在这里失败：写明原因，后面照样等记录出现——
-    人手加上也能接着走，一直等不到才算失败。TXT 的值不写进日志（接口文档的要求），只写前面的标识"""
+    """让域名根（@）上有这条 TXT 记录。优先用 Cloudflare API（authentik.py）；没有 [cloudflare] token
+    时退回老的 domain_txt 接口。加不上不在这里失败：写明原因，后面照样等记录出现，人手加上也能接着走。"""
     import hashlib
 
+    tag = value.split("=", 1)[0]
+    try:
+        import authentik
+
+        did = authentik.publish_txt(domain, value)
+        ctx.log(f"{domain} 的 TXT 记录（{tag}=…）：" + {"already": "已经有了，没有重复加", "added": "已通过 Cloudflare 加上"}.get(did, did))
+        return
+    except Exception as e:  # noqa: BLE001 - 退回老接口
+        ctx.log(f"用 Cloudflare 写 TXT 没成功（{str(e)[:160]}），试老的 domain_txt 接口")
     import domain_txt
 
-    tag = value.split("=", 1)[0]
     try:
         did = domain_txt.ensure(domain, value, "@", key=f"sso-{domain}-{hashlib.sha1(value.encode()).hexdigest()[:16]}")
         ctx.log(f"{domain} 的 TXT 记录（{tag}=…）：" + {"already": "接口说已经有了，没有重复加", "added": "已通过接口加上",
@@ -95,27 +103,34 @@ def publish_auth(ctx, domain: str) -> str:
     返回 ''，或者一句「等也等不好」的原因（子域名不支持、auth 上有别的记录…）——到第 3 步元数据地址还不能用时，
     带着这句话立刻失败，不白等。别的失败（接口没上线、前置条件没好…）只写日志，后面照样等：人手加上也能接着走。
     注意：这个接口不登记 IdP 的登录白名单，白名单没登记的域名测试登录会过不去"""
-    import domain_txt
-
     host = f"auth.{domain}"
     try:
-        did = domain_txt.auth_ensure(domain, key=f"sso-auth-{domain}")
-        ctx.log(f"{host} 的解析：" + {"already": "接口说已经好了，没有重复加", "added": "已通过接口加上（生效要等一会儿）",
-                                  "ingress": "解析本来就对，接口补了隧道路由", "noop": "接口说已经好了"}[did])
+        import authentik
+
+        said = authentik.ensure_auth_dns(domain)
+        ctx.log(f"{host} 的解析：{said}")
         return ""
-    except domain_txt.DomainTxtError as e:
-        hard = e.code in domain_txt.AUTH_HARD
-        ctx.log(f"{host} 的解析没能通过接口加上：{e}。" + ("这种情况等不好，要人处理" if hard else "接着往下做，到用它的时候再等它能访问"))
-        return f"{host} 的解析没加上（{e}）" if hard else ""
+    except Exception as e:  # noqa: BLE001
+        ctx.log(f"{host} 的解析没能自动加上：{str(e)[:200]}（人手加一条 A 记录到 IdP 也可以）")
+        return ""
 
 
 def publish_idp(ctx, domain: str, entity_id: str, acs_url: str) -> None:
-    """第 2 步拿到 Entity ID 之后：IdP 的地址就定了。IdP 上的应用和用户由白名单自动创建，这里只记一笔"""
-    ctx.log(f"IdP 元数据地址：{metadata_url(domain, entity_id)}（Entity ID {entity_id}，ACS {acs_url}）")
+    """第 2 步拿到 Entity ID / ACS 之后：在 authentik 上建好（或更新）这个域名的 SAML 租户。"""
+    import authentik
+
+    try:
+        data = authentik.ensure_tenant(domain, entity_id, acs_url)
+        ctx.log(f"authentik 租户已就绪：provider {data['provider_pk']}，组 {data['group_pk']}，"
+                f"元数据 {authentik.metadata_url(domain)}")
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"authentik 租户没建好：{str(e)[:300]}") from e
 
 
-def metadata_url(domain: str, entity_id: str) -> str:
-    return f"https://auth.{domain}/{entity_id}"
+def metadata_url(domain: str, entity_id: str = "") -> str:
+    import authentik
+
+    return authentik.metadata_url(domain)
 
 
 # ---------- 自己查生效没有 ----------
@@ -371,15 +386,45 @@ def setup_sso(ctx, page, domain: str, email: str, limit: float, auth_problem: st
 
 
 def test_login(ctx, tab, email: str) -> None:
-    """第 5 步：测试 SSO 登录。IdP 配了白名单，输入邮箱自动就登录（用户 12-04）"""
+    """第 5 步：测试 SSO 登录（authentik：邮箱 + 密码；老的白名单 IdP 只填邮箱）。"""
     link = tab.locator("a[href*=test-sign-in]").first
-    idp = open_in_new_tab(ctx, link, "第 5 步：点「Continue to sign-in」")
+    # 新标签页在这台机器上经常停在空白（弹窗被拦/标签没导航），改成当前标签直接打开
+    href = ""
     try:
-        box = idp.locator("input[type=email]").first
-        box.wait_for(state="visible", timeout=45_000)
-        human.paste(ctx, box, email)
-        human.click(ctx, idp.locator("button[type=submit]").first)
-        ctx.log(f"IdP 登录页填了 {email}，点了登录")
+        href = link.get_attribute("href") or ""
+    except Exception:  # noqa: BLE001
+        href = ""
+    if href:
+        ctx.log(f"第 5 步：在当前标签打开 IdP 登录（{href.split('?')[0]}）")
+        try:
+            tab.goto(href, timeout=90_000, wait_until="domcontentloaded")
+        except Exception as e:  # noqa: BLE001
+            ctx.log(f"打开 IdP 登录页时报错（继续试着填）：{str(e)[:120]}")
+        idp = tab
+    else:
+        idp = open_in_new_tab(ctx, link, "第 5 步：点「Continue to sign-in」")
+    try:
+        try:
+            import authentik
+            from identity_store import load_account
+
+            password = str(ctx.param("idp_password") or "") or str(load_account(ctx.name).get("idp_password") or "") \
+                or authentik.cfg("default_password")
+        except Exception:  # noqa: BLE001
+            password = ""
+        try:
+            authentik.login(idp, email, password, log=ctx.log, timeout=150)
+        except Exception as e:  # noqa: BLE001 - 老 IdP 只填邮箱
+            ctx.log(f"按 authentik 的登录页填失败（{str(e)[:120]}），退回老写法：只填邮箱")
+            try:
+                idp.screenshot(path=str(__import__("pathlib").Path(ctx.identity_dir if hasattr(ctx, "identity_dir") else ".") / "idp-login.png"))
+            except Exception:  # noqa: BLE001
+                pass
+            box = idp.locator("input[type=email]").first
+            box.wait_for(state="visible", timeout=45_000)
+            human.paste(ctx, box, email)
+            human.click(ctx, idp.locator("button[type=submit]").first)
+            ctx.log(f"IdP 登录页填了 {email}，点了登录")
         host = urlsplit(idp.url).netloc
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:

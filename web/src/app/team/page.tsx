@@ -68,7 +68,7 @@ export default function OpenTeamPage() {
 
   useInterval(load, 5000)
 
-  async function runStage(stage: 'auto' | 'inspect' | 'domain' | 'admin' | 'sso' | 'members' | 'onboard') {
+  async function runStage(stage: 'auto' | 'login' | 'inspect' | 'domain' | 'admin' | 'sso' | 'members' | 'onboard') {
     const domain = stageDomain || (admin.includes('@') ? admin.split('@').pop() || '' : '')
     if (!admin) {
       setError('先选母号')
@@ -97,6 +97,7 @@ export default function OpenTeamPage() {
         platforms,
         dry_run: dryRun,
         proxy: motherProxy,
+        assume_sso: stage === 'members',
       })
       setStageJob(started)
     } catch (stageError) {
@@ -312,7 +313,9 @@ export default function OpenTeamPage() {
               </Field>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={primaryClass} disabled={busy} onClick={() => runStage('auto')}>已付款：SSO + 拉成员</button>
+              <button type="button" className={primaryClass} disabled={busy} onClick={() => runStage('members')}>只拉成员（SSO 已配好）</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('login')}>登录母号</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('auto')}>SSO + 拉成员（用我的 authentik）</button>
               <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('inspect')}>只看状态</button>
               <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('domain')}>配域名解析</button>
               <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('admin')}>母号段</button>

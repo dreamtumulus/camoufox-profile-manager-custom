@@ -112,7 +112,9 @@ def client(name: str, timeout: float = 30):
         raise DirectError("no_login", "这个号没登录 claude.ai（浏览器里没有 sessionKey）")
     # 和浏览器走同一个出口：身份的代理；没设代理的身份浏览器走系统代理（v2rayN），这里也取系统代理
     # 网关域名换成 IP，和浏览器一致（只有上架发给平台的用原地址）
-    proxy = browser_proxy(load_meta(name).get("proxy")) or urllib.request.getproxies().get("https")
+    from identity_store import http_proxy
+
+    proxy = http_proxy(browser_proxy(load_meta(name).get("proxy"))) or urllib.request.getproxies().get("https")
     proxy = local_proxy(proxy)   # https:// 代理经本地中转套 TLS
     proxies ={"http": proxy, "https": proxy} if proxy else None
     headers = {

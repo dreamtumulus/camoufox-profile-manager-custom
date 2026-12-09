@@ -15,7 +15,7 @@ from camoufox.locales import SELECTOR, normalize_locale
 IP_URLS = ("http://api.ipify.org", "http://checkip.amazonaws.com", "https://api.ipify.org")
 
 
-def claude_reachable(proxy_url: Optional[str], timeout: float = 8.0, retries: int = 1, cancel_check=None):
+def claude_reachable(proxy_url: Optional[str], timeout: float = 20.0, retries: int = 2, cancel_check=None):
     """测代理到 claude.ai 能不能连上，顺带拿出口：拿到任何 HTTP 响应就算通，连不上/超时/代理拒绝才算不通。
 
     请求的是 claude.ai 的 Cloudflare /cdn-cgi/trace，响应里有出口 ip 和国家（loc），一次请求同时测连通和查出口。
@@ -26,7 +26,9 @@ def claude_reachable(proxy_url: Optional[str], timeout: float = 8.0, retries: in
     """
     from curl_cffi import requests as cffi
     from relay import local_proxy
-    proxy_url = local_proxy(proxy_url)   # https:// 代理经本地中转套 TLS，见 relay.local_proxy
+    from identity_store import http_proxy
+
+    proxy_url = http_proxy(local_proxy(proxy_url))   # https:// 代理经本地中转套 TLS；socks5 → socks5h（远端解析）
     proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
     last = ""
     for attempt in range(retries + 1):

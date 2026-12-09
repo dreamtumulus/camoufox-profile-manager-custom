@@ -32,6 +32,8 @@ INSTANCE_PARAM = "domain"
 PARAMS = [
     {"name": "stage", "group": "做哪一段", "type": "select", "default": "inspect",
      "options": [["auto", "已付款：登录（没登录过才做）→ 配 SSO → 拉成员 →（勾了平台就上架）"],
+                 ["login", "只登录（走接口 + 打码，不开界面点按钮）"],
+                 ["link", "用邮箱里的 magic link 登录（先自己发一封，或等邮件）"],
                  ["inspect", "只看状态"], ["domain", "只配域名解析（auth）"],
                  ["admin", "母号：登录/建队/订阅（按步骤区间）"], ["sso", "只配 SSO"],
                  ["members", "只拉成员（按邮箱列表）"], ["onboard", "只上架"]]},
@@ -62,6 +64,15 @@ PARAMS = [
     {"name": "dry_run", "group": "其它", "type": "bool", "default": False,
      "label": "只看（拉成员/上架段不开浏览器、不踢人）"},
     {"name": "proxy", "group": "母号", "type": "text", "default": "", "hidden": True},
+    {"name": "wait", "group": "登录", "type": "int", "default": 600, "min": 60, "hidden": True,
+     "label": "等 magic link 最多多少秒"},
+    {"name": "assume_sso", "group": "成员", "type": "bool", "default": False,
+     "label": "SSO 我自己配好了（不再检查记录里的 sso.ok，直接拉成员）"},
+    {"name": "hc_nocaptcha", "group": "登录", "type": "bool", "default": False,
+     "label": "hCaptcha 走打码平台（不勾 = 浏览器里自己出码，项目默认）"},
+    {"name": "idp_password", "group": "成员", "type": "text", "default": "", "remember": True,
+     "label": "IdP 默认密码（这一队所有成员通用）", "hint": "authentik 上每个成员账号都用这个密码；留空 = 用 secrets.ini 的 [authentik] default_password"},
+
 ]
 
 PLATFORM_LABELS = {"ccmax_s1": "ccmax S1", "suphive": "suphive", "ccgateways": "ccgateways", "distill5": "D5"}
@@ -198,6 +209,75 @@ def stage_domain(ctx) -> str:
     return f"{domain}：auth 解析已通过接口确认（{url}）；TXT 验证在 SSO 段里做（要页面给的值）"
 
 
+def stage_link(ctx) -> str:
+    """用邮箱里的 magic link 登录：从取信接口拿最新一封 Claude 邮件里的链接，写 magic_link.txt，
+    在母号的浏览器里打开（login_open_link）。
+
+    这条路不需要点 claude.ai 的「Continue with email」，所以不会被 hCaptcha / 浮层挡住——
+    适合先由人用自己的浏览器发一封登录邮件，再把链接交给自动化打开。
+    """
+    import mailbox
+    from identity_store import identity_dir
+
+    admin_email = str(ctx.param("admin", "") or "").strip().lower()
+    if "@" not in admin_email:
+        raise RuntimeError("要先填母号邮箱")
+    domain = clean_domain(ctx.param("domain", "") or admin_email)
+    name = ensure_admin_identity(ctx, admin_email, str(ctx.param("proxy", "") or ""))
+    team = ensure_team(ctx, domain, name)
+    try:
+        latest_mail = mailbox.latest(admin_email)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"取信接口不通：{str(e)[:200]}") from e
+    link = mailbox.magic_link(latest_mail) if latest_mail else None
+    if link:
+        ctx.log(f"邮箱里最新一封就是 magic link（{mailbox.mail_id(latest_mail)}），直接用它")
+    else:
+        before_id = mailbox.mail_id(latest_mail)
+        ctx.log(f"等 {admin_email} 的新邮件（magic link）" + (f"，先读掉旧的 {before_id}" if before_id else ""))
+        try:
+            link = mailbox.wait_magic_link(admin_email, before_id, ctx.sleep, ctx.log, budget=int(ctx.param("wait", 600) or 600))
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"没等到 magic link：{str(e)[:200]}") from e
+    path = identity_dir(name) / "magic_link.txt"
+    path.write_text(link, "utf-8")
+    ctx.log("拿到 magic link，写入 magic_link.txt，在母号浏览器里打开")
+    task = ctx.run_script(name, "login_open_link", {"strict_org": False}, confirm_no_proxy=True)
+    status = ctx.wait_task(name, task["task_id"], timeout=600)
+    if str(status.get("state")) != "done":
+        raise RuntimeError(f"magic link 登录没成：{status.get('message') or status.get('state')}")
+    account = load_account(name)
+    if account.get("team_org"):
+        team["org"] = account["team_org"]
+        save_team(domain, team)
+    return f"{domain}：用 magic link 登录完成（{status.get('message')}）"
+
+
+def stage_login(ctx) -> str:
+    """只登录：走 claude_register 的接口路径（打码平台出 hCaptcha 码），不点界面上的按钮。
+
+    界面上点「Continue with email」在有头/无头下都可能被 hCaptcha 的浮层挡住
+    （2026-12-09 实测：click <cds-button> intercepts pointer events）；接口这条路是注册脚本一直在用的。
+    """
+    admin_email = str(ctx.param("admin", "") or "").strip().lower()
+    if "@" not in admin_email:
+        raise RuntimeError("要先填母号邮箱")
+    domain = clean_domain(ctx.param("domain", "") or admin_email)
+    name = ensure_admin_identity(ctx, admin_email, str(ctx.param("proxy", "") or ""))
+    team = ensure_team(ctx, domain, name)
+    ctx.log(f"登录段：{name}（接口 + 打码平台）")
+    hc = bool(ctx.param("hc_nocaptcha", False))
+    task = ctx.run_script(name, "claude_register", {"hc_nocaptcha": hc}, confirm_no_proxy=True)
+    status = ctx.wait_task(name, task["task_id"], timeout=900)
+    if str(status.get("state")) != "done":
+        raise RuntimeError(f"登录没成：{status.get('message') or status.get('state')}")
+    account = load_account(name)
+    if account.get("team_org"):
+        team["org"] = account["team_org"]
+        save_team(domain, team)
+    return f"{domain}：登录完成（{status.get('message')}）"
+
+
 def stage_auto(ctx) -> str:
     """已付款的队：不建队、不订阅。按母号邮箱 →（没登录过就先登录）→ 配 SSO → 拉成员 → 上架。"""
     admin_email = str(ctx.param("admin", "") or "").strip().lower()
@@ -214,9 +294,8 @@ def stage_auto(ctx) -> str:
     ctx.log(f"已付款的队：{domain}，母号 {name}，席位 {'+'.join(str(v) for v in team['seats'].values())}，"
             f"成员 {len(parse_emails(ctx.param('member_emails', '')))} 个")
     if not has_session(name):
-        ctx.log("母号还没登录过（没有 sessionKey）：先跑第 1~6 步登录，不订阅")
-        flow = _flow()
-        flow.rerun_admin(ctx, name, proxy, 1, 6)
+        ctx.log("母号还没登录过（没有 sessionKey）：走接口登录（打码平台出码）")
+        stage_login(ctx)
         account = load_account(name)
         if account.get("team_org"):
             team["org"] = account["team_org"]
@@ -283,7 +362,8 @@ def stage_sso(ctx) -> str:
     phase = str(ctx.param("phase", "all") or "all")
     team = ensure_team(ctx, domain, name)
     ctx.log(f"SSO 段：{domain}，phase={phase}（在 {name} 的浏览器里做）")
-    task = ctx.run_script(name, "team_sso", {"phase": phase, "jit": True, "dns_wait": 600}, confirm_no_proxy=True)
+    task = ctx.run_script(name, "team_sso", {"phase": phase, "jit": True, "dns_wait": 600,
+                                             "idp_password": str(ctx.param("idp_password", "") or "")}, confirm_no_proxy=True)
     status = ctx.wait_task(name, task["task_id"], timeout=2400)
     if str(status.get("state")) != "done":
         raise RuntimeError(f"SSO 没做成：{status.get('message') or status.get('state')}")
@@ -302,6 +382,16 @@ def stage_members(ctx) -> str:
     domain = clean_domain(ctx.param("domain", "") or admin)
     name = admin_name(ctx, domain)
     team = ensure_team(ctx, domain, name)
+    if not has_session(name):
+        ctx.log("母号在本地还没登录：先走接口登录（打码平台出码），再拉成员")
+        stage_login(ctx)
+    if ctx.param("assume_sso", False):
+        if not (team.get("sso") or {}).get("ok"):
+            team["sso"] = {"ok": True, "source": "manual", "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if team.get("status") not in {"subscribed", "done"}:
+            team["status"] = "subscribed"
+        save_team(domain, team)
+        ctx.log("按「SSO 已自己配好」处理：不再检查记录，直接拉成员")
     emails = parse_emails(ctx.param("member_emails", ""))
     if not emails:
         raise RuntimeError("拉成员段要给成员邮箱列表")
@@ -396,6 +486,10 @@ def run(ctx):
     stage = str(ctx.param("stage", "inspect") or "inspect")
     if stage == "auto":
         return stage_auto(ctx)
+    if stage == "login":
+        return stage_login(ctx)
+    if stage == "link":
+        return stage_link(ctx)
     if stage == "inspect":
         return stage_inspect(ctx)
     if stage == "domain":

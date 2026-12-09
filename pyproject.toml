@@ -26,7 +26,11 @@ dependencies = [
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
     "sqlalchemy>=2.0",
-    "camoufox[geoip]==0.5.9",
+    # The vendored automation engine is written against 0.5.10b2
+    # (camoufox.humanize / myuri per-channel input); 0.5.9 lacks that module.
+    # 0.5.10b2 itself needs Python >= 3.11; the desktop builds run 3.12.
+    "camoufox[geoip]==0.5.9; python_version < '3.11'",
+    "camoufox[geoip]==0.5.10b2; python_version >= '3.11'",
     # The automation engine (vendored panel) speaks HTTP with requests and
     # impersonates Firefox for direct claude.ai calls with curl_cffi.
     "requests>=2.32",

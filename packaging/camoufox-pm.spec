@@ -80,6 +80,8 @@ for _pkg in (
     "language_tags",
     "ua_parser",
     "curl_cffi",
+    "myuri",
+    "cursory",
 ):
     _d, _b, _h = collect_all(_pkg)
     datas += _d

@@ -148,6 +148,8 @@ class EngineManager:
         env = dict(os.environ)
         env["ZLS_ENGINE_ROOT"] = str(self.root)
         env["ZLS_PARENT_PID"] = str(os.getpid())
+        # 引擎拉起的浏览器一律无头：窗口初始化在有头模式下会卡住（见 panel.run_script_on 的注释）
+        env["ZLS_HEADLESS"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
         return env

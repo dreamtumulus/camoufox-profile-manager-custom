@@ -176,9 +176,18 @@ def idp_login(ctx, page, email: str) -> str:
     if not host.lower().endswith(domain):
         ctx.log(f"注意：IdP 登录页的地址 {host} 不在这个邮箱的域名 {domain} 下")
     human.pause(ctx, "read")
-    human.paste(ctx, box, email)         # SSO 站点上的输入都是粘贴进去，不逐字敲（12-05 用户：「SSO站点的输入改成粘贴进去」）
-    human.click(ctx, page.locator(IDP_SUBMIT).first)
-    ctx.log(f"IdP 登录页（{host}）填了 {email}，点了登录")
+    try:
+        import authentik
+
+        password = str(ctx.param("idp_password") or "") or str(load_account(ctx.name).get("idp_password") or "") \
+            or authentik.cfg("default_password")
+        authentik.login(page, email, password, log=ctx.log, timeout=150)
+        ctx.log(f"IdP 登录页（{host}，authentik）填了 {email} + 密码")
+    except Exception as e:  # noqa: BLE001 - 老的白名单 IdP：只填邮箱
+        ctx.log(f"按 authentik 填登录页失败（{str(e)[:120]}），退回老写法：只填邮箱")
+        human.paste(ctx, box, email)
+        human.click(ctx, page.locator(IDP_SUBMIT).first)
+        ctx.log(f"IdP 登录页（{host}）填了 {email}，点了登录")
     return host
 
 

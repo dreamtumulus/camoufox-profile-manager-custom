@@ -33,6 +33,47 @@ def _post_json(url, payload, headers, timeout, out):
         out["err"] = e
 
 
+def _twocaptcha_key() -> str:
+    import secrets_store
+
+    return secrets_store.get("twocaptcha", "api_key").strip()
+
+
+def twocaptcha(sitekey: str, referer: str, enterprise: bool = True, sleep=None,
+               total_budget: int = 200) -> str:
+    """用 2captcha 解 hCaptcha（[twocaptcha] api_key，和面板以前那张卡一样）。返回 token。"""
+    key = _twocaptcha_key()
+    if not key:
+        raise RuntimeError("没配 2captcha 密钥（config/secrets.ini [twocaptcha] api_key）")
+    payload = {"key": key, "method": "hcaptcha", "sitekey": sitekey, "pageurl": referer,
+               "json": 1, "invisible": 1}
+    if enterprise:
+        payload["enterprise"] = 1
+    try:
+        data = _sess.post("https://2captcha.com/in.php", data=payload, timeout=30).json()
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"2captcha 提交失败：{type(e).__name__}") from e
+    if data.get("status") != 1:
+        raise RuntimeError(f"2captcha 拒绝任务：{data.get('request')}")
+    task_id = data["request"]
+    deadline = time.monotonic() + total_budget
+    while time.monotonic() < deadline:
+        if sleep:
+            sleep(5)
+        else:
+            time.sleep(5)
+        try:
+            res = _sess.get("https://2captcha.com/res.php",
+                            params={"key": key, "action": "get", "id": task_id, "json": 1}, timeout=30).json()
+        except Exception:  # noqa: BLE001
+            continue
+        if res.get("status") == 1:
+            return res["request"]
+        if res.get("request") not in ("CAPCHA_NOT_READY", "CAPTCHA_NOT_READY"):
+            raise RuntimeError(f"2captcha 失败：{res.get('request')}")
+    raise RuntimeError(f"2captcha {total_budget}s 没解出来")
+
+
 def hcaptcha(sitekey: str, referer: str, enterprise: bool = True, retries: int = 4,
              timeout: int = 75, total_budget: int = 160, sleep=None) -> str:
     """解一个 hCaptcha，返回 P1_ token。失败抛 RuntimeError。
@@ -43,9 +84,11 @@ def hcaptcha(sitekey: str, referer: str, enterprise: bool = True, retries: int =
     sleep：脚本里传 lambda s: ctx.sleep(s, s)，等码时每 0.5 秒醒一次，点了取消 / 停止批量能马上退出
     （不传就是一直 join 等，最多一分多钟不响应取消）。只能在跑脚本的那个线程里传。
     """
+    if _twocaptcha_key():
+        return twocaptcha(sitekey, referer, enterprise=enterprise, sleep=sleep)
     user = nocaptcha_token()
     if not user:
-        raise RuntimeError("没配 NoCaptcha 密钥（config/secrets.ini [nocaptcha] user_token）")
+        raise RuntimeError("没配打码密钥（config/secrets.ini 的 [twocaptcha] api_key 或 [nocaptcha] user_token）")
     url = HC_ENTERPRISE if enterprise else HC_UNIVERSAL
     payload = {"sitekey": sitekey, "referer": referer, "invisible": True}
     headers = {"User-Token": user, "Content-Type": "application/json"}

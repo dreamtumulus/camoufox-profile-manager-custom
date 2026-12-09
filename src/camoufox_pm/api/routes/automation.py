@@ -312,7 +312,7 @@ async def teams() -> list:
 
 
 class TeamStage(BaseModel):
-    stage: Literal["auto", "inspect", "domain", "admin", "sso", "members", "onboard"]
+    stage: Literal["auto", "login", "link", "inspect", "domain", "admin", "sso", "members", "onboard"]
     admin_email: str
     domain: str = ""
     member_emails: list[str] = Field(default_factory=list)
@@ -327,6 +327,7 @@ class TeamStage(BaseModel):
     suphive_pool: str = ""
     dry_run: bool = False
     proxy: str = ""
+    assume_sso: bool = False
 
 
 @router.post("/automation/teams/{domain}/stage")
@@ -351,6 +352,7 @@ async def team_stage_run(domain: str, body: TeamStage) -> Any:
         "dry_run": body.dry_run,
         "proxy": body.proxy,
         "clear_data": body.start == 1,
+        "assume_sso": body.assume_sso,
     }
     for flag in PLATFORM_FLAGS:
         params[flag] = flag in body.platforms
