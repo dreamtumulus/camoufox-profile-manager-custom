@@ -34,6 +34,7 @@ export default function OpenTeamPage() {
   const [stepStop, setStepStop] = useState(11)
   const [ssoPhase, setSsoPhase] = useState<'all' | 'setup' | 'finish'>('all')
   const [stageCount, setStageCount] = useState(0)
+  const [motherProxy, setMotherProxy] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -95,6 +96,7 @@ export default function OpenTeamPage() {
         phase: ssoPhase,
         platforms,
         dry_run: dryRun,
+        proxy: motherProxy,
       })
       setStageJob(started)
     } catch (stageError) {
@@ -301,6 +303,9 @@ export default function OpenTeamPage() {
                   <option value="setup">只第一段</option>
                   <option value="finish">只第二段</option>
                 </select>
+              </Field>
+              <Field label="母号代理（新建身份时写入）" hint="socks5://user:pass@host:port 或 http://…；留空 = 走本机网络">
+                <input className={inputClass} value={motherProxy} onChange={event => setMotherProxy(event.target.value)} placeholder="socks5://…" spellCheck={false} />
               </Field>
               <Field label="当前状态">
                 <div className="px-1 py-1 text-[11.5px] text-ink-dim">{stageStages.filter(item => item.done).length}/{stageStages.length || 5} 段完成</div>
