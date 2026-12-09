@@ -225,6 +225,7 @@ class TeamOpen(BaseModel):
     seats_standard: int = Field(default=0, ge=0, le=50)
     platforms: list[str] = Field(default_factory=list)
     member_proxies: str = ""
+    join_mode: Literal["sso", "invite"] = "sso"
     rotate: bool = False
     rotate_interval: int = 20
     rotate_threshold: int = 98
@@ -249,7 +250,7 @@ async def team_open(body: TeamOpen) -> Any:
         "seats_standard": body.seats_standard,
         "teams": 1,
         "team_parallel": 1,
-        "join_mode": "sso",
+        "join_mode": body.join_mode,
         "identity_kind": "any",
         "members": 0,
         "member_parallel": True,
@@ -426,7 +427,13 @@ async def settings(storage: StorageManager = Depends(get_storage_manager)) -> di
         "domains_text": "\n".join(config_files.read_domains()),
         "platforms": config_files.platform_sections(),
         "secrets": {
-            section: {key: (_masked(value) if "token" in key.lower() or "password" in key.lower() else value)}
+            section: {
+                key: (
+                    _masked(value)
+                    if any(word in key.lower() for word in ("token", "password", "card_number", "card_cvc"))
+                    else value
+                )
+            }
             for section, items in secrets.items()
             if not section.startswith("platform.")
             for key, value in items.items()

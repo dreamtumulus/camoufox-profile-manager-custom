@@ -24,6 +24,15 @@ export default function SuiteSettingsPage() {
   const [mailUrl, setMailUrl] = useState('')
   const [subdomainUrl, setSubdomainUrl] = useState('')
   const [subdomainToken, setSubdomainToken] = useState('')
+  const [billing, setBilling] = useState({
+    name: '',
+    country: 'US',
+    address_line1: '',
+    address_line2: '',
+    city: '',
+    state: '',
+    postal_code: '',
+  })
   const [botToken, setBotToken] = useState('')
   const [chatId, setChatId] = useState('')
   const [telegramOn, setTelegramOn] = useState(false)
@@ -51,6 +60,16 @@ export default function SuiteSettingsPage() {
       setMailUrl(current.secrets.mailbox?.url || '')
       setSubdomainUrl(current.secrets.proxy_subdomain?.url || '')
       setSubdomainToken(current.secrets.proxy_subdomain?.token || '')
+      const saved = current.secrets.team_billing || {}
+      setBilling(currentBilling => ({
+        name: saved.name || currentBilling.name,
+        country: saved.country || currentBilling.country || 'US',
+        address_line1: saved.address_line1 || currentBilling.address_line1,
+        address_line2: saved.address_line2 || currentBilling.address_line2,
+        city: saved.city || currentBilling.city,
+        state: saved.state || currentBilling.state,
+        postal_code: saved.postal_code || currentBilling.postal_code,
+      }))
       setTelegramOn(current.telegram.enabled)
       setChatId(current.telegram.chat_id || '')
       setMonitorInterval(current.monitor.interval_seconds)
@@ -82,6 +101,19 @@ export default function SuiteSettingsPage() {
             ...(subdomainUrl ? { url: subdomainUrl } : {}),
             ...(subdomainToken ? { token: subdomainToken } : {}),
           },
+          ...(billing.name
+            ? {
+                team_billing: {
+                  name: billing.name,
+                  country: billing.country,
+                  address_line1: billing.address_line1,
+                  address_line2: billing.address_line2,
+                  city: billing.city,
+                  state: billing.state,
+                  postal_code: billing.postal_code,
+                },
+              }
+            : {}),
         },
       })
       setBotToken('')
@@ -221,6 +253,17 @@ export default function SuiteSettingsPage() {
             <Field label="取信接口（可选，覆盖默认）"><input className={inputClass} value={mailUrl} onChange={event => setMailUrl(event.target.value)} placeholder="https://mailbox.example.com/api/v1/mailbox/{email}/latest" /></Field>
             <Field label="子域名接口地址（上架用）"><input className={inputClass} value={subdomainUrl} onChange={event => setSubdomainUrl(event.target.value)} placeholder={settings?.secrets.proxy_subdomain?.url || '未设置'} /></Field>
             <Field label="子域名程序令牌"><input className={inputClass} value={subdomainToken} onChange={event => setSubdomainToken(event.target.value)} placeholder={settings?.secrets.proxy_subdomain?.token || '未设置'} /></Field>
+          </div>
+
+          <h2 className="mb-2 mt-4 text-[13px] font-medium">订阅账单地址（[team_billing]）</h2>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label="姓名"><input className={inputClass} value={billing.name} onChange={event => setBilling({ ...billing, name: event.target.value })} /></Field>
+            <Field label="国家（两位代码）"><input className={inputClass} value={billing.country} onChange={event => setBilling({ ...billing, country: event.target.value })} /></Field>
+            <Field label="地址第一行"><input className={inputClass} value={billing.address_line1} onChange={event => setBilling({ ...billing, address_line1: event.target.value })} /></Field>
+            <Field label="地址第二行（可空）"><input className={inputClass} value={billing.address_line2} onChange={event => setBilling({ ...billing, address_line2: event.target.value })} /></Field>
+            <Field label="城市"><input className={inputClass} value={billing.city} onChange={event => setBilling({ ...billing, city: event.target.value })} /></Field>
+            <Field label="州"><input className={inputClass} value={billing.state} onChange={event => setBilling({ ...billing, state: event.target.value })} /></Field>
+            <Field label="邮编"><input className={inputClass} value={billing.postal_code} onChange={event => setBilling({ ...billing, postal_code: event.target.value })} /></Field>
           </div>
 
           <h2 className="mb-2 mt-4 text-[13px] font-medium">告警</h2>

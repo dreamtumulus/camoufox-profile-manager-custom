@@ -34,6 +34,25 @@ def secrets_path() -> Path:
     return config_dir() / "secrets.ini"
 
 
+def ensure_defaults() -> None:
+    """Point the engine at this suite's mailbox unless it already has its own.
+
+    The vendored panel defaults to its old mailbox endpoint; a fresh install
+    should read codes from the Worker this repository deploys.
+    """
+    sections = read_secrets()
+    mailbox = sections.get("mailbox") or {}
+    if mailbox.get("url"):
+        return
+    write_secrets(
+        {
+            "mailbox": {
+                "url": "https://mailbox.lusizhao.app/api/v1/mailbox/{email}/latest",
+            }
+        }
+    )
+
+
 def read_secrets() -> dict[str, dict[str, str]]:
     parser = configparser.ConfigParser(interpolation=None)
     parser.optionxform = str

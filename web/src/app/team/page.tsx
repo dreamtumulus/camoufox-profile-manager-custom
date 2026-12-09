@@ -19,6 +19,7 @@ export default function OpenTeamPage() {
   const [members, setMembers] = useState('')
   const [seats, setSeats] = useState(3)
   const [standard, setStandard] = useState(0)
+  const [joinMode, setJoinMode] = useState<'sso' | 'invite'>('sso')
   const [platforms, setPlatforms] = useState<string[]>(['ccmax_s1'])
   const [proxyText, setProxyText] = useState('')
   const [rotate, setRotate] = useState(false)
@@ -86,6 +87,7 @@ export default function OpenTeamPage() {
         seats_standard: standard,
         platforms,
         member_proxies: proxyText,
+        join_mode: joinMode,
         rotate,
         console_credits: consoleCredits,
         dry_run: dryRun,
@@ -162,6 +164,12 @@ export default function OpenTeamPage() {
             </Field>
             <Field label="标准席位">
               <input type="number" min={0} max={50} className={inputClass} value={standard} onChange={event => setStandard(Number(event.target.value) || 0)} />
+            </Field>
+            <Field label="成员怎么进队" hint="SSO 需要 domain-ops 服务和 IdP 白名单；没有就走邀请链接">
+              <select className={inputClass} value={joinMode} onChange={event => setJoinMode(event.target.value as 'sso' | 'invite')}>
+                <option value="sso">SSO 登录</option>
+                <option value="invite">邀请链接（Join team）</option>
+              </select>
             </Field>
             <Field label="只查看（不扣款）">
               <select className={inputClass} value={dryRun ? 'yes' : 'no'} onChange={event => setDryRun(event.target.value === 'yes')}>

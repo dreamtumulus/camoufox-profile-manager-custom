@@ -80,6 +80,12 @@ async def lifespan(app: FastAPI):
             # over whatever password the database happens to hold. This is the
             # server-side recovery path for a forgotten local password.
             await apply_configured_admin(storage_manager, settings)
+            try:
+                from camoufox_pm.automation import config_files
+
+                config_files.ensure_defaults()
+            except Exception as exc:  # noqa: BLE001 - defaults never block startup
+                logger.warning(f"Automation defaults were not written: {exc}")
             data_dir = str(Path(settings.db_path).parent)
             profile_manager = ProfileManager(storage_manager, data_dir)
             await profile_manager.initialize()
