@@ -147,6 +147,7 @@ class EngineManager:
     def _engine_env(self) -> dict:
         env = dict(os.environ)
         env["ZLS_ENGINE_ROOT"] = str(self.root)
+        env["ZLS_PARENT_PID"] = str(os.getpid())
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
         return env
@@ -181,6 +182,11 @@ class EngineManager:
             log_dir = self.root / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / "engine.log"
+            try:
+                if log_path.stat().st_size > 8 * 1024 * 1024:
+                    log_path.replace(log_path.with_suffix(".log.1"))
+            except OSError:
+                pass
             command = self._command() + ["--port", str(self._port)]
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
