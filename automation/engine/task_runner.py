@@ -272,6 +272,10 @@ def _drop_project_modules():
 def load_script(script: str):
     """每次执行都重新加载，改了脚本（含它 import 的共享模块）不用重开浏览器"""
     _drop_project_modules()
+    # 脚本之间互相 import（domain_fill / team_members_join / team_stage …）要能找到 scripts/：
+    # 面板在别处也会加这一条，但引擎单独跑（不经过面板的入口）时没有，这里补上。
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
     path = _script_path(script)
     spec = importlib.util.spec_from_file_location(f"script_{script}_{uuid.uuid4().hex}", path)
     module = importlib.util.module_from_spec(spec)

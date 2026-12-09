@@ -27,6 +27,13 @@ export default function OpenTeamPage() {
   const [dryRun, setDryRun] = useState(false)
   const [resume, setResume] = useState('')
   const [job, setJob] = useState<GlobalStatus | null>(null)
+  const [stageDomain, setStageDomain] = useState('')
+  const [stageStages, setStageStages] = useState<{ key: string; label: string; done: boolean; detail: string }[]>([])
+  const [stageJob, setStageJob] = useState<GlobalStatus | null>(null)
+  const [stepStart, setStepStart] = useState(1)
+  const [stepStop, setStepStop] = useState(11)
+  const [ssoPhase, setSsoPhase] = useState<'all' | 'setup' | 'finish'>('all')
+  const [stageCount, setStageCount] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -41,6 +48,14 @@ export default function OpenTeamPage() {
       setIdentities(list)
       setTeams(nextTeams)
       setJob(nextJob)
+      if (stageDomain) {
+        const [stages, stageStatus] = await Promise.all([
+          automationAPI.teamStages(stageDomain),
+          automationAPI.globalStatus('team_stage', stageDomain),
+        ])
+        setStageStages(stages.stages)
+        setStageJob(stageStatus)
+      }
       if (!proxyText) {
         const pool = (defaults.values?.member_proxies as string) || ''
         if (pool) setProxyText(pool)
@@ -51,6 +66,43 @@ export default function OpenTeamPage() {
   }, [proxyText])
 
   useInterval(load, 5000)
+
+  async function runStage(stage: 'inspect' | 'domain' | 'admin' | 'sso' | 'members' | 'onboard') {
+    const domain = stageDomain || (admin.includes('@') ? admin.split('@').pop() || '' : '')
+    if (!admin) {
+      setError('先选母号')
+      return
+    }
+    if (!domain) {
+      setError('给队伍域名（或先选母号）')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setStageDomain(domain)
+    try {
+      const started = await automationAPI.runTeamStage(domain, {
+        stage,
+        admin_email: admin,
+        domain,
+        member_emails: memberList,
+        join_mode: joinMode,
+        count: stageCount,
+        seats,
+        seats_standard: standard,
+        start: stepStart,
+        stop: stepStop,
+        phase: ssoPhase,
+        platforms,
+        dry_run: dryRun,
+      })
+      setStageJob(started)
+    } catch (stageError) {
+      setError(String(stageError))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const mothers = useMemo(
     () => identities.filter(item => (item.note || '').startsWith('母号·已注册') || (item.group || '') === '母号'),
@@ -215,6 +267,61 @@ export default function OpenTeamPage() {
         </div>
 
         <div className="flex flex-col gap-3">
+          <div className="rounded-md border border-line p-3">
+            <div className="mb-2 flex items-center justify-between text-[12.5px] font-medium">
+              <span>分段执行（每一段都能单独跑）</span>
+              <span className="text-[11px] text-ink-faint">{stageDomain || '选一队'}</span>
+            </div>
+            <div className="mb-2 grid grid-cols-2 gap-2">
+              <Field label="队伍域名">
+                <input className={inputClass} value={stageDomain} onChange={event => setStageDomain(event.target.value)} placeholder="自动取母号域名" />
+              </Field>
+              <Field label="让几个成员进队（0=席位）">
+                <input type="number" min={0} className={inputClass} value={stageCount} onChange={event => setStageCount(Number(event.target.value) || 0)} />
+              </Field>
+              <Field label="母号从第几步开始">
+                <input type="number" min={1} className={inputClass} value={stepStart} onChange={event => setStepStart(Number(event.target.value) || 1)} />
+              </Field>
+              <Field label="做到第几步（0=最后）">
+                <input type="number" min={0} className={inputClass} value={stepStop} onChange={event => setStepStop(Number(event.target.value) || 0)} />
+              </Field>
+              <Field label="SSO 段">
+                <select className={inputClass} value={ssoPhase} onChange={event => setSsoPhase(event.target.value as 'all' | 'setup' | 'finish')}>
+                  <option value="all">全做</option>
+                  <option value="setup">只第一段</option>
+                  <option value="finish">只第二段</option>
+                </select>
+              </Field>
+              <Field label="当前状态">
+                <div className="px-1 py-1 text-[11.5px] text-ink-dim">{stageStages.filter(item => item.done).length}/{stageStages.length || 5} 段完成</div>
+              </Field>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('inspect')}>只看状态</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('domain')}>配域名解析</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('admin')}>母号段</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('sso')}>配 SSO</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('members')}>拉成员</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('onboard')}>上架</button>
+              {stageJob?.state === 'running' && (
+                <button type="button" className={buttonClass} disabled={busy} onClick={() => automationAPI.cancelGlobal('team_stage', stageDomain)}>停止这一段</button>
+              )}
+            </div>
+            <div className="mt-2 flex flex-col gap-1 text-[11.5px]">
+              {stageStages.map(item => (
+                <div key={item.key} className="flex items-start gap-2">
+                  <span className={item.done ? 'text-emerald-400' : 'text-ink-faint'}>{item.done ? '✓' : '·'}</span>
+                  <span className="text-ink-dim">{item.label}</span>
+                  <span className="truncate text-ink-faint" title={item.detail}>{item.detail}</span>
+                </div>
+              ))}
+              {stageStages.length === 0 && <span className="text-ink-faint">还没有这一队的记录；先跑「母号段」或「配 SSO」。</span>}
+            </div>
+            {stageJob?.message && <div className="mt-1 text-[11.5px] text-ink-dim">{stageJob.message}</div>}
+          </div>
+
+          <LogPane lines={stageJob?.log ?? []} empty="这一段还没有跑过" />
+
           <Note>
             <div className="font-medium text-ink">这一队会做什么</div>
             <ol className="mt-2 list-decimal space-y-1 pl-4">

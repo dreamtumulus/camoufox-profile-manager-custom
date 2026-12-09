@@ -16,7 +16,7 @@ from camoufox_pm.core.database import StorageManager
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
-GLOBAL_SCRIPTS = {"domain_fill", "team_rotate", "register_mothers"}
+GLOBAL_SCRIPTS = {"domain_fill", "team_rotate", "register_mothers", "team_stage"}
 PLATFORM_FLAGS = ("ccmax_s1", "suphive", "ccgateways", "distill5")
 
 
@@ -309,6 +309,81 @@ async def teams() -> list:
             }
         )
     return sorted(out, key=lambda item: item.get("updated") or "", reverse=True)
+
+
+class TeamStage(BaseModel):
+    stage: Literal["inspect", "domain", "admin", "sso", "members", "onboard"]
+    admin_email: str
+    domain: str = ""
+    member_emails: list[str] = Field(default_factory=list)
+    join_mode: Literal["sso", "invite"] = "sso"
+    count: int = 0
+    seats: int = 3
+    seats_standard: int = 0
+    start: int = 1
+    stop: int = 11
+    phase: Literal["all", "setup", "finish"] = "all"
+    platforms: list[str] = Field(default_factory=list)
+    suphive_pool: str = ""
+    dry_run: bool = False
+    proxy: str = ""
+
+
+@router.post("/automation/teams/{domain}/stage")
+async def team_stage_run(domain: str, body: TeamStage) -> Any:
+    admin = body.admin_email.strip().lower()
+    if not admin:
+        raise HTTPException(status_code=400, detail="要填母号邮箱")
+    target = (body.domain or domain or admin.rsplit("@", 1)[-1]).strip().lower().lstrip("@").rsplit("@", 1)[-1]
+    params: dict[str, Any] = {
+        "stage": body.stage,
+        "admin": admin,
+        "domain": target,
+        "member_emails": "\n".join(email.strip().lower() for email in body.member_emails if email.strip()),
+        "join_mode": body.join_mode,
+        "count": body.count,
+        "seats": body.seats,
+        "seats_standard": body.seats_standard,
+        "start": body.start,
+        "stop": body.stop,
+        "phase": body.phase,
+        "suphive_pool": body.suphive_pool,
+        "dry_run": body.dry_run,
+        "proxy": body.proxy,
+        "clear_data": body.start == 1,
+    }
+    for flag in PLATFORM_FLAGS:
+        params[flag] = flag in body.platforms
+    return _engine_call("POST", "/api/task/global", json_body={"script": "team_stage", "params": params})
+
+
+@router.get("/automation/teams/{domain}/stages")
+async def team_stages(domain: str) -> dict:
+    domain = domain.strip().lower()
+    entry = _teams().get(domain) or {}
+    teams_list = entry.get("teams") if isinstance(entry.get("teams"), list) else []
+    team = teams_list[-1] if teams_list else None
+    instances = _engine_call("GET", "/api/task/instances", params={"script": "team_stage"}) or []
+    stage_status = next((item for item in instances if (item.get("instance") or "") == domain), None)
+    if not team:
+        return {"domain": domain, "team": None, "stages": [], "instance": stage_status}
+    status = team.get("member_status") or {}
+    joined = [name for name, info in status.items() if (info or {}).get("state") == "joined"]
+    onboarded = [name for name, info in status.items() if (info or {}).get("onboarded")]
+    seats = int((team.get("seats") or {}).get("premium") or 0) + int((team.get("seats") or {}).get("standard") or 0)
+    stages = [
+        {"key": "admin", "label": "母号登录 / 建队 / 订阅", "done": team.get("status") in {"subscribed", "done"},
+         "detail": f"状态 {team.get('status') or '—'}，组织 {team.get('org') or '—'}"},
+        {"key": "sso", "label": "配置 SSO", "done": bool((team.get("sso") or {}).get("ok")),
+         "detail": "已配好" if (team.get("sso") or {}).get("ok") else "没配"},
+        {"key": "members", "label": "拉成员进队", "done": bool(seats and len(joined) >= seats),
+         "detail": f"已进队 {len(joined)} / 席位 {seats or '—'}；备用 {len(team.get('spare_members') or [])}"},
+        {"key": "onboard", "label": "上架平台", "done": bool(onboarded),
+         "detail": f"已上架 {len(onboarded)} 个"},
+        {"key": "rotate", "label": "团队轮换", "done": False,
+         "detail": "在轮换页启动/查看"},
+    ]
+    return {"domain": domain, "team": team, "stages": stages, "instance": stage_status}
 
 
 @router.get("/automation/teams/{domain}")

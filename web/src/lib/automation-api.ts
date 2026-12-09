@@ -142,6 +142,9 @@ export const automationAPI = {
   }) => request<GlobalStatus>('/register-mothers', { method: 'POST', body: JSON.stringify(body) }),
   openTeam: (body: Record<string, unknown>) => request<GlobalStatus>('/team/open', { method: 'POST', body: JSON.stringify(body) }),
   teams: () => request<TeamSummary[]>('/teams'),
+  teamStages: (domain: string) => request<{ domain: string; team: Record<string, unknown> | null; stages: { key: string; label: string; done: boolean; detail: string }[]; instance: GlobalStatus | null }>(`/teams/${encodeURIComponent(domain)}/stages`),
+  runTeamStage: (domain: string, body: Record<string, unknown>) =>
+    request<GlobalStatus>(`/teams/${encodeURIComponent(domain)}/stage`, { method: 'POST', body: JSON.stringify(body) }),
   team: (domain: string) => request<Record<string, unknown>>(`/teams/${encodeURIComponent(domain)}`),
   startRotate: (body: Record<string, unknown>) => request<GlobalStatus>('/rotate/start', { method: 'POST', body: JSON.stringify(body) }),
   stopRotate: (instance: string) => request<unknown>('/rotate/stop', { method: 'POST', body: JSON.stringify({ script: 'team_rotate', instance }) }),
