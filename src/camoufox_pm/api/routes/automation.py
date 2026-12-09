@@ -312,7 +312,7 @@ async def teams() -> list:
 
 
 class TeamStage(BaseModel):
-    stage: Literal["inspect", "domain", "admin", "sso", "members", "onboard"]
+    stage: Literal["auto", "inspect", "domain", "admin", "sso", "members", "onboard"]
     admin_email: str
     domain: str = ""
     member_emails: list[str] = Field(default_factory=list)

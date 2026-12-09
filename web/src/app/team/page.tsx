@@ -67,7 +67,7 @@ export default function OpenTeamPage() {
 
   useInterval(load, 5000)
 
-  async function runStage(stage: 'inspect' | 'domain' | 'admin' | 'sso' | 'members' | 'onboard') {
+  async function runStage(stage: 'auto' | 'inspect' | 'domain' | 'admin' | 'sso' | 'members' | 'onboard') {
     const domain = stageDomain || (admin.includes('@') ? admin.split('@').pop() || '' : '')
     if (!admin) {
       setError('先选母号')
@@ -172,12 +172,17 @@ export default function OpenTeamPage() {
         actions={
           <>
             <StatusPill state={job?.state} />
-            {job?.state === 'running' ? (
+            {job?.state === 'running' || stageJob?.state === 'running' ? (
               <button type="button" className={buttonClass} onClick={stop} disabled={busy}>停止</button>
             ) : (
-              <button type="button" className={primaryClass} onClick={start} disabled={busy}>
-                {dryRun ? '只查看' : '开始开队'}
-              </button>
+              <>
+                <button type="button" className={primaryClass} onClick={() => runStage('auto')} disabled={busy}>
+                  已付款：配 SSO + 拉成员
+                </button>
+                <button type="button" className={buttonClass} onClick={start} disabled={busy}>
+                  新开一队并订阅（扣款）
+                </button>
+              </>
             )}
           </>
         }
@@ -188,13 +193,18 @@ export default function OpenTeamPage() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex flex-col gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="母号（管理员）" hint="注册成功的母号；下拉里没有就先去做「自动注册母号」">
-              <select className={inputClass} value={admin} onChange={event => setAdmin(event.target.value)}>
-                <option value="">选择母号…</option>
-                {mothers.map(item => (
-                  <option key={item.name} value={item.email || item.name}>{item.email || item.name}</option>
-                ))}
-              </select>
+            <Field label="母号邮箱（直接输入）" hint="已经注册/已经付过款的母号；没有本地身份会自动按这个邮箱建一个">
+              <input
+                className={inputClass}
+                list="mother-emails"
+                value={admin}
+                onChange={event => setAdmin(event.target.value)}
+                placeholder="mother@yourdomain.com"
+                spellCheck={false}
+              />
+              <datalist id="mother-emails">
+                {mothers.map(item => <option key={item.name} value={item.email || item.name} />)}
+              </datalist>
             </Field>
             <Field label="接着做中断的一队（可选）" hint="选了就只做这一队，沿用它的席位和记录">
               <select className={inputClass} value={resume} onChange={event => setResume(event.target.value)}>
@@ -297,6 +307,7 @@ export default function OpenTeamPage() {
               </Field>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button type="button" className={primaryClass} disabled={busy} onClick={() => runStage('auto')}>已付款：SSO + 拉成员</button>
               <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('inspect')}>只看状态</button>
               <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('domain')}>配域名解析</button>
               <button type="button" className={buttonClass} disabled={busy} onClick={() => runStage('admin')}>母号段</button>

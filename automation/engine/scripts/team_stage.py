@@ -24,14 +24,15 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claude_direct
-from identity_store import list_identities, load_account
+from identity_store import create_identity, list_identities, load_account
 
 TITLE = "分队执行（状态 / 域名 / 母号 / SSO / 拉成员 / 上架，各自独立）"
 GLOBAL = True
 INSTANCE_PARAM = "domain"
 PARAMS = [
     {"name": "stage", "group": "做哪一段", "type": "select", "default": "inspect",
-     "options": [["inspect", "只看状态"], ["domain", "只配域名解析（auth）"],
+     "options": [["auto", "已付款：登录（没登录过才做）→ 配 SSO → 拉成员 →（勾了平台就上架）"],
+                 ["inspect", "只看状态"], ["domain", "只配域名解析（auth）"],
                  ["admin", "母号：登录/建队/订阅（按步骤区间）"], ["sso", "只配 SSO"],
                  ["members", "只拉成员（按邮箱列表）"], ["onboard", "只上架"]]},
     {"name": "admin", "group": "做哪一段", "type": "text", "default": "",
@@ -116,6 +117,32 @@ def save_team(domain: str, team: dict, teams: list | None = None) -> None:
     _flow().save_record(domain, {"teams": current})
 
 
+def ensure_admin_identity(ctx, email: str, proxy: str = "") -> str:
+    """按邮箱拿到管理员身份；没有就照这个邮箱建一个（固定指纹、代理可空）。"""
+    email = email.strip().lower()
+    item = next((i for i in list_identities() if email in (i["name"].lower(), str(i.get("email") or "").lower())), None)
+    if item is not None:
+        if item.get("locked"):
+            raise RuntimeError(f"母号身份「{item['name']}」已锁定")
+        return item["name"]
+    ctx.log(f"没有母号身份 {email}，按这个邮箱新建一个")
+    proxy = proxy or None
+    create_identity(email, proxy)
+    item = next((i for i in list_identities() if email in (i["name"].lower(), str(i.get("email") or "").lower())), None)
+    if item is None:
+        raise RuntimeError(f"新建母号身份 {email} 之后找不到它")
+    return item["name"]
+
+
+def has_session(name: str) -> bool:
+    """浏览器里有没有 claude.ai 的登录态（sessionKey）。"""
+    try:
+        cookies = claude_direct.claude_cookies(name)
+    except Exception:  # noqa: BLE001 - 读不到就当没登录
+        return False
+    return any(str(key) == "sessionKey" and value for key, value in cookies.items())
+
+
 def ensure_team(ctx, domain: str, admin: str) -> dict:
     """拿这一队的记录；没有就建一条（org 从母号的 cookie / 账号配置里认）。"""
     teams = teams_of(domain)
@@ -169,6 +196,56 @@ def stage_domain(ctx) -> str:
     if problem:
         return f"{domain}：auth 解析没配上 —— {problem}（要人处理，别的段照常能跑）"
     return f"{domain}：auth 解析已通过接口确认（{url}）；TXT 验证在 SSO 段里做（要页面给的值）"
+
+
+def stage_auto(ctx) -> str:
+    """已付款的队：不建队、不订阅。按母号邮箱 →（没登录过就先登录）→ 配 SSO → 拉成员 → 上架。"""
+    admin_email = str(ctx.param("admin", "") or "").strip().lower()
+    if not admin_email or "@" not in admin_email:
+        raise RuntimeError("要先填母号邮箱")
+    domain = clean_domain(ctx.param("domain", "") or admin_email)
+    proxy = str(ctx.param("proxy", "") or "").strip()
+    name = ensure_admin_identity(ctx, admin_email, proxy)
+    team = ensure_team(ctx, domain, name)
+    team["admin"] = name
+    team["status"] = "subscribed"          # 已经付过款，不再走订阅
+    team["seats"] = {"premium": int(ctx.param("seats", 3) or 3), "standard": int(ctx.param("seats_standard", 0) or 0)}
+    save_team(domain, team)
+    ctx.log(f"已付款的队：{domain}，母号 {name}，席位 {'+'.join(str(v) for v in team['seats'].values())}，"
+            f"成员 {len(parse_emails(ctx.param('member_emails', '')))} 个")
+    if not has_session(name):
+        ctx.log("母号还没登录过（没有 sessionKey）：先跑第 1~6 步登录，不订阅")
+        flow = _flow()
+        flow.rerun_admin(ctx, name, proxy, 1, 6)
+        account = load_account(name)
+        if account.get("team_org"):
+            team["org"] = account["team_org"]
+            save_team(domain, team)
+    else:
+        ctx.log("母号已经有登录态，跳过登录")
+    if not (team.get("sso") or {}).get("ok"):
+        stage_sso(ctx)
+        team = ensure_team(ctx, domain, name)
+    else:
+        ctx.log("记录里 SSO 已经配好，跳过 SSO 段")
+    if not team.get("org"):
+        org = ""
+        try:
+            org = claude_direct.org_of(name) or ""
+        except Exception:  # noqa: BLE001
+            org = ""
+        if org:
+            team["org"] = org
+            save_team(domain, team)
+        else:
+            raise RuntimeError("拿不到团队组织 ID（母号登录态或账号配置里没有）；先跑一次 SSO 段再来")
+    stage_members(ctx)
+    import team_members_join
+
+    targets = team_members_join.onboard_targets(ctx)
+    if targets:
+        stage_onboard(ctx)
+    return f"{domain}：已付款流程完成（SSO + 成员 + {'上架' if targets else '没勾上架'}）"
 
 
 def stage_admin(ctx) -> str:
@@ -317,6 +394,8 @@ def stage_onboard(ctx) -> str:
 
 def run(ctx):
     stage = str(ctx.param("stage", "inspect") or "inspect")
+    if stage == "auto":
+        return stage_auto(ctx)
     if stage == "inspect":
         return stage_inspect(ctx)
     if stage == "domain":
