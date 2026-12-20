@@ -106,32 +106,16 @@ reports. Reports should use fictional hosts and passwords.
 
 Select **SOCKS5** and enter the provider's username/password just as you would
 for HTTP. Both credentials must contain 1–255 UTF-8 bytes, as required by SOCKS5
-username/password authentication. The manager starts a private loopback relay for that browser session,
-authenticates to the upstream SOCKS5 server and sends destination hostnames to
-it for remote DNS resolution. There is no extension to configure and no modified
-Camoufox binary to maintain. Provider credentials stay in manager memory while
-the session runs; the browser receives a loopback address without credentials.
+username/password authentication. A direct launch uses Camoucat's native
+authentication, remote DNS and UDP relay support, allowing WebRTC to gather the
+proxy-side server-reflexive candidate when the provider supports UDP.
 
-The relay does not connect directly to destination sites if the upstream fails.
-It closes with the browser session. It binds only to `127.0.0.1`, but other
-processes on the same computer can reach it while active: it is not an isolation
-boundary against untrusted local users or software.
-
-This covers TCP browser connections. It is not a system VPN and does not add
-SOCKS UDP support or replace the profile's WebRTC settings. In the unreleased
-0.7.0 work, SOCKS4 supports checked remote-DNS connections through SOCKS4a,
-with no credentials or IPv6 destinations. Stable 0.6.0 still lacks this checker.
+SOCKS4 and connections that must pass through a system front proxy still use a
+private, session-owned, TCP-only loopback relay. It never falls back to a direct
+destination connection when the upstream fails, and it closes with the browser.
+The listener binds only to `127.0.0.1`, but other local processes can reach it
+while active: it is not an isolation boundary against untrusted local software.
 See the [protocol support and acceptance matrix](proxy-support.md).
-
-### Why a relay instead of an extension?
-
-Firefox's supported [ProxyInfo API](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/proxy/ProxyInfo)
-does support authenticated SOCKS5. The limitation is Playwright's direct proxy
-launch path, not Firefox as a whole. A managed extension worked in a persistent
-Camoufox test, but needs startup coordination and credential provisioning.
-The relay is ready before browser startup and avoids writing provider credentials into generated
-extension files. Both approaches can be implemented without forking Camoufox;
-the relay is the manager's current integration choice.
 
 In the unreleased 0.7.0 work, all normal proxy launches resolve the exit IP through the original
 upstream proxy before normal GeoIP setup, then pass the literal IP to Camoufox.

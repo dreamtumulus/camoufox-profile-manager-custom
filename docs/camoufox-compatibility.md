@@ -26,10 +26,10 @@ the executable and bundled add-on manifest together before reporting readiness.
 | [Toggle preferences written each launch](https://github.com/daijro/camoufox/pull/808) | Keep desktop/minimal chrome as upstream settings; test switching on a persistent profile |
 | [fpgen-backed wrapper](https://pypi.org/project/camoufox/0.5.8/) | Package the verified model in desktop builds and prepare it during source-install setup |
 
-The manager retains its session-owned authenticated SOCKS5 relay: a newer wrapper
-does not by itself establish that Firefox supports SOCKS username/password auth.
-No change to the Camoufox engine is needed for managed extensions, cookies or
-ordinary desktop tabs.
+Direct authenticated SOCKS5 launches use Camoucat's native credential and UDP
+support. The manager retains its session-owned TCP relay for SOCKS4 and for
+connections carried through a front proxy. No change to the Camoufox engine is
+needed for managed extensions, cookies or ordinary desktop tabs.
 
 With automatic location enabled and no proxy, SDK 0.5.11 also checks the host's
 public IPv6 when the location lookup uses IPv4. It uses that result to decide

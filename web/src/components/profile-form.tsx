@@ -78,7 +78,7 @@ const EMPTY: FormState = {
   windowWidth: '1920',
   windowHeight: '1080',
   webrtcMode: 'replace',
-  stableCanvas: false,
+  stableCanvas: true,
   geoMode: 'auto',
   latitude: '',
   longitude: '',
@@ -1003,7 +1003,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               value={form.stableCanvas ? 'stable' : 'randomised'}
               onChange={(e) => set('stableCanvas', e.target.value === 'stable')}
             >
-              <option value="randomised">{t('Randomised each session (default)')}</option>
+              <option value="randomised">{t('Randomised each session')}</option>
               <option value="stable">{t('Native canvas (no randomisation)')}</option>
             </select>
             <p className="mt-1.5 text-ink-faint">

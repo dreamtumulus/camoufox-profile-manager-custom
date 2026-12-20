@@ -138,6 +138,11 @@ class FingerprintGenerator:
                 fingerprint = await asyncio.to_thread(
                     generate_fpgen_fingerprint, requested.get("os"), explicit_screen
                 )
+                touch_points = _integer((fingerprint.get("navigator") or {}).get("maxTouchPoints"))
+                if fingerprint.get("os") == "Windows" and touch_points:
+                    if attempt + 1 == 12:
+                        raise ValueError("Could not generate a non-touch Windows fingerprint; retry")
+                    continue
                 encoded = json.dumps(fingerprint, sort_keys=True, separators=(",", ":"))
                 if encoded in self._samples:
                     if attempt + 1 == 12:
@@ -170,6 +175,7 @@ class FingerprintGenerator:
             device_memory=_integer(navigator.get("deviceMemory")),
             max_touch_points=_integer(navigator.get("maxTouchPoints")) or 0,
             fingerprint_source="fpgen",
+            stable_canvas=requested.get("stable_canvas", os_name == "windows"),
         )
         region = requested.get("region")
         if region:

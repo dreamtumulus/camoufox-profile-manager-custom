@@ -38,6 +38,7 @@ async def test_draws_a_firefox_fingerprint_directly_from_fpgen(monkeypatch):
     assert settings.device_memory == 16
     assert settings.fingerprint_source == "fpgen"
     assert settings.fingerprint_preset_id is None
+    assert settings.stable_canvas is True
     assert settings.languages[0].startswith("en")
     assert settings.timezone == "America/New_York"
     assert settings.user_agent is None
@@ -162,3 +163,47 @@ async def test_an_exact_duplicate_full_sample_is_drawn_again(monkeypatch):
     assert first == SAMPLE
     assert second == different
     assert last == third
+
+
+@pytest.mark.asyncio
+async def test_windows_touchscreen_samples_are_drawn_again(monkeypatch):
+    touch = {**SAMPLE, "navigator": {**SAMPLE["navigator"], "maxTouchPoints": 10}}
+    samples = iter((touch, SAMPLE))
+    calls = []
+
+    def draw(*args):
+        calls.append(args)
+        return next(samples)
+
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", draw)
+
+    settings, sample = await FingerprintGenerator().generate_device({"os": "windows"})
+
+    assert len(calls) == 2
+    assert sample == SAMPLE
+    assert settings.max_touch_points == 0
+
+
+@pytest.mark.asyncio
+async def test_non_windows_generation_keeps_canvas_privacy_default(monkeypatch):
+    sample = {**SAMPLE, "os": "MacOS"}
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: sample
+    )
+
+    settings = await FingerprintGenerator().generate_fingerprint({"os": "macos"})
+
+    assert settings.stable_canvas is False
+
+
+@pytest.mark.asyncio
+async def test_windows_canvas_privacy_choice_is_explicitly_preserved(monkeypatch):
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: SAMPLE
+    )
+
+    settings = await FingerprintGenerator().generate_fingerprint(
+        {"os": "windows", "stable_canvas": False}
+    )
+
+    assert settings.stable_canvas is False

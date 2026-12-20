@@ -1481,8 +1481,11 @@ class BrowserSessionManager:
                 if server.startswith("socks4://") or (
                     server.startswith("socks5://")
                     and (proxy.get("username") or proxy.get("password"))
+                    and dial is not None
                 ):
-                    # Only given when there is one: a relay without it connects directly.
+                    # Camoucat handles SOCKS5 credentials and UDP itself on a
+                    # direct launch. The TCP-only relay is still required for
+                    # SOCKS4 and when a front proxy carries the connection.
                     chained: dict[str, Any] = {"connect": dial} if dial else {}
                     relay = SocksRelay(
                         proxy["server"],
@@ -1508,6 +1511,18 @@ class BrowserSessionManager:
                 with _linux_ime_startup_preferences(options):
                     camoufox = AsyncCamoufox(**options)
                     browser = await camoufox.start()
+                    if options.get("persistent_context") and relay is None:
+                        from camoufox.utils import proxy_auth_init_script, socks5_auth
+
+                        _, proxy_auth = socks5_auth(proxy)
+                        if proxy_auth:
+                            # Playwright's persistent launch does not apply the
+                            # launch-level CAMOU_PROXY_AUTH to its initial context.
+                            # Install the same Juggler handoff Camoucat uses for
+                            # new contexts before any destination page is opened.
+                            await browser.add_init_script(
+                                script=proxy_auth_init_script(proxy_auth)
+                            )
                     if pending_cookies is not None:
                         from .cookie_transfer import apply_pending_cookies
 

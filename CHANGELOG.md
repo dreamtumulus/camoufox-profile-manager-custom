@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.13] - 2026-12-20
+
+### Changed
+
+- Generate Windows profiles without synthetic touchscreen capabilities and keep their Canvas output stable across launches.
+
+### Fixed
+
+- Use Camoucat's native authenticated SOCKS5 and UDP transport on direct launches so WebRTC no longer loses its proxy-side server-reflexive candidate; retain the TCP relay for SOCKS4 and chained front proxies.
+
 ## [0.8.12] - 2026-12-20
 
 ### Changed

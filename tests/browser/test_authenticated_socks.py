@@ -1,4 +1,4 @@
-"""The production session path reaches authenticated SOCKS5 without browser credentials."""
+"""The production session path reaches authenticated SOCKS5 through Camoucat."""
 
 import asyncio
 
@@ -13,8 +13,7 @@ from tests.unit.test_socks_relay import upstream
 
 @pytest.mark.browser
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ending", ["relay_failure", "natural_close"])
-async def test_authenticated_socks_session_routes_domain_and_cleans_up(tmp_path, ending):
+async def test_authenticated_socks_session_routes_domain_and_cleans_up(tmp_path):
     async with upstream(response_body=b"SOCKS_BROWSER_PROOF") as (port, events):
         profile = Profile(
             name="SOCKS proof",
@@ -29,7 +28,6 @@ async def test_authenticated_socks_session_routes_domain_and_cleans_up(tmp_path,
         options.update(headless=True, user_data_dir=str(tmp_path / "profile"))
         manager = BrowserSessionManager()
         session = await manager.launch(profile.id, options)
-        relay = session.socks_relay
         try:
             browser = session.camoufox.browser
             page = await browser.new_page()
@@ -37,12 +35,12 @@ async def test_authenticated_socks_session_routes_domain_and_cleans_up(tmp_path,
             assert await page.inner_text("body") == "SOCKS_BROWSER_PROOF"
             assert (b"alice", b"secret") in events
             assert (b"must-not-resolve.invalid", 80) in events
-            assert set(session.camoufox.launch_options["proxy"]) == {"server"}
-            if ending == "relay_failure":
-                # Killing the relay must fail closed instead of loading a destination.
-                await relay.close()
-                with pytest.raises(Error, match="PROXY_CONNECTION_REFUSED|CONNECTION_REFUSED"):
-                    await page.goto("http://must-not-resolve.invalid/fail", timeout=5000)
+            assert session.socks_relay is None
+            assert set(session.camoufox.launch_options["proxy"]) == {
+                "server",
+                "username",
+                "password",
+            }
         finally:
             try:
                 await session.camoufox.browser.close()
@@ -54,6 +52,3 @@ async def test_authenticated_socks_session_routes_domain_and_cleans_up(tmp_path,
                 await asyncio.gather(*list(manager._exit_tasks))
             await manager.close(profile.id)
         assert not manager.is_running(profile.id)
-        assert relay._closed
-        with pytest.raises(OSError):
-            await asyncio.open_connection("127.0.0.1", relay.port)

@@ -15,11 +15,13 @@ below before publishing installers.
 | HTTPS | None or username/password (Basic) | Proxy handles destination hostname | Yes | Protocol supports it; local transport test | TLS connection to the proxy, then HTTP forwarding/CONNECT |
 | SOCKS4 | None; empty USERID | Proxy resolves names using SOCKS4a | Yes | Unsupported, fails closed | Session-owned SOCKS5-to-SOCKS4a relay |
 | SOCKS5 | None | Remote | Yes | Protocol supports it; local transport/wire tests | Native browser SOCKS5 with remote DNS forced |
-| SOCKS5 | Username/password, each 1–255 UTF-8 bytes | Remote | Yes | Protocol supports it; local transport/wire tests | Session-owned authenticated SOCKS5 relay |
+| SOCKS5 | Username/password, each 1–255 UTF-8 bytes | Remote | Yes | Protocol supports it; local transport/wire tests | Native Camoucat authentication and UDP on a direct launch; session-owned relay when a front proxy is required |
 
 The proxy server's own hostname still needs resolution on the manager's computer.
-Remote **destination** DNS does not turn a TCP proxy into a system VPN. UDP,
-arbitrary tunnel protocols and automatic unique exit IPs are outside this matrix.
+Remote **destination** DNS does not turn a TCP proxy into a system VPN. A direct
+SOCKS5 launch uses Camoucat's native UDP relay support when the provider offers
+it; the session-owned relay used for SOCKS4 or chained front proxies is TCP-only.
+Arbitrary tunnel protocols and automatic unique exit IPs are outside this matrix.
 WebRTC remains governed by the profile's explicit WebRTC settings.
 
 Import accepts `socks4a://` and `socks5h://` as aliases. They normalize to existing

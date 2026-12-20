@@ -162,8 +162,9 @@ class BrowserSettings(BaseModel):
     audio_noise: bool = True
 
     # Make the canvas reproducible across launches instead of randomised per
-    # session. Off by default: it trades cross-site unlinkability for a canvas
-    # that behaves like real hardware. See to_camoufox_launch_options().
+    # session. Generated Windows profiles enable it for hardware-like continuity;
+    # elsewhere it trades cross-site unlinkability when explicitly enabled.
+    # See to_camoufox_launch_options().
     stable_canvas: bool = False
 
     # Fonts
