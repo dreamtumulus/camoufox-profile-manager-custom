@@ -1207,18 +1207,30 @@ class ProfileManager:
                 if "screen" not in kwargs:
                     options.pop("screen", None)
                 if not options.get("headless"):
-                    # The screen, the window and, on its own system, the graphics
-                    # card are this computer's, not the pin's: see host_device.
-                    # A window size asked for with this launch is left as asked.
+                    # Keep the profile's own screen (e.g. 1920x1080 @ DPR=1) and
+                    # open as a fitted normal window instead of maximizing to the
+                    # host monitor. Explicit per-launch window overrides still win.
                     host_device.remember_gpu(self.data_dir)
-                    host_device.leave_to_this_computer(
-                        options,
-                        fingerprint_store.pinned_os(pinned),
-                        keep_window=bool(window_size) or "window" in kwargs,
-                        keep_gpu=modern_fingerprint.is_modern_renderer(
-                            pinned.get("webGl:renderer")
-                        ),
+                    keep_gpu = modern_fingerprint.is_modern_renderer(
+                        pinned.get("webGl:renderer")
                     )
+                    if window_size or "window" in kwargs:
+                        host_device.leave_to_this_computer(
+                            options,
+                            fingerprint_store.pinned_os(pinned),
+                            keep_window=True,
+                            keep_gpu=keep_gpu,
+                        )
+                    else:
+                        bs = profile.browser_settings
+                        if bs.window_width and bs.window_height:
+                            options["config"]["window.outerWidth"] = bs.window_width
+                            options["config"]["window.outerHeight"] = bs.window_height
+                        host_device.keep_its_screen(
+                            options,
+                            fingerprint_store.pinned_os(pinned),
+                            keep_gpu=keep_gpu,
+                        )
 
             # A targeted write of the two columns a launch owns, not a whole
             # Profile: writing the row back would revert anything edited while

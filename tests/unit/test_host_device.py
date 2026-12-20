@@ -209,6 +209,24 @@ def test_a_window_larger_than_the_display_is_made_to_fit_it():
     assert config["window.outerWidth"] == 2560
 
 
+def test_clamped_outer_window_drops_stale_inner_dimensions():
+    config = {
+        "screen.width": 1920,
+        "screen.height": 1080,
+        "screen.availWidth": 1920,
+        "screen.availHeight": 1032,
+        "window.outerWidth": 1920,
+        "window.outerHeight": 1032,
+        "window.innerWidth": 1920,
+        "window.innerHeight": 946,
+    }
+
+    fitted = host_device.fitted_window(config, (3840, 1200))
+
+    assert (fitted["window.outerWidth"], fitted["window.outerHeight"]) == (1880, 992)
+    assert "window.innerWidth" not in fitted and "window.innerHeight" not in fitted
+
+
 def test_only_the_side_that_does_not_fit_is_changed():
     config = {
         "screen.width": 1512,

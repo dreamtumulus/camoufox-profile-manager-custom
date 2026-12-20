@@ -213,6 +213,8 @@ def fitted_window(config: dict[str, Any], display: tuple[int, int] | None) -> di
         asked = _size(config.get(f"window.outer{axis}"))
         if asked is None or asked > min(bounds):
             fitted[f"window.outer{axis}"] = min(bounds)
+            # Let Firefox measure the live content viewport after resizing outer bounds.
+            fitted.pop(f"window.inner{axis}", None)
     return fitted
 
 

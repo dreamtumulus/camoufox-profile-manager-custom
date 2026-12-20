@@ -295,20 +295,62 @@ async def test_a_pinned_machine_is_replayed_on_every_launch(profile_manager, lau
 
 
 @pytest.mark.asyncio
-async def test_the_screen_and_the_window_are_this_computers_not_the_pins(profile_manager, launches):
+async def test_the_screen_and_the_window_follow_the_profile_without_maximizing(
+    profile_manager, launches, monkeypatch
+):
     profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
 
     await profile_manager.launch_browser(profile.id)
 
     options = launches[0]
-    assert not [key for key in options["config"] if key.startswith(("screen.", "window."))]
+    assert options["config"]["screen.width"] == 2560
+    assert options["config"]["screen.height"] == 1440
+    assert (options["config"]["window.outerWidth"], options["config"]["window.outerHeight"]) == (
+        1280,
+        729,
+    )
     assert options["fingerprint_preset"] == {"screen": {}}
-    # No size is asked for: the window opens maximized, as its data folder says it was left.
+    # Opens as a fitted normal window instead of maximizing to the host monitor.
     assert "window" not in options and options["no_viewport"] is True
     left = json.loads((Path(options["user_data_dir"]) / "xulstore.json").read_text())
-    assert left["chrome://browser/content/browser.xhtml"]["main-window"] == host_device.window_left(
-        (1440, 900)
+    assert left["chrome://browser/content/browser.xhtml"]["main-window"] == {
+        "sizemode": "normal",
+        "width": "1280",
+        "height": "729",
+        "screenX": "80",
+        "screenY": "85",
+    }
+    # On a wide 3840x1200 host monitor, a 1920x1080 profile opens as a normal ~1080p window.
+    monkeypatch.setattr(host_device, "screen", lambda: (3840, 1200))
+    fhd = await profile_manager.create_profile(
+        name="fhd",
+        browser_settings={"os": "windows", "screen": "1920x1080", "window_width": 1920, "window_height": 1080},
     )
+    fhd.fingerprint = {
+        **PINNED,
+        "screen.width": 1920,
+        "screen.height": 1080,
+        "screen.availWidth": 1920,
+        "screen.availHeight": 1032,
+        "window.devicePixelRatio": 1,
+    }
+    await profile_manager.storage.update_profile(fhd)
+    await profile_manager.launch_browser(fhd.id)
+    fhd_opts = launches[-1]
+    assert (fhd_opts["config"]["screen.width"], fhd_opts["config"]["screen.height"]) == (1920, 1080)
+    assert fhd_opts["config"]["window.devicePixelRatio"] == 1
+    assert (fhd_opts["config"]["window.outerWidth"], fhd_opts["config"]["window.outerHeight"]) == (
+        1880,
+        992,
+    )
+    fhd_left = json.loads((Path(fhd_opts["user_data_dir"]) / "xulstore.json").read_text())
+    assert fhd_left["chrome://browser/content/browser.xhtml"]["main-window"] == {
+        "sizemode": "normal",
+        "width": "1880",
+        "height": "992",
+        "screenX": "20",
+        "screenY": "44",
+    }
     # The pin is kept whole: what the browser is handed differs, not what is stored.
     stored = await profile_manager.get_profile(profile.id)
     assert stored.fingerprint["screen.width"] == 2560

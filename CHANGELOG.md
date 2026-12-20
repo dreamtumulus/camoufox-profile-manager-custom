@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.11] - 2026-12-20
+
+### Fixed
+
+- Preserve each profile's pinned screen geometry (e.g. `1920x1080 @ DPR=1`) and open headed profile launches as a fitted non-maximized window via `host_device.keep_its_screen` instead of discarding screen/window settings and maximizing to the host monitor.
+- Drop stale `window.innerWidth` / `window.innerHeight` when `fitted_window` clamps outer window bounds so live viewport metrics remain coherent with Firefox chrome height.
+
 ## [0.8.10] - 2026-12-20
 
 ### Fixed
