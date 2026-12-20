@@ -118,6 +118,53 @@ def main() -> None:
                 raise RuntimeError("Frozen internal update command initialized application data")
         print("Frozen status/helper/validation dispatch passed without creating data or a key")
 
+        # Verify that the frozen desktop bundle provisions both the paired browser
+        # and camoucore's separate GeoIP cache cleanly from camoufox-runtime.tar.gz.
+        smoke_root = work / "isolated-cache"
+        report_file = work / "browser-ready-report.json"
+        error_file = work / "browser-ready-error.log"
+        browser_env = environment.copy()
+        browser_env["CPM_SMOKE_CACHE_ROOT"] = str(smoke_root)
+        browser_env["CPM_SMOKE_REPORT"] = str(report_file)
+        browser_env["CPM_SMOKE_ERROR"] = str(error_file)
+        provision = subprocess.run(
+            [str(executable), "--smoke-browser-ready"],
+            cwd=work,
+            env=browser_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=240,
+            check=False,
+        )
+        if provision.returncode != 0:
+            err_detail = (
+                error_file.read_text(encoding="utf-8", errors="replace")
+                if error_file.exists()
+                else f"{provision.stdout}\n{provision.stderr}"
+            )
+            raise RuntimeError(
+                f"Frozen bundled-browser smoke exited {provision.returncode}:\n{err_detail}"
+            )
+        if not report_file.is_file():
+            raise RuntimeError("Frozen bundled-browser smoke did not write its report")
+        report = json.loads(report_file.read_text(encoding="utf-8"))
+        if (
+            not report.get("installed")
+            or not report.get("resources_ready")
+            or not report.get("geoip_ok")
+            or not report.get("pinned")
+            or report.get("version") != report.get("pinned")
+            or report.get("pkgman_module") != "camoucore.camoucat.pkgman"
+            or report.get("wrong_geoip_exists")
+        ):
+            raise RuntimeError(f"Frozen bundled-browser smoke reported unhealthy state: {report}")
+        print(
+            f"Frozen bundled-browser and GeoIP provisioning passed: {report['version']} "
+            f"(geoip={report['geoip_dir']})"
+        )
+
 
 if __name__ == "__main__":
     main()

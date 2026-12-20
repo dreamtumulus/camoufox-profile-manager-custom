@@ -313,3 +313,99 @@ def test_a_replacement_that_fails_leaves_the_old_data_and_still_starts(frozen, m
     assert [read(database, "country") for database in local] == [{"iso_code": "US"}] * 2
     assert (frozen.geoip / "config.yml").is_file()
     assert not browser_install.geoip_lookup_works()
+
+
+def test_geoip_provisions_into_separate_camoucore_directory(tmp_path, monkeypatch):
+    """camoucore keeps GeoIP outside the camoucat/camoufox browser cache."""
+    bundle = tmp_path / "bundle" / "camoufox-runtime"
+    build = bundle / "browsers" / "official" / "test-build"
+    build.mkdir(parents=True)
+    (build / "version.json").write_text('{"version":"1","build":"test"}')
+    (bundle / "config.json").write_text('{"active_version":"browsers/official/test-build"}')
+    install_source(bundle / "geoip", NESTED_SOURCE, NESTED)
+    with tarfile.open(tmp_path / "bundle" / "camoufox-runtime.tar.gz", "w:gz") as archive:
+        for item in bundle.iterdir():
+            archive.add(item, arcname=item.name)
+
+    browser_cache = tmp_path / "camoucat-cache"
+    camoucore_cache = tmp_path / "camoucore-cache"
+    monkeypatch.setattr(bundled_browser.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(bundled_browser.sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
+    monkeypatch.setattr(multiversion.PKGMAN, "install_dir", browser_cache)
+    monkeypatch.setattr(multiversion, "INSTALL_DIR", browser_cache)
+    monkeypatch.setattr(multiversion, "BROWSERS_DIR", browser_cache / "browsers")
+    monkeypatch.setattr(multiversion, "CONFIG_FILE", browser_cache / "config.json")
+    monkeypatch.setattr(multiversion, "COMPAT_FLAG", browser_cache / ".0.5_FLAG")
+    point_library_at(monkeypatch, camoucore_cache)
+    monkeypatch.setattr(browser_install, "installed_browser", lambda: (False, None))
+
+    bundled_browser.provision_bundled_browser()
+
+    assert not (browser_cache / "geoip").exists()
+    assert (camoucore_cache / "geoip" / "config.yml").is_file()
+    assert browser_install.geoip_lookup_works()
+    assert "geoip-unusable" not in (browser_cache / ".bundled-runtime").read_text(encoding="utf-8")
+
+
+def test_upgrade_from_v070_cache_without_bundled_marker_activates_new_official_build(frozen):
+    """Upgrading from a pre-marker v0.7.0 cache must switch to the bundled official build."""
+    stamp = frozen.write_archive(FLAT_SOURCE, FLAT)
+    previous = frozen.cache / "browsers" / "official" / "158.0.1-beta.41-2644bd14"
+    previous.mkdir(parents=True)
+    (previous / "version.json").write_text('{"version":"158.0.1","build":"beta.41"}')
+    (frozen.cache / "config.json").write_text(
+        json.dumps({"active_version": "browsers/official/158.0.1-beta.41-2644bd14"})
+    )
+    frozen.installed[0] = True
+
+    bundled_browser.provision_bundled_browser()
+
+    config = json.loads((frozen.cache / "config.json").read_text())
+    assert config["active_version"] == "browsers/official/test-build"
+    assert (frozen.cache / "browsers" / "official" / "test-build" / "version.json").is_file()
+    assert frozen.marker() == [stamp]
+
+
+def test_frozen_browser_installer_repairs_offline_from_bundled_archive(tmp_path, monkeypatch):
+    """Clicking Install browser in a frozen app restores bundled resources offline first."""
+    from camoucore import fpgen_model
+    from camoufox import pkgman
+
+    bundle = tmp_path / "bundle" / "camoufox-runtime"
+    build = bundle / "browsers" / "official" / "test-build"
+    build.mkdir(parents=True)
+    (build / "version.json").write_text('{"version":"1","build":"test"}')
+    (bundle / "config.json").write_text('{"active_version":"browsers/official/test-build"}')
+    install_source(bundle / "geoip", NESTED_SOURCE, NESTED)
+    with tarfile.open(tmp_path / "bundle" / "camoufox-runtime.tar.gz", "w:gz") as archive:
+        for item in bundle.iterdir():
+            archive.add(item, arcname=item.name)
+
+    browser_cache = tmp_path / "camoucat-cache"
+    camoucore_cache = tmp_path / "camoucore-cache"
+    monkeypatch.setattr(bundled_browser.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(bundled_browser.sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
+    monkeypatch.setattr(browser_install.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(browser_install.sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
+    monkeypatch.setattr(multiversion.PKGMAN, "install_dir", browser_cache)
+    point_library_at(monkeypatch, camoucore_cache)
+    monkeypatch.setattr(fpgen_model, "is_pinned", lambda: True)
+    monkeypatch.setattr(fpgen_model, "ensure_fpgen_model", lambda: None)
+    monkeypatch.setattr(
+        geolocation, "download_mmdb", Mock(side_effect=AssertionError("online geoip download"))
+    )
+    monkeypatch.setattr(
+        pkgman.CamoufoxFetcher,
+        "__init__",
+        Mock(side_effect=AssertionError("online browser download")),
+    )
+    monkeypatch.setattr(
+        browser_install,
+        "installed_browser",
+        lambda: ((browser_cache / "browsers" / "official" / "test-build" / "version.json").is_file(), "1-test"),
+    )
+
+    browser_install.BrowserInstaller()._install()
+
+    assert browser_install.browser_resources_ready()
+    assert (camoucore_cache / "geoip" / "config.yml").is_file()

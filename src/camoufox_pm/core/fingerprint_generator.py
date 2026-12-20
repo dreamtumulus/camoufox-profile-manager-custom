@@ -40,17 +40,6 @@ def generate_fpgen_fingerprint(
     applied = modern_fingerprint.apply_modern_device(sample)
     if isinstance(applied, dict) and "_requested_screen" in applied:
         applied = {k: v for k, v in applied.items() if k != "_requested_screen"}
-    if requested_pair is not None and isinstance(applied, dict):
-        w, h = requested_pair
-        os_lower = str(applied.get("os", "")).lower()
-        taskbar = 25 if "mac" in os_lower else (0 if "lin" in os_lower else 48)
-        avail_h = max(h - taskbar, 600)
-        scr = dict(applied.get("screen") or {})
-        if (scr.get("width"), scr.get("height")) != (w, h):
-            scr.update(width=w, height=h, availWidth=w, availHeight=avail_h, availLeft=0, availTop=0)
-            win = dict(applied.get("window") or {})
-            win.update(outerWidth=w, outerHeight=avail_h, screenX=0, screenY=0)
-            applied = {**applied, "screen": scr, "window": win}
     return applied
 
 

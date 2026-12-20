@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-20
+
+### Fixed
+
+- Provision bundled GeoIP databases into `camoucore`'s shared `GEOIP_DIR` instead of `multiversion.INSTALL_DIR / "geoip"`, fixing first-run and upgraded installations where profiles refused to launch with "The browser needs setup".
+- Run the previous Windows uninstaller and remove legacy `camoufox 0.5.9` files and dist-info directories during in-place NSIS upgrades so stale `.py` files can no longer shadow `camoufox 0.5.11` (`camoucore.camoucat`).
+- Upgrade pre-marker `v0.7.0` official browser caches to the newly bundled `159.0-beta.48` build automatically, and allow frozen builds to repair missing browser/GeoIP resources offline from the bundled runtime archive before falling back to GitHub downloads.
+- Log browser setup failures to `desktop.log`, invalidate GeoIP readiness cache after provisioning or downloading databases, recognize `camoucat` executables in recovery and sync quiescence checks, and verify frozen bundled-browser + split GeoIP provisioning in CI smoke tests.
+
 ## [0.8.9] - 2026-12-20
 
 ### Changed

@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
+from loguru import logger
 from pydantic import BaseModel, SecretStr
 
 if TYPE_CHECKING:
@@ -367,6 +368,7 @@ class BrowserInstaller:
                 error=None,
             )
         except Exception as exc:
+            logger.exception(f"Browser installation failed: {exc}")
             self._update(
                 state="error",
                 progress=None,
@@ -378,9 +380,24 @@ class BrowserInstaller:
             )
 
     def _install(self, github_token: SecretStr | None = None) -> None:
+        global _geoip_check
         from camoucore.fpgen_model import ensure_fpgen_model
         from camoucore.geolocation import download_mmdb
         from camoufox.pkgman import CamoufoxFetcher
+
+        if (
+            getattr(sys, "frozen", False)
+            and (Path(getattr(sys, "_MEIPASS", "")) / "camoufox-runtime.tar.gz").is_file()
+            and (not installed_browser()[0] or not browser_resources_ready())
+        ):
+            from .bundled_browser import provision_bundled_browser
+
+            self._update(progress=30, message="Restoring bundled browser resources…")
+            try:
+                provision_bundled_browser(force=True)
+            except Exception as exc:
+                logger.warning(f"Bundled browser repair did not finish cleanly: {exc}")
+            _geoip_check = None
 
         owner = self
 
@@ -420,6 +437,7 @@ class BrowserInstaller:
         ensure_fpgen_model()
         if not browser_resources_ready():
             download_mmdb()
+            _geoip_check = None
         if not browser_resources_ready():
             raise RuntimeError(
                 "The location database or fingerprint model could not be downloaded. Please retry."

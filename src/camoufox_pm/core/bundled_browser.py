@@ -62,6 +62,7 @@ def _replace_geoip(
     into place, which leaves either the old data or the new and never half of
     each.
     """
+    geoip_root.parent.mkdir(parents=True, exist_ok=True)
     staging = geoip_root.with_name(".geoip.installing")
     retired = geoip_root.with_name(".geoip.replaced")
     for leftover in (staging, retired):
@@ -94,14 +95,17 @@ def _provision_geoip(archive: tarfile.TarFile, members: list[tarfile.TarInfo]) -
     published, and a cache left on a source that has since disappeared works only
     until its next refresh fails.
     """
-    from camoufox import multiversion
+    from camoucore import geolocation
 
+    from . import browser_install
     from .browser_install import geoip_lookup_works
 
     bundled = [member for member in members if member.isfile() and member.name.startswith("geoip/")]
     if not bundled:
         return geoip_lookup_works()
-    geoip_root = multiversion.INSTALL_DIR / "geoip"
+    # camoucore stores location data in its own shared cache directory,
+    # separate from the browser cache (camoucat / camoufox).
+    geoip_root = geolocation.GEOIP_DIR
     bundled_source = None
     for member in bundled:
         if member.name == "geoip/config.yml":
@@ -117,8 +121,10 @@ def _provision_geoip(archive: tarfile.TarFile, members: list[tarfile.TarInfo]) -
             # Location data must not keep the app from starting. Settings
             # reports the browser as not ready and offers the download.
             pass
+        browser_install._geoip_check = None
         return geoip_lookup_works()
 
+    copied = False
     for member in bundled:
         destination = geoip_root / Path(member.name).relative_to("geoip")
         if destination.exists():
@@ -129,18 +135,23 @@ def _provision_geoip(archive: tarfile.TarFile, members: list[tarfile.TarInfo]) -
             raise RuntimeError("A bundled location database could not be read")
         with source, destination.open("xb") as output:
             shutil.copyfileobj(source, output)
+        copied = True
+    if copied:
+        browser_install._geoip_check = None
     return geoip_lookup_works()
 
 
-def provision_bundled_browser() -> None:
+def provision_bundled_browser(*, force: bool = False) -> None:
     archive_path = Path(getattr(sys, "_MEIPASS", "")) / "camoufox-runtime.tar.gz"
     if not getattr(sys, "frozen", False) or not archive_path.is_file():
         return
 
+    from camoucore import geolocation
     from camoufox import multiversion
     from camoufox.browser_pin import is_explicit_choice
 
     from .browser_install import geoip_lookup_works, installed_browser
+    from .update_permissions import reject_reparse_paths
 
     # Listing a gzip archive decompresses all of it, and the bundled runtime is
     # over a gigabyte: measured 47 seconds before the window appeared on every
@@ -148,9 +159,10 @@ def provision_bundled_browser() -> None:
     # installed is still usable and addresses can be placed, there is nothing
     # left to do. A location database that stops working later (a refresh cut
     # short, a file removed) sends the next start back to the archive, once.
+    install_dir = multiversion.MULTIVERSION.install_dir
     stat = archive_path.stat()
     stamp = f"{stat.st_size}:{stat.st_mtime_ns}"
-    marker = multiversion.INSTALL_DIR / ".bundled-runtime"
+    marker = install_dir / ".bundled-runtime"
     try:
         recorded = marker.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -159,8 +171,12 @@ def provision_bundled_browser() -> None:
     upgrade_from_bundled = bool(recorded[:1]) and not provisioned
     # An installer whose own location data does not work is not worth reading
     # again while its copy is still in place; a removed copy is put back.
-    gave_up = _GEOIP_GAVE_UP in recorded[1:] and (multiversion.INSTALL_DIR / "geoip").is_dir()
-    if provisioned and installed_browser()[0] and (gave_up or geoip_lookup_works()):
+    gave_up = (
+        not force
+        and _GEOIP_GAVE_UP in recorded[1:]
+        and geolocation.GEOIP_DIR.is_dir()
+    )
+    if not force and provisioned and installed_browser()[0] and (gave_up or geoip_lookup_works()):
         return
 
     with tarfile.open(archive_path, "r:gz") as archive:
@@ -180,7 +196,11 @@ def provision_bundled_browser() -> None:
         existing = multiversion.load_config()
         active_name = str(existing.get("active_version") or "")
         replacing_previous_bundle = (
-            upgrade_from_bundled
+            (
+                force
+                or upgrade_from_bundled
+                or (not provisioned and not is_explicit_choice(existing))
+            )
             and active_name.startswith("browsers/official/")
             and active_name != relative_name
         )
@@ -191,13 +211,27 @@ def provision_bundled_browser() -> None:
                 and not replacing_previous_bundle
             )
             if not explicit_custom:
-                target = multiversion.INSTALL_DIR / relative
-                if not target.exists():
+                target = install_dir / relative
+                needs_extract = not target.exists() or not (target / "version.json").is_file()
+                if not needs_extract and force:
+                    from .browser_install import _compatible_version, _complete_bundle
+
+                    needs_extract = (
+                        _compatible_version(target) is None or not _complete_bundle(target)
+                    )
+                if needs_extract:
                     temporary = target.parent / f".{target.name}.installing"
                     if temporary.exists():
-                        raise RuntimeError(
-                            "A previous bundled-browser copy needs manual inspection"
-                        )
+                        reject_reparse_paths(temporary)
+                        shutil.rmtree(temporary)
+                    if target.exists():
+                        reject_reparse_paths(target)
+                        retired = target.parent / f".{target.name}.replaced"
+                        if retired.exists():
+                            reject_reparse_paths(retired)
+                            shutil.rmtree(retired)
+                        target.rename(retired)
+                        shutil.rmtree(retired, ignore_errors=True)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     browser_members = [
                         member for member in members if member.name.startswith(relative_name + "/")
@@ -213,7 +247,7 @@ def provision_bundled_browser() -> None:
                 existing.pop("pinned", None)
                 existing.pop("channel", None)
                 multiversion.save_config(existing)
-                multiversion.COMPAT_FLAG.touch()
+                multiversion.MULTIVERSION.compat_flag.touch()
 
         located = _provision_geoip(archive, members)
 

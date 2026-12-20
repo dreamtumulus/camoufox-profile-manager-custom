@@ -22,8 +22,7 @@ from .update_service import UpdateService
 def configured_layout(
     *, require_existing: bool = True, configuration_directory: Path | None = None
 ):
-    from camoufox.multiversion import CONFIG_FILE
-    from camoufox.pkgman import INSTALL_DIR
+    from camoufox.multiversion import MULTIVERSION
 
     settings = get_settings()
     configuration_directory = (
@@ -33,12 +32,12 @@ def configured_layout(
     key = database.parent / "secret.key"
     paths = {
         "profiles": database.parent / "profiles",
-        "browser": Path(INSTALL_DIR),
+        "browser": Path(MULTIVERSION.install_dir),
         "secret_key": key,
         "environment": configuration_directory / ".env",
     }
     required = ["profiles", "browser"]
-    if require_existing and not CONFIG_FILE.exists():
+    if require_existing and not MULTIVERSION.config_file.exists():
         raise ValueError("A configured versioned browser installation is required")
     if key.exists():
         required.append("secret_key")
@@ -134,6 +133,7 @@ def _legacy_processes_stopped() -> bool:
             name = process.name().lower()
             candidate = (
                 "camoufox" in name
+                or "camoucat" in name
                 or "firefox" in name
                 or name.startswith("python")
                 or name
@@ -160,6 +160,9 @@ def _legacy_processes_stopped() -> bool:
                 marker in command
                 for marker in ("camoufox_pm", "camoufox-pm", "camoufox profile manager")
             ) or name in (
+                "camoucat",
+                "camoucat.exe",
+                "camoucat-bin",
                 "camoufox",
                 "camoufox.exe",
                 "camoufox-bin",
