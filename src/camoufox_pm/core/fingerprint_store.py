@@ -37,6 +37,8 @@ _FROZEN_PREFIXES = (
     "webGl2:",
     "webGl.",
     "webGl2.",
+    "cpu:",
+    "input:",
     "canvas:",
     "audio:",
     "fonts",
@@ -167,7 +169,7 @@ def _fill_app_version(pin: dict[str, Any]) -> None:
 
 
 def _use_recorded_fpgen_gpu(constraints: dict[str, Any], sample: dict[str, Any]) -> None:
-    """Keep a supported fpgen GPU through Camoufox's own recorded-device resolver."""
+    """Keep a supported hardware fpgen GPU through Camoucat's own recorded-device resolver."""
     gpu = sample.get("gpu") or {}
     vendor, renderer = gpu.get("vendor"), gpu.get("renderer")
     target_os = {"windows": "win", "macos": "mac", "linux": "lin"}.get(
@@ -175,9 +177,9 @@ def _use_recorded_fpgen_gpu(constraints: dict[str, Any], sample: dict[str, Any])
     )
     if not vendor or not renderer or target_os is None:
         return
-    from camoufox.webgl import firefox_gpus
+    from camoufox.webgl import firefox_gpus, is_software_renderer
 
-    if (vendor, renderer) in firefox_gpus(target_os):
+    if (vendor, renderer) in firefox_gpus(target_os) and not is_software_renderer(renderer):
         constraints.setdefault("os", str(sample["os"]).lower())
         constraints.setdefault("webgl_config", (vendor, renderer))
 
@@ -187,11 +189,11 @@ def resolve(
     preset: dict[str, Any] | None = None,
     fpgen_fingerprint: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Resolve a full fpgen or real-device fingerprint for these constraints.
+    """Resolve a full native Camoucat fpgen or real-device fingerprint for these constraints.
 
-    Synthetic identities are drawn explicitly from Apify's fingerprint-suite here,
-    then passed to Camoufox for conversion and coherence checks. With a ``preset``
-    the captured real device is used instead.
+    Synthetic identities are drawn natively from Camoucat's pinned Bayesian fpgen
+    model and validated by Camoucat's own coherence, WebGL and CPU resolvers.
+    With a ``preset`` the captured real device is used instead.
 
     Returns the frozen subset, or an empty dict if Camoufox cannot resolve one
     (it is not installed, or its internals moved). An empty result is not fatal:
@@ -235,13 +237,11 @@ def resolve(
             constraints["config"] = config
 
     configure_renderer_probe()
-    modern_config = None
     try:
         if preset is None:
             from .fingerprint_generator import generate_fpgen_fingerprint
 
             if fpgen_fingerprint is not None:
-                modern_config = fpgen_fingerprint.get("_modern_config")
                 constraints["fingerprint"] = {
                     key: value
                     for key, value in fpgen_fingerprint.items()
@@ -249,7 +249,19 @@ def resolve(
                 }
                 _use_recorded_fpgen_gpu(constraints, fpgen_fingerprint)
             elif "fingerprint" not in constraints:
-                constraints["fingerprint"] = generate_fpgen_fingerprint(constraints.get("os"))
+                screen_opt = constraints.get("screen")
+                screen_str = (
+                    f"{screen_opt.min_width}x{screen_opt.min_height}"
+                    if screen_opt is not None
+                    and getattr(screen_opt, "min_width", None)
+                    and getattr(screen_opt, "min_width", None) == getattr(screen_opt, "max_width", None)
+                    and getattr(screen_opt, "min_height", None)
+                    and getattr(screen_opt, "min_height", None) == getattr(screen_opt, "max_height", None)
+                    else None
+                )
+                constraints["fingerprint"] = generate_fpgen_fingerprint(
+                    constraints.get("os"), screen_str
+                )
             cores = constraints["fingerprint"].get("navigator", {}).get("hardwareConcurrency")
             if type(cores) is int and cores > 0:
                 config = dict(constraints.get("config") or {})
@@ -267,8 +279,6 @@ def resolve(
         if [number for number, _ in chunks] != list(range(1, len(chunks) + 1)) or not chunks:
             raise ValueError("The resolved fingerprint configuration is incomplete")
         config = json.loads("".join(value for _, value in chunks))
-        if modern_config is not None:
-            config.update(modern_config)
     except Exception as exc:  # noqa: BLE001 - never block a launch over this
         logger.warning(f"Could not resolve a fingerprint to pin: {exc}")
         return {}

@@ -158,11 +158,16 @@ def main() -> None:
             or report.get("version") != report.get("pinned")
             or report.get("pkgman_module") != "camoucore.camoucat.pkgman"
             or report.get("wrong_geoip_exists")
+            or report.get("native_screen") != "1920x1080"
+            or report.get("native_dpr") != 1
+            or report.get("native_coherence_violations")
+            or report.get("chrome_only_webgl_exts")
         ):
             raise RuntimeError(f"Frozen bundled-browser smoke reported unhealthy state: {report}")
         print(
             f"Frozen bundled-browser and GeoIP provisioning passed: {report['version']} "
-            f"(geoip={report['geoip_dir']})"
+            f"(geoip={report['geoip_dir']}, native_screen={report['native_screen']}, "
+            f"renderer={report['native_renderer']})"
         )
 
 

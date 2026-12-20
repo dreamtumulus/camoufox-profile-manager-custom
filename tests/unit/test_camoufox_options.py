@@ -56,15 +56,15 @@ def test_webrtc_mode_replace_does_not_block():
 
 
 def test_stable_canvas_sets_the_pref_and_is_off_by_default():
-    """Off by default: the default keeps cross-site unlinkability."""
+    """Off by default: Camoucat's native rendering plan owns canvas protection."""
     default = Profile(name="d").to_camoufox_launch_options()
-    prefs = default["firefox_user_prefs"]
-    assert prefs["privacy.fingerprintingProtection"] is True
-    assert "privacy.baselineFingerprintingProtection" not in prefs
+    assert "firefox_user_prefs" not in default
+    assert "canvas_noise" not in default
 
     stable = Profile(
         name="s", browser_settings=BrowserSettings(stable_canvas=True)
     ).to_camoufox_launch_options()
+    assert stable["canvas_noise"] is False
     assert stable["firefox_user_prefs"] == {"privacy.baselineFingerprintingProtection": False}
 
 

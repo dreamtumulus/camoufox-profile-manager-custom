@@ -34,7 +34,7 @@ async def pin(profile_manager, profile):
 async def test_a_new_profile_avoids_the_latest_gpu_after_a_generator_restart(
     profile_manager, monkeypatch
 ):
-    from camoufox_pm.core import apify_fingerprint as fpgen
+    from camoufox_pm.core import fingerprint_generator
     from camoufox_pm.core.fingerprint_generator import FingerprintGenerator
 
     source = await profile_manager.create_profile(name="source")
@@ -47,7 +47,9 @@ async def test_a_new_profile_avoids_the_latest_gpu_after_a_generator_restart(
             original | {"gpu": {"renderer": "Persistent test GPU B"}},
         )
     )
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: next(draws))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
 
     created = await profile_manager.create_profile(name="created")
 
@@ -95,12 +97,14 @@ async def test_a_clone_is_a_different_machine(profile_manager):
 
 @pytest.mark.asyncio
 async def test_cloning_retries_a_duplicate_fpgen_draw(profile_manager, monkeypatch):
-    from camoufox_pm.core import apify_fingerprint as fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     source = await profile_manager.create_profile(name="source")
     original = source.fpgen_sample
     draws = iter((original, original | {"screen": {"width": 2560, "height": 1080}}))
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: next(draws))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
     clone = await profile_manager.clone_profile(source.id, "copy")
 
     assert clone is not None
@@ -481,12 +485,14 @@ async def test_rotating_the_fingerprint_drops_the_pinned_machine(profile_manager
 
 @pytest.mark.asyncio
 async def test_rotating_retries_a_duplicate_fpgen_draw(profile_manager, monkeypatch):
-    from camoufox_pm.core import apify_fingerprint as fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     profile = await profile_manager.create_profile(name="p")
     original = profile.fpgen_sample
     draws = iter((original, original | {"screen": {"width": 2560, "height": 1080}}))
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: next(draws))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
 
     rotated = await profile_manager.rotate_profile_fingerprint(profile.id)
 
@@ -497,7 +503,7 @@ async def test_rotating_retries_a_duplicate_fpgen_draw(profile_manager, monkeypa
 
 @pytest.mark.asyncio
 async def test_rotating_rejects_a_different_sample_with_the_same_gpu(profile_manager, monkeypatch):
-    from camoufox_pm.core import apify_fingerprint as fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
     original = profile.fpgen_sample
@@ -507,7 +513,9 @@ async def test_rotating_rejects_a_different_sample_with_the_same_gpu(profile_man
             original | {"gpu": {"renderer": "AMD Radeon RX 6800"}},
         )
     )
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: next(draws))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
 
     rotated = await profile_manager.rotate_profile_fingerprint(profile.id)
 

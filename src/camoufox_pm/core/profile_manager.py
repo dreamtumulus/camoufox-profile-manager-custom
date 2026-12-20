@@ -13,7 +13,6 @@ from camoufox_pm.config import get_settings
 from . import (
     fingerprint_store,
     host_device,
-    modern_fingerprint,
     profile_archive,
     profile_cache,
     proxy_check,
@@ -80,7 +79,6 @@ class ProfileManager:
     """Manage browser profiles: CRUD, cloning, export/import, groups."""
 
     def __init__(self, storage_manager: StorageManager, data_dir: str = "data"):
-        modern_fingerprint.install()
         self.storage = storage_manager
         self.sync_queue_event = asyncio.Event()
         self.data_dir = Path(data_dir)
@@ -1211,15 +1209,11 @@ class ProfileManager:
                     # open as a fitted normal window instead of maximizing to the
                     # host monitor. Explicit per-launch window overrides still win.
                     host_device.remember_gpu(self.data_dir)
-                    keep_gpu = modern_fingerprint.is_modern_renderer(
-                        pinned.get("webGl:renderer")
-                    )
                     if window_size or "window" in kwargs:
                         host_device.leave_to_this_computer(
                             options,
                             fingerprint_store.pinned_os(pinned),
                             keep_window=True,
-                            keep_gpu=keep_gpu,
                         )
                     else:
                         bs = profile.browser_settings
@@ -1229,7 +1223,6 @@ class ProfileManager:
                         host_device.keep_its_screen(
                             options,
                             fingerprint_store.pinned_os(pinned),
-                            keep_gpu=keep_gpu,
                         )
 
             # A targeted write of the two columns a launch owns, not a whole

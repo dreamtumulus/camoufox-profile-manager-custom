@@ -102,26 +102,26 @@ def _is_loopback(host: str) -> bool:
 def synthetic_fpgen_for_offline_tests(request, monkeypatch):
     if request.node.get_closest_marker("browser") is not None:
         return
-    from camoufox_pm.core import apify_fingerprint as fpgen
-    from camoufox_pm.core import modern_fingerprint
+    from camoufox_pm.core import fingerprint_generator
 
     calls = 0
 
-    def generate(conditions):
+    def generate(os_name=None, screen=None):
         nonlocal calls
         calls += 1
-        os_name = conditions.get("os", "Windows")
-        if isinstance(os_name, tuple):
-            os_name = os_name[0]
+        os_map = {"windows": "Windows", "macos": "MacOS", "linux": "Linux"}
+        if isinstance(os_name, (list, tuple)) and os_name:
+            chosen = os_name[0]
+        else:
+            chosen = os_name or "windows"
         return {
             "browser": "Firefox",
-            "os": os_name,
+            "os": os_map.get(str(chosen).lower(), str(chosen)),
             "navigator": {"hardwareConcurrency": 8, "deviceMemory": 8, "maxTouchPoints": 0},
             "screen": {"width": 1919 + calls, "height": 1080},
         }
 
-    monkeypatch.setattr(fpgen, "generate", generate)
-    monkeypatch.setattr(modern_fingerprint, "apply_modern_device", lambda sample: sample)
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", generate)
 
 
 @pytest.fixture(autouse=True)

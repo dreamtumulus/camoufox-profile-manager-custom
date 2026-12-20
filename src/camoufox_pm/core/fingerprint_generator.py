@@ -1,4 +1,4 @@
-"""Generate Firefox device fingerprints with Apify's fingerprint-suite."""
+"""Generate Firefox device fingerprints with Camoucat's native Bayesian fpgen model."""
 
 import asyncio
 import json
@@ -25,22 +25,29 @@ def generate_fpgen_fingerprint(
     os_name: str | list[str] | tuple[str, ...] | None = None,
     screen: str | None = None,
 ) -> dict:
-    """Draw one complete Firefox fingerprint, optionally constrained by OS and screen."""
-    from . import apify_fingerprint, modern_fingerprint
+    """Draw one complete Firefox fingerprint natively through Camoucat's fpgen model."""
+    from camoucore.fpgen_model import load_fpgen
+    from camoufox.fingerprints import Screen, generate_fingerprint
 
-    conditions: dict[str, Any] = {"browser": "Firefox"}
-    if isinstance(os_name, str):
-        conditions["os"] = _FPGEN_OS.get(os_name, os_name)
-    elif os_name:
-        conditions["os"] = tuple(_FPGEN_OS.get(name, name) for name in os_name)
-    sample = apify_fingerprint.generate(conditions)
+    # Ensure the pinned model-2/2026 is verified before sampling.
+    load_fpgen()
     requested_pair = _parse_screen_pair(screen)
-    if requested_pair is not None:
-        sample = {**sample, "_requested_screen": requested_pair}
-    applied = modern_fingerprint.apply_modern_device(sample)
-    if isinstance(applied, dict) and "_requested_screen" in applied:
-        applied = {k: v for k, v in applied.items() if k != "_requested_screen"}
-    return applied
+    screen_constraint = (
+        Screen(
+            min_width=requested_pair[0],
+            max_width=requested_pair[0],
+            min_height=requested_pair[1],
+            max_height=requested_pair[1],
+        )
+        if requested_pair is not None
+        else None
+    )
+    os_arg: Any = None
+    if isinstance(os_name, str) and os_name:
+        os_arg = os_name.lower()
+    elif os_name:
+        os_arg = [str(name).lower() for name in os_name]
+    return generate_fingerprint(os=os_arg, screen=screen_constraint)
 
 
 def _integer(value: Any) -> int | None:

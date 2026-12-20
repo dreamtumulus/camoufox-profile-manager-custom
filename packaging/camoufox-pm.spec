@@ -50,14 +50,6 @@ version_hook = Path(ROOT) / "build" / "camoufox_pm_version_hook.py"
 write_runtime_version_hook(version_hook, version("camoufox-profile-manager"))
 
 datas = [(os.path.join(ROOT, "src", "camoufox_pm", "webui"), "camoufox_pm/webui")]
-datas += [(os.path.join(ROOT, "src", "camoufox_pm", "fingerprint_suite"), "camoufox_pm/fingerprint_suite")]
-for _modern_resource in (
-    "modern_fingerprints.json",
-    "modern_fingerprints.NOTICE.txt",
-    "modern_fingerprints.GPL-3.0.txt",
-    "modern_fingerprints.PolyForm-Noncommercial-1.0.0.txt",
-):
-    datas += [(os.path.join(ROOT, "src", "camoufox_pm", _modern_resource), "camoufox_pm")]
 datas += [(os.path.join(ROOT, "build", "camoufox-runtime.tar.gz"), ".")]
 # The Claude automation engine is a plain directory of Python files: it is
 # copied into the data directory at first run and imported from there, so it

@@ -89,6 +89,32 @@ if __name__ == "__main__":
             resources = browser_resources_ready()
             geoip_ok = geoip_lookup_works()
             ensure_browser_ready()
+
+            # Verify native Camoucat fpgen fingerprint generation + coherence (no Chrome WebGL).
+            from camoufox import coherence
+
+            from camoufox_pm.core import fingerprint_generator, fingerprint_store
+            from camoufox_pm.core.models import Profile
+
+            sample = fingerprint_generator.generate_fpgen_fingerprint("windows", "1920x1080")
+            profile = Profile(name="smoke-native")
+            resolved_pin = fingerprint_store.resolve(
+                profile.to_camoufox_launch_options(), fpgen_fingerprint=sample
+            )
+            violations = [
+                f"{v.rule}: {v.detail}" for v in coherence.validate(resolved_pin, "win")
+            ]
+            webgl_exts = set(resolved_pin.get("webGl:supportedExtensions") or []) | set(
+                resolved_pin.get("webGl2:supportedExtensions") or []
+            )
+            chrome_only_exts = sorted(
+                webgl_exts
+                & {
+                    "EXT_disjoint_timer_query",
+                    "EXT_disjoint_timer_query_webgl2",
+                    "KHR_parallel_shader_compile",
+                }
+            )
             payload = {
                 "installed": installed,
                 "version": version,
@@ -99,6 +125,11 @@ if __name__ == "__main__":
                 "browser_dir": str(multiversion.MULTIVERSION.install_dir),
                 "geoip_dir": str(geolocation.GEOIP_DIR),
                 "wrong_geoip_exists": (multiversion.MULTIVERSION.install_dir / "geoip").exists(),
+                "native_screen": f"{resolved_pin.get('screen.width')}x{resolved_pin.get('screen.height')}",
+                "native_dpr": resolved_pin.get("window.devicePixelRatio"),
+                "native_renderer": resolved_pin.get("webGl:renderer"),
+                "native_coherence_violations": violations,
+                "chrome_only_webgl_exts": chrome_only_exts,
             }
             if report_path:
                 Path(report_path).write_text(json.dumps(payload), encoding="utf-8")

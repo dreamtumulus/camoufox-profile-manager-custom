@@ -382,22 +382,10 @@ class Profile(BaseModel):
         if bs.webrtc_mode == WebRTCMode.NONE:
             options["block_webrtc"] = True
         if bs.stable_canvas:
-            # Reproducible canvas is an explicit profile choice. Turning off
-            # the baseline randomization makes draws linkable between sites.
+            # Explicit opt-in: keep hardware canvas pixels uncovered even on cross-OS launches.
+            options["canvas_noise"] = False
             options["firefox_user_prefs"] = {
                 "privacy.baselineFingerprintingProtection": False,
-            }
-        else:
-            # Firefox 158's baseline mode can produce a fresh canvas value
-            # for each read. Use its keyed protection path with the same
-            # desktop targets as baseline mode, so each site's output stays
-            # stable within the session without linking different sites.
-            options["firefox_user_prefs"] = {
-                "privacy.fingerprintingProtection": True,
-                "privacy.fingerprintingProtection.overrides": (
-                    "-AllTargets,+EfficientCanvasRandomization,"
-                    "+ScreenAvailToResolution,+MaxTouchPointsCollapse"
-                ),
             }
         if not self.fingerprint and bs.screen:
             try:

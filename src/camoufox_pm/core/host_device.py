@@ -47,7 +47,7 @@ NORMAL_SIZE, NORMAL_MARGIN = (1280, 729), (160, 171)
 GPU_FILE = "host-gpu.json"
 
 _SCREEN = ("screen.", "window.")
-_GPU = ("webGl:", "webGl2:", "webGl.", "webGl2.")
+_GPU = ("webGl:", "webGl2:", "webGl.", "webGl2.", "cpu:")
 # Session state, never pinned, and nothing to do with the size of anything.
 _KEPT = frozenset({"window.history.length"})
 _HOST_OS = {"darwin": "macos", "win32": "windows", "linux": "linux"}

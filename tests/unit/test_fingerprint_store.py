@@ -2,16 +2,15 @@
 
 import pytest
 
-from camoufox_pm.core import apify_fingerprint as fpgen
-from camoufox_pm.core import fingerprint_store
+from camoufox_pm.core import fingerprint_generator, fingerprint_store
 
 
 @pytest.fixture(autouse=True)
 def synthetic_fpgen_sample(monkeypatch):
     monkeypatch.setattr(
-        fpgen,
-        "generate",
-        lambda _conditions: {"browser": "Firefox", "os": "Windows", "navigator": {}},
+        fingerprint_generator,
+        "generate_fpgen_fingerprint",
+        lambda *_args, **_kw: {"browser": "Firefox", "os": "Windows", "navigator": {}},
     )
 
 
@@ -505,8 +504,8 @@ def test_resolve_draws_firefox_from_fpgen_and_passes_it_to_camoufox(monkeypatch)
     sample = {"browser": "Firefox", "os": "MacOS", "navigator": {"hardwareConcurrency": 12}}
     conditions = []
 
-    def generate(received):
-        conditions.append(received)
+    def generate(os_name=None, screen=None):
+        conditions.append((os_name, screen))
         return sample
 
     def resolve_options(**options):
@@ -519,12 +518,12 @@ def test_resolve_draws_firefox_from_fpgen_and_passes_it_to_camoufox(monkeypatch)
         }
         return {"env": {"CAMOU_CONFIG_1": json.dumps(config)}}
 
-    monkeypatch.setattr(fpgen, "generate", generate)
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", generate)
     monkeypatch.setattr(utils, "launch_options", resolve_options)
 
     pinned = fingerprint_store.resolve({"os": "macos"})
 
-    assert conditions == [{"browser": "Firefox", "os": "MacOS"}]
+    assert conditions == [("macos", None)]
     assert pinned["navigator.platform"] == "MacIntel"
 
 
@@ -541,9 +540,9 @@ def test_resolve_does_not_replace_a_caller_supplied_fpgen_sample(monkeypatch):
 
     monkeypatch.setattr(utils, "launch_options", resolve_options)
     monkeypatch.setattr(
-        fpgen,
-        "generate",
-        lambda _conditions: pytest.fail("a supplied sample must not be regenerated"),
+        fingerprint_generator,
+        "generate_fpgen_fingerprint",
+        lambda *_args, **_kw: pytest.fail("a supplied sample must not be regenerated"),
     )
 
     assert fingerprint_store.resolve({"fingerprint": sample})["screen.width"] == 1920
@@ -610,7 +609,9 @@ def test_explicit_cpu_override_beats_the_fpgen_sample(monkeypatch):
         assert options["config"] is not original
         return {"env": {"CAMOU_CONFIG_1": json.dumps(options["config"])}}
 
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: sample)
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: sample
+    )
     monkeypatch.setattr(utils, "launch_options", resolve_options)
 
     pinned = fingerprint_store.resolve({"config": original})

@@ -194,11 +194,11 @@ async def test_template_allocates_a_different_real_device_for_every_profile(
 async def test_template_retries_a_duplicate_fpgen_draw_instead_of_publishing_it(
     profile_manager, monkeypatch
 ):
-    from camoufox_pm.core import apify_fingerprint as fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     draws = iter((1920, 1920, 2560))
 
-    def generate(_conditions):
+    def generate(*_args, **_kw):
         width = next(draws)
         return {
             "browser": "Firefox",
@@ -207,7 +207,7 @@ async def test_template_retries_a_duplicate_fpgen_draw_instead_of_publishing_it(
             "screen": {"width": width, "height": 1080},
         }
 
-    monkeypatch.setattr(fpgen, "generate", generate)
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", generate)
     templates = ProfileTemplates(profile_manager)
     template = await templates.create("Generated", {"os": "windows"})
 

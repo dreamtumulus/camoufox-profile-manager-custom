@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.12] - 2026-12-20
+
+### Changed
+
+- Remove the third-party Apify `fingerprint-suite` and `chrome-fingerprints` (`modern_fingerprints.json`) override layer completely and generate profiles directly through `daijro/camoucat`'s native Bayesian `fpgen` model, coherence validator, WebGL resolver, and `plan_rendering()` hardware GPU path.
+- Remove forced `privacy.fingerprintingProtection` / `+EfficientCanvasRandomization` / `+ScreenAvailToResolution` overrides so `camoucat`'s native hardware canvas rendering and Windows taskbar geometry stay coherent.
+
+### Fixed
+
+- Freeze `cpu:` and `input:` keys alongside hardware pins and pair same-OS launches with Camoucat's native host GPU + `general.cpu_identity` matching; skip software rasterizers when preserving recorded `fpgen` GPUs.
+- Verify native `1920x1080 @ DPR=1` Camoucat fingerprint coherence and absence of Chrome-only WebGL extensions inside the frozen desktop CI smoke check.
+
 ## [0.8.11] - 2026-12-20
 
 ### Fixed
