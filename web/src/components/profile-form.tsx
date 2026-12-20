@@ -34,6 +34,7 @@ interface FormState {
   status: string
   notes: string
   os: string
+  screen: string
   browserUi: 'desktop' | 'camoufox'
   timezone: string
   languages: string
@@ -53,6 +54,15 @@ interface FormState {
 
 const UNGROUPED_PROXIES = '__ungrouped__'
 
+const SCREEN_OPTIONS = [
+  '1920x1080',
+  '2560x1440',
+  '1600x900',
+  '1440x900',
+  '1366x768',
+  '3840x2160',
+] as const
+
 const EMPTY: FormState = {
   name: '',
   tags: '',
@@ -60,12 +70,13 @@ const EMPTY: FormState = {
   status: 'active',
   notes: '',
   os: 'windows',
+  screen: '1920x1080',
   browserUi: 'desktop',
   timezone: '',
   languages: '',
   hardwareConcurrency: '',
-  windowWidth: '1280',
-  windowHeight: '720',
+  windowWidth: '1920',
+  windowHeight: '1080',
   webrtcMode: 'replace',
   stableCanvas: false,
   geoMode: 'auto',
@@ -90,12 +101,13 @@ function fromProfile(profile: Profile): FormState {
     status: profile.status,
     notes: profile.notes ?? '',
     os: bs.os ?? 'windows',
+    screen: bs.screen ?? '1920x1080',
     browserUi: bs.browser_ui ?? 'desktop',
     timezone: bs.timezone ?? '',
     languages: (bs.languages ?? []).join(', '),
     hardwareConcurrency: bs.hardware_concurrency ? String(bs.hardware_concurrency) : '',
-    windowWidth: String(bs.window_width ?? 1280),
-    windowHeight: String(bs.window_height ?? 720),
+    windowWidth: String(bs.window_width ?? 1920),
+    windowHeight: String(bs.window_height ?? 1080),
     webrtcMode: bs.webrtc_mode ?? 'replace',
     stableCanvas: bs.stable_canvas ?? false,
     geoMode: lat != null && lon != null ? 'manual' : 'auto',
@@ -236,9 +248,10 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
 
     const settings: Record<string, unknown> = {
       os: form.os,
+      screen: form.screen || '1920x1080',
       browser_ui: form.browserUi,
-      window_width: Number(form.windowWidth) || 1280,
-      window_height: Number(form.windowHeight) || 720,
+      window_width: Number(form.windowWidth) || 1920,
+      window_height: Number(form.windowHeight) || 1080,
       webrtc_mode: form.webrtcMode,
       stable_canvas: form.stableCanvas,
       // Always explicit: "from the proxy IP" must clear any stored coordinates,
@@ -503,6 +516,39 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
       width={640}
       footer={
         <>
+          <div>
+            <label className="field-label" htmlFor="pf-screen">
+              {t('Screen resolution')}
+            </label>
+            <select
+              id="pf-screen"
+              className="field font-mono"
+              value={form.screen}
+              onChange={(e) => {
+                const next = e.target.value
+                const [nextW, nextH] = next.split('x')
+                setForm((current) => {
+                  const wasSynced = `${current.windowWidth}x${current.windowHeight}` === current.screen
+                  return {
+                    ...current,
+                    screen: next,
+                    windowWidth: wasSynced && nextW ? nextW : current.windowWidth,
+                    windowHeight: wasSynced && nextH ? nextH : current.windowHeight,
+                  }
+                })
+              }}
+            >
+              {(SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
+                ? SCREEN_OPTIONS
+                : [form.screen, ...SCREEN_OPTIONS]
+              ).map((option) => (
+                <option key={option} value={option}>
+                  {option.replace('x', ' × ')}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {isEdit && (
             <button
               type="button"
@@ -593,6 +639,39 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
             )}
           </div>
 
+          <div>
+            <label className="field-label" htmlFor="pf-screen">
+              {t('Screen resolution')}
+            </label>
+            <select
+              id="pf-screen"
+              className="field font-mono"
+              value={form.screen}
+              onChange={(e) => {
+                const next = e.target.value
+                const [nextW, nextH] = next.split('x')
+                setForm((current) => {
+                  const wasSynced = `${current.windowWidth}x${current.windowHeight}` === current.screen
+                  return {
+                    ...current,
+                    screen: next,
+                    windowWidth: wasSynced && nextW ? nextW : current.windowWidth,
+                    windowHeight: wasSynced && nextH ? nextH : current.windowHeight,
+                  }
+                })
+              }}
+            >
+              {(SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
+                ? SCREEN_OPTIONS
+                : [form.screen, ...SCREEN_OPTIONS]
+              ).map((option) => (
+                <option key={option} value={option}>
+                  {option.replace('x', ' × ')}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {isEdit && (
             <div>
               <label className="field-label" htmlFor="pf-status">
@@ -669,6 +748,39 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
           title={t('Device fingerprint')}
           hint={t('Choose Apify fingerprint-suite generation or a captured real-device preset. The selected machine stays pinned across launches.')}
         >
+          <div>
+            <label className="field-label" htmlFor="pf-screen">
+              {t('Screen resolution')}
+            </label>
+            <select
+              id="pf-screen"
+              className="field font-mono"
+              value={form.screen}
+              onChange={(e) => {
+                const next = e.target.value
+                const [nextW, nextH] = next.split('x')
+                setForm((current) => {
+                  const wasSynced = `${current.windowWidth}x${current.windowHeight}` === current.screen
+                  return {
+                    ...current,
+                    screen: next,
+                    windowWidth: wasSynced && nextW ? nextW : current.windowWidth,
+                    windowHeight: wasSynced && nextH ? nextH : current.windowHeight,
+                  }
+                })
+              }}
+            >
+              {(SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
+                ? SCREEN_OPTIONS
+                : [form.screen, ...SCREEN_OPTIONS]
+              ).map((option) => (
+                <option key={option} value={option}>
+                  {option.replace('x', ' × ')}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {isEdit && (
             <div className="col-span-2">
               <PinnedMachine

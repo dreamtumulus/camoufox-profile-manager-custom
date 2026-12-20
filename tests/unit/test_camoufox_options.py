@@ -76,6 +76,17 @@ def test_window_tuple_from_width_height():
     assert p.to_camoufox_launch_options()["window"] == (1024, 768)
 
 
+def test_default_profile_locks_1920x1080_screen_and_window():
+    p = Profile(name="default-1080p")
+    opts = p.to_camoufox_launch_options()
+    assert p.browser_settings.screen == "1920x1080"
+    assert opts["window"] == (1920, 1080)
+    assert opts["screen"].min_width == 1920
+    assert opts["screen"].max_width == 1920
+    assert opts["screen"].min_height == 1080
+    assert opts["screen"].max_height == 1080
+
+
 def test_default_config_uses_desktop_browser_chrome():
     bs = BrowserSettings(os="macos")
     assert bs.to_camoufox_config() == {"disableTheming": True, "showcursor": False}

@@ -11,8 +11,21 @@ _FPGEN_OS = {"windows": "Windows", "macos": "MacOS", "linux": "Linux"}
 _FPGEN_TO_CAMOUFOX_OS = {value.lower(): key for key, value in _FPGEN_OS.items()}
 
 
-def generate_fpgen_fingerprint(os_name: str | list[str] | tuple[str, ...] | None = None) -> dict:
-    """Draw one complete Firefox fingerprint, optionally constrained by OS."""
+def _parse_screen_pair(value: Any) -> tuple[int, int] | None:
+    if not isinstance(value, str) or "x" not in value.lower():
+        return None
+    try:
+        w, h = (int(part) for part in value.lower().split("x", 1))
+    except ValueError:
+        return None
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def generate_fpgen_fingerprint(
+    os_name: str | list[str] | tuple[str, ...] | None = None,
+    screen: str | None = None,
+) -> dict:
+    """Draw one complete Firefox fingerprint, optionally constrained by OS and screen."""
     from . import apify_fingerprint, modern_fingerprint
 
     conditions: dict[str, Any] = {"browser": "Firefox"}
@@ -20,7 +33,25 @@ def generate_fpgen_fingerprint(os_name: str | list[str] | tuple[str, ...] | None
         conditions["os"] = _FPGEN_OS.get(os_name, os_name)
     elif os_name:
         conditions["os"] = tuple(_FPGEN_OS.get(name, name) for name in os_name)
-    return modern_fingerprint.apply_modern_device(apify_fingerprint.generate(conditions))
+    sample = apify_fingerprint.generate(conditions)
+    requested_pair = _parse_screen_pair(screen)
+    if requested_pair is not None:
+        sample = {**sample, "_requested_screen": requested_pair}
+    applied = modern_fingerprint.apply_modern_device(sample)
+    if isinstance(applied, dict) and "_requested_screen" in applied:
+        applied = {k: v for k, v in applied.items() if k != "_requested_screen"}
+    if requested_pair is not None and isinstance(applied, dict):
+        w, h = requested_pair
+        os_lower = str(applied.get("os", "")).lower()
+        taskbar = 25 if "mac" in os_lower else (0 if "lin" in os_lower else 48)
+        avail_h = max(h - taskbar, 600)
+        scr = dict(applied.get("screen") or {})
+        if (scr.get("width"), scr.get("height")) != (w, h):
+            scr.update(width=w, height=h, availWidth=w, availHeight=avail_h, availLeft=0, availTop=0)
+            win = dict(applied.get("window") or {})
+            win.update(outerWidth=w, outerHeight=avail_h, screenX=0, screenY=0)
+            applied = {**applied, "screen": scr, "window": win}
+    return applied
 
 
 def _integer(value: Any) -> int | None:
@@ -104,11 +135,12 @@ class FingerprintGenerator:
             constraints = constraints.model_dump()
 
         requested = constraints or {}
+        explicit_screen = requested.get("screen") if isinstance(constraints, dict) else None
         async with self._draw_lock:
             rejected_gpus = set() if any_gpu else {self._last_gpu, avoid_gpu} - {None}
             for attempt in range(12):
                 fingerprint = await asyncio.to_thread(
-                    generate_fpgen_fingerprint, requested.get("os")
+                    generate_fpgen_fingerprint, requested.get("os"), explicit_screen
                 )
                 encoded = json.dumps(fingerprint, sort_keys=True, separators=(",", ":"))
                 if encoded in self._samples:
@@ -131,9 +163,13 @@ class FingerprintGenerator:
         if os_name is None:
             os_name = requested.get("os") or "windows"
 
+        resolved_screen = f"{width}x{height}" if width and height else "1920x1080"
+        win_pair = _parse_screen_pair(resolved_screen) or (1920, 1080)
         settings = BrowserSettings(
             os=os_name,
-            screen=f"{width}x{height}" if width and height else "1920x1080",
+            screen=resolved_screen,
+            window_width=win_pair[0],
+            window_height=win_pair[1],
             hardware_concurrency=_integer(navigator.get("hardwareConcurrency")),
             device_memory=_integer(navigator.get("deviceMemory")),
             max_touch_points=_integer(navigator.get("maxTouchPoints")) or 0,

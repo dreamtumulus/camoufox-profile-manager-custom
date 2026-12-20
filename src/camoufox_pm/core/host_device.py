@@ -241,17 +241,22 @@ def window_in_the_middle(
     return left
 
 
-def keep_its_screen(options: dict[str, Any], pinned_os: str | None) -> None:
+def keep_its_screen(
+    options: dict[str, Any], pinned_os: str | None, keep_gpu: bool = False
+) -> None:
     """Have a browser, about to be started with a window, show the screen of its own machine.
 
     `options` are the launch options with the pin already in `config`. Two
     machines that differ in nothing a page can read but the screen are told
     apart by it, which following this computer's screen would undo. The card
-    follows this computer as in `leave_to_this_computer`; the window is not
-    maximized: it is fitted by `fitted_window` and opens in the middle.
+    follows this computer as in `leave_to_this_computer` unless `keep_gpu` is
+    set; the window is not maximized: it is fitted by `fitted_window` and opens
+    in the middle.
     """
     display = screen()
-    config = without_host_values(options.get("config") or {}, pinned_os, own_screen=True)
+    config = without_host_values(
+        options.get("config") or {}, pinned_os, own_screen=True, keep_gpu=keep_gpu
+    )
     options["config"] = fitted_window(config, display)
     # Nothing is drawn afresh in place of the card that was left out.
     options.setdefault("fingerprint_preset", {"screen": {}})

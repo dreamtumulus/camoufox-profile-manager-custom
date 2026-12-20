@@ -24,6 +24,8 @@ from typing import Any
 
 from loguru import logger
 
+from .renderer_probe import configure_renderer_probe
+
 # Prefixes whose values describe the machine. These are frozen for the life of
 # the profile: navigator, screen/window geometry, GPU, and the noise seeds that
 # drive canvas/audio/font rendering.
@@ -216,8 +218,11 @@ def resolve(
     # whenever the proxy was unreachable, which has nothing to do with its screen
     # or its GPU.
     constraints["geoip"] = False
+    has_explicit_screen = "screen" in constraints
     if preset is not None:
         constraints["fingerprint_preset"] = preset
+        constraints.pop("screen", None)
+        constraints.pop("window", None)
         # The selected device is the identity, not a suggestion to regenerate
         # its CPU from this host. Camoufox 0.5.8 otherwise replaces a preset's
         # count with host parallelism (including rounding a two-core host to
@@ -229,6 +234,7 @@ def resolve(
             config.setdefault("navigator.hardwareConcurrency", cores)
             constraints["config"] = config
 
+    configure_renderer_probe()
     modern_config = None
     try:
         if preset is None:
@@ -269,6 +275,20 @@ def resolve(
 
     frozen = freeze(config)
     _fill_app_version(frozen)
+    if (
+        preset is None
+        and (has_explicit_screen or fpgen_fingerprint is not None)
+        and "window.devicePixelRatio" not in frozen
+    ):
+        sw, sh = frozen.get("screen.width"), frozen.get("screen.height")
+        if isinstance(sw, int) and isinstance(sh, int) and sw > 0 and sh > 0:
+            is_mac_retina = pinned_os(frozen) == "macos" and (sw, sh) in {
+                (1440, 900),
+                (1680, 1050),
+                (1512, 982),
+                (1728, 1117),
+            }
+            frozen["window.devicePixelRatio"] = 2 if is_mac_retina else 1
     source = "real-device preset" if preset is not None else "fpgen"
     logger.info(f"Pinned a {source} fingerprint with {len(frozen)} properties")
     return frozen

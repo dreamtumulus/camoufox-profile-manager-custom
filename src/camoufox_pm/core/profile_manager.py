@@ -1204,6 +1204,8 @@ class ProfileManager:
                     profile.fpgen_sample = None
             if pinned:
                 options["config"] = {**pinned, **options.get("config", {})}
+                if "screen" not in kwargs:
+                    options.pop("screen", None)
                 if not options.get("headless"):
                     # The screen, the window and, on its own system, the graphics
                     # card are this computer's, not the pin's: see host_device.

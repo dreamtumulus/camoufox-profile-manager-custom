@@ -79,3 +79,20 @@ def test_resolve_uses_the_modern_webgl_configuration(monkeypatch):
 
     assert pin["webGl:renderer"] == sample["gpu"]["renderer"]
     assert pin["webGl:supportedExtensions"] == sample["_modern_config"]["webGl:supportedExtensions"]
+
+
+def test_modern_device_defaults_to_1920x1080_and_honors_explicit_screen():
+    base = {
+        "os": "Windows",
+        "navigator": {"userAgent": "Firefox/159.0", "hardwareConcurrency": 8},
+        "screen": {"width": 2176, "height": 1224},
+        "window": {},
+        "gpu": {},
+        "fonts": [],
+    }
+    for _ in range(25):
+        drawn = apply_modern_device(base)
+        assert (drawn["screen"]["width"], drawn["screen"]["height"]) == (1920, 1080)
+    qhd = apply_modern_device({**base, "_requested_screen": (2560, 1440)})
+    assert (qhd["screen"]["width"], qhd["screen"]["height"]) == (2560, 1440)
+    assert "_requested_screen" not in qhd

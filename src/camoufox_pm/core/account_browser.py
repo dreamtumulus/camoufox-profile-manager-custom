@@ -31,7 +31,7 @@ from loguru import logger
 
 from camoufox_pm.config import get_settings
 
-from . import fingerprint_store, host_device, profile_cache, proxy_check
+from . import fingerprint_store, host_device, modern_fingerprint, profile_cache, proxy_check
 from .account_library import FOLDER
 from .leases import ProfileLocked
 from .models import BrowserSettings, Profile, ProxyConfig
@@ -242,7 +242,11 @@ async def open(manager: Any, account_id: str) -> dict[str, Any]:  # noqa: A001 -
         # it. On its own system the graphics card is this computer's: see
         # host_device.
         host_device.remember_gpu(manager.data_dir)
-        host_device.keep_its_screen(options, fingerprint_store.pinned_os(options["config"]))
+        host_device.keep_its_screen(
+            options,
+            fingerprint_store.pinned_os(options["config"]),
+            keep_gpu=modern_fingerprint.is_modern_renderer(options["config"].get("webGl:renderer")),
+        )
         proxy = _proxy(row)
         await place(row, proxy, options)
         session = await sessions.launch(account_id, options)

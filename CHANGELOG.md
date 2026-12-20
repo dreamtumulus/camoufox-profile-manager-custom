@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-20
+
+### Changed
+
+- Upgrade bundled browser kernel and launcher to `daijro/camoucat` `0.5.12` (`camoucore` `0.8.3`, Firefox `159.0-beta.48`) with whole-identity coherence and `layout.css.devPixelsPerPx` / `devicePixelRatio` alignment.
+- Default new profiles, templates and Account Library devices to native `1920x1080` screen and window geometry (`DPR=1`), and add a screen resolution selector to the profile form.
+
+### Fixed
+
+- Exclude fractional-scaled, zoomed and portrait records without matching `devicePixelRatio` from `apply_modern_device`, preventing impossible `Screen × DPR=1` combinations during anti-bot checks.
+- Preserve recorded modern GPU and WebGL parameters for Account Library sessions alongside profile launches.
+
 ## [0.8.8] - 2026-12-15
 
 ### Changed

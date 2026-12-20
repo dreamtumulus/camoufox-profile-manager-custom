@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -206,14 +206,14 @@ wheels = [
 
 [[package]]
 name = "camoucat"
-version = "0.5.11"
+version = "0.5.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "camoucore" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/e6/a894edb1acf353612ab55d447e7348a4dd3285854254ce77230025a2d476/camoucat-0.5.11.tar.gz", hash = "sha256:d26c11e45dfa155377d339fbf9b9f860ebcc1f98a2219a46d8d5d78dbb81e616", size = 40730, upload-time = "2026-12-13T20:26:44.43Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/05/39/54d39acd5a34ca91a503173ada1c4faf873d5bb082e92a945dbbb18c588b/camoucat-0.5.12.tar.gz", hash = "sha256:673822690c992afcfa8028d62c53ac2a8bb02bf08e0f5f0f90f9fb76d170d105", size = 40710, upload-time = "2026-12-14T18:25:34.684Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/0d/c56d4302d9c121ca87f1d3cb6b30c8927a568600c44bd12e7b3a379aea8f/camoucat-0.5.11-py3-none-any.whl", hash = "sha256:1b439ea50d989eb9923ffdd06c1bdbbb620748c1fd59393d447ac1061c0bac51", size = 23926, upload-time = "2026-12-13T20:26:43.32Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/2c/aefc3cd51aa6dc729742696eaca9de5a7b5a43184dc85a5739f70232bee9/camoucat-0.5.12-py3-none-any.whl", hash = "sha256:931ec4b556df20d887709d41767f205e335b8eb6ee21c34d573eaa9705271191", size = 23910, upload-time = "2026-12-14T18:25:33.542Z" },
 ]
 
 [package.optional-dependencies]
@@ -223,7 +223,7 @@ geoip = [
 
 [[package]]
 name = "camoucore"
-version = "0.8.1"
+version = "0.8.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fpgen" },
@@ -232,7 +232,6 @@ dependencies = [
     { name = "myuri" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "orjson" },
     { name = "platformdirs" },
     { name = "playwright" },
     { name = "pysocks" },
@@ -244,9 +243,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "ua-parser" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2a/7f/cc5f50ed0057a0b0be34317fab876772310ea69e7b61d4883e061b6e6d6e/camoucore-0.8.1.tar.gz", hash = "sha256:64b799306a3199417d021cdc1d6354c687fe7b294c3d13d9f7ea60b65b294fb9", size = 356415, upload-time = "2026-12-13T04:13:37.671Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/20/9372c91cb25adbafe5039f18ae4d84dd9a55e0e1c7b31ff0f434a5383a82/camoucore-0.8.3.tar.gz", hash = "sha256:6ca197e2ec391143d2caa093929bdf680760b9fd5bc6da4b1aaf507ae509119b", size = 365873, upload-time = "2026-12-14T15:54:02.493Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/02/fc/502f635b264cd862f4d47bcab9bd8e8d6d4f7e6fcdbbfdccaad78061d433/camoucore-0.8.1-py3-none-any.whl", hash = "sha256:0d63b5f59230dc7264b8462e9589ad41ac022d3a6bf80e7be9c776054c549580", size = 393358, upload-time = "2026-12-13T04:13:35.905Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/91/03dc260c2d06dd2dbf10e87d42e99bc370adec0a8396f421a7ad3e5d3838/camoucore-0.8.3-py3-none-any.whl", hash = "sha256:d4da5f482b399e8f240e62a6166896d487e4dc26760a0591ccdbb89ab60cf5b2", size = 403633, upload-time = "2026-12-14T15:54:00.893Z" },
 ]
 
 [package.optional-dependencies]
@@ -273,11 +272,12 @@ geoip = [
 
 [[package]]
 name = "camoufox-profile-manager"
-version = "0.8.8"
+version = "0.8.9"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
     { name = "argon2-cffi" },
+    { name = "camoucat", extra = ["geoip"] },
     { name = "camoufox", extra = ["geoip"] },
     { name = "certifi" },
     { name = "cryptography" },
@@ -336,6 +336,7 @@ requires-dist = [
     { name = "aiofiles", specifier = ">=24.1" },
     { name = "argon2-cffi", specifier = ">=23.1" },
     { name = "async-timeout", marker = "python_full_version < '3.11'", specifier = ">=5,<6" },
+    { name = "camoucat", extras = ["geoip"], specifier = "==0.5.12" },
     { name = "camoufox", extras = ["geoip"], specifier = "==0.5.11" },
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "cryptography", specifier = ">=44.0" },

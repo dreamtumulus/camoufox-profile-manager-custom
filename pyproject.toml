@@ -1,6 +1,6 @@
 [project]
 name = "camoufox-profile-manager"
-version = "0.8.8"
+version = "0.8.9"
 description = "Self-hosted, open-source antidetect browser profile manager built on Camoufox"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -30,6 +30,7 @@ dependencies = [
     "pydantic-settings>=2.6",
     "sqlalchemy>=2.0",
     "camoufox[geoip]==0.5.11",
+    "camoucat[geoip]==0.5.12",
     # The automation engine (vendored panel) speaks HTTP with requests and
     # impersonates Firefox for direct claude.ai calls with curl_cffi.
     "requests>=2.32",

@@ -46,6 +46,8 @@ export function TemplateEditor({
     template?.browser_settings ?? {
       os: detectedOs,
       screen: "1920x1080",
+      window_width: 1920,
+      window_height: 1080,
       languages: ["en-US", "en"],
       webrtc_mode: "replace",
       browser_ui: "desktop",

@@ -133,9 +133,9 @@ class BrowserSettings(BaseModel):
     timezone: str | None = None
     locale: str | None = None
 
-    # Browser window size
-    window_width: int | None = 1280
-    window_height: int | None = 720
+    # Browser window size (defaults to 1920x1080, clamped cleanly to availHeight by Camoucat)
+    window_width: int | None = 1920
+    window_height: int | None = 1080
 
     # Geolocation
     geolocation: dict[str, float] | None = None
@@ -399,6 +399,20 @@ class Profile(BaseModel):
                     "+ScreenAvailToResolution,+MaxTouchPointsCollapse"
                 ),
             }
+        if not self.fingerprint and bs.screen:
+            try:
+                screen_w, screen_h = (int(part) for part in bs.screen.lower().split("x", 1))
+                if screen_w > 0 and screen_h > 0:
+                    from camoufox.fingerprints import Screen
+
+                    options["screen"] = Screen(
+                        min_width=screen_w,
+                        max_width=screen_w,
+                        min_height=screen_h,
+                        max_height=screen_h,
+                    )
+            except (ImportError, ValueError):
+                pass
         if bs.window_width and bs.window_height:
             options["window"] = (bs.window_width, bs.window_height)
         if bs.fonts:

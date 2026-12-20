@@ -265,9 +265,9 @@ def ensure_browser_ready() -> None:
 @contextmanager
 def installation_lock():
     """Serialize downloads across manager processes, released on process exit."""
-    from camoufox.pkgman import INSTALL_DIR
+    from camoufox.pkgman import PKGMAN
 
-    lock_path = INSTALL_DIR.parent / ".camoufox-pm-install.lock"
+    lock_path = PKGMAN.install_dir.parent / ".camoufox-pm-install.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:
         if sys.platform == "win32":
@@ -427,15 +427,16 @@ class BrowserInstaller:
 
 
 def _install_paired_bundle(fetcher: "CamoufoxFetcher") -> None:
-    from camoufox.multiversion import BROWSERS_DIR, get_repo_name, version_folder_name
+    from camoufox.multiversion import MULTIVERSION, version_folder_name
 
     from .update_permissions import reject_reparse_paths
 
     # Resolve system aliases above the SDK cache, never the SDK cache itself:
     # quarantine must not delete through a substituted cache root.
-    cache = BROWSERS_DIR.parent
-    browsers = cache.parent.resolve() / cache.name / BROWSERS_DIR.name
-    repo = browsers / get_repo_name(fetcher.github_repo)
+    browsers_dir = MULTIVERSION.browsers_dir
+    cache = browsers_dir.parent
+    browsers = cache.parent.resolve() / cache.name / browsers_dir.name
+    repo = browsers / MULTIVERSION.get_repo_name(fetcher.github_repo)
     version = version_folder_name(fetcher.version, fetcher.build)
     target = repo / version_folder_name(fetcher.version, fetcher.build, fetcher.installed_sha8)
     reject_reparse_paths(target)
