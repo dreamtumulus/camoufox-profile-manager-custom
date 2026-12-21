@@ -134,6 +134,12 @@ def main() -> int:
         return 0
     if not args.package_only:
         subprocess.run([sys.executable, str(ROOT / "scripts" / "build_webui.py")], check=True)
+        worker = ROOT / "automation" / "mail" / "worker"
+        npm = shutil.which("npm")
+        if npm is None:
+            raise SystemExit("npm is required to build the mail worker")
+        subprocess.run([npm, "ci"], cwd=worker, check=True)
+        subprocess.run([npm, "run", "build"], cwd=worker, check=True)
         stage_browser()
         subprocess.run([sys.executable, "-m", "PyInstaller", str(ROOT / "packaging" / "camoufox-pm.spec"), "--noconfirm", "--clean"], cwd=ROOT, check=True)
     if args.package or args.package_only:

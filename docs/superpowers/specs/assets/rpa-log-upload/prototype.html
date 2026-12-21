@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>原型：客户端日志页</title>
+<style>
+  /* 可以点的原型：按 Ant Design 默认主题的样子手写，只用于确认布局和交互，不是实现代码。数据是编的。 */
+  :root { --primary:#1677ff; --text:rgba(0,0,0,.88); --muted:rgba(0,0,0,.45); --line:#f0f0f0; --border:#d9d9d9;
+          --error:#ff4d4f; --bg:#f5f5f5; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#e9edf2; color:var(--text); font:14px/1.5715 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  .code { font-family:ui-monospace,Menlo,monospace; } .muted { color:var(--muted); } .small { font-size:12px; }
+
+  /* 原型自己的控制条，不属于页面 */
+  .bar { display:flex; gap:20px; align-items:center; flex-wrap:wrap; padding:8px 16px; background:#dfe6ee; border-bottom:1px solid #c9d1dc; font-size:13px; color:#3b4a5a; }
+  .bar b { font-size:14px; } .seg { display:inline-flex; border:1px solid #b5c0cd; border-radius:6px; overflow:hidden; }
+  .seg button { border:0; background:#fff; padding:3px 12px; } .seg button + button { border-left:1px solid #b5c0cd; }
+  .seg button.on { background:var(--primary); color:#fff; }
+  .stage { padding:16px; }
+  .notes { max-width:1100px; margin:0 16px 24px; background:#fffbe6; border:1px solid #ffe58f; border-radius:6px; padding:8px 14px; font-size:13px; }
+  .notes summary { cursor:pointer; font-weight:600; } .notes li { margin:3px 0; }
+
+  /* 页面框架 */
+  .app { position:relative; background:var(--bg); min-height:760px; overflow:hidden; border:1px solid #c9d1dc; border-radius:8px; }
+  .topbar { background:#001529; height:64px; display:flex; align-items:center; padding:0 24px; gap:24px; }
+  .brand { color:#fff; font-weight:600; font-size:18px; white-space:nowrap; }
+  .nav { display:flex; height:100%; flex:1; min-width:0; } .nav span { color:rgba(255,255,255,.65); padding:0 16px; display:flex; align-items:center; white-space:nowrap; }
+  .nav .on { background:var(--primary); color:#fff; } .topbar .out { color:#fff; }
+  .burger { color:#fff; font-size:20px; width:32px; text-align:center; display:none; }
+  .page { padding:24px; } .card { background:#fff; border-radius:8px; padding:16px 20px; }
+  .head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+  .head .t { font-size:16px; font-weight:600; margin-right:8px; } .head .btns { display:flex; gap:8px; }
+
+  /* 控件 */
+  .btn { display:inline-flex; align-items:center; justify-content:center; height:32px; padding:0 15px; border:1px solid var(--border); border-radius:6px; background:#fff; white-space:nowrap; }
+  .btn.p { background:var(--primary); border-color:var(--primary); color:#fff; } .btn.sm { height:24px; padding:0 8px; font-size:13px; }
+  .link { border:0; background:none; padding:0; color:var(--primary); white-space:nowrap; }
+  .in { height:32px; padding:4px 11px; border:1px solid var(--border); border-radius:6px; background:#fff; font:inherit; color:inherit; }
+  .in::placeholder { color:#bfbfbf; }
+  .filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  .filters .w { width:230px; } .filters .n { width:170px; }
+  .tag { display:inline-block; padding:0 7px; font-size:12px; line-height:20px; border-radius:4px; border:1px solid; white-space:nowrap; }
+  .tag.ok { color:#389e0d; background:#f6ffed; border-color:#b7eb8f; } .tag.red { color:#cf1322; background:#fff1f0; border-color:#ffa39e; }
+  .tag.org { color:#d46b08; background:#fff7e6; border-color:#ffd591; } .tag.gray { color:rgba(0,0,0,.65); background:#fafafa; border-color:#d9d9d9; }
+
+  /* 列表 */
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; } th { background:#fafafa; text-align:left; font-weight:600; white-space:nowrap; }
+  th,td { padding:10px 10px; border-bottom:1px solid var(--line); vertical-align:top; font-size:13px; }
+  tr.row { cursor:pointer; } tr.row:hover td { background:#fafafa; }
+  td.nw, tr.row .code { white-space:nowrap; }
+  .foot { display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap; padding-top:12px; font-size:13px; }
+  .pg { min-width:32px; height:32px; padding:0 6px; border:1px solid transparent; border-radius:6px; background:none; }
+  .pg:hover { background:#f5f5f5; } .pg.on { border-color:var(--primary); color:var(--primary); font-weight:600; background:#fff; }
+  .pg:disabled { color:#bfbfbf; cursor:not-allowed; background:none; } .pgap { color:#bfbfbf; padding:0 2px; }
+  .psimple { display:none; } .foot .in { height:32px; }
+  .empty { text-align:center; padding:48px 0; color:var(--muted); } .empty .box { width:64px; height:40px; border:2px dashed #d9d9d9; border-radius:6px; margin:0 auto 10px; }
+  .alert { display:flex; gap:12px; padding:12px 14px; border-radius:8px; border:1px solid #ffccc7; background:#fff2f0; align-items:flex-start; }
+  .alert .grow { flex:1; } .ico { display:inline-flex; width:20px; height:20px; border-radius:50%; background:var(--error); color:#fff; font-size:13px; font-weight:700; align-items:center; justify-content:center; flex:none; }
+  .cards { display:none; flex-direction:column; gap:10px; }
+  .mcard { background:#fff; border-radius:8px; padding:12px 14px; } .mcard .name { font-size:15px; font-weight:600; word-break:break-all; }
+  .mcard .r { display:flex; justify-content:space-between; gap:8px; margin-top:4px; font-size:13px; } .mcard .r span:last-child { text-align:right; word-break:break-all; }
+  .mcard .btn { width:100%; height:40px; margin-top:8px; }
+
+  /* 抽屉 */
+  .mask { position:absolute; inset:0; background:rgba(0,0,0,.45); display:flex; justify-content:flex-end; }
+  .drawer { width:760px; max-width:100%; background:#fff; display:flex; flex-direction:column; box-shadow:-6px 0 16px rgba(0,0,0,.12); }
+  .dh { padding:16px 24px; border-bottom:1px solid var(--line); font-size:16px; font-weight:600; display:flex; gap:12px; align-items:center; }
+  .dh .x { border:0; background:none; font-size:18px; color:var(--muted); padding:0; } .dh .copy { font-size:13px; font-weight:400; }
+  .db { padding:20px 24px; overflow:auto; flex:1; }
+  .facts { display:grid; grid-template-columns:72px minmax(0,1fr); gap:8px 12px; margin:0 0 18px; font-size:13px; }
+  .facts dt { color:var(--muted); } .facts dd { margin:0; word-break:break-all; } .facts .sysline + .sysline { margin-top:4px; }
+  .lt { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .lt .seg { border-color:var(--border); } .lt .seg button + button { border-color:var(--border); } .lt .in { height:30px; }
+  .lines td, .lines th { padding:6px 8px; font-size:12px; }
+  .lines td.t { font-family:ui-monospace,Menlo,monospace; white-space:nowrap; color:var(--muted); }
+  .lines tr.warn td { background:#fffbe6; } .lines tr.err td { background:#fff2f0; } .lines tr.ln { cursor:pointer; }
+  .kv { display:inline-block; margin:0 6px 2px 0; padding:0 5px; background:#f5f5f5; border-radius:4px; font-family:ui-monospace,Menlo,monospace; max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:top; }
+  .kv i { font-style:normal; color:var(--muted); margin-right:4px; }
+  pre.raw { margin:0; padding:8px 10px; background:#f6f8fa; border-radius:6px; font:12px/1.6 ui-monospace,Menlo,monospace; white-space:pre-wrap; word-break:break-all; }
+  .toast { position:absolute; top:16px; left:50%; transform:translateX(-50%); background:#fff; border-radius:8px; padding:9px 16px; box-shadow:0 6px 16px rgba(0,0,0,.14); white-space:nowrap; z-index:5; }
+  .sheet { position:absolute; inset:0; background:#fff; display:flex; flex-direction:column; z-index:3; }
+  .sheet .db { display:flex; flex-direction:column; gap:12px; }
+
+  /* 手机：宽 375 */
+  .stage.mobile .app { width:391px; margin:0 auto; border:8px solid #1f2937; border-radius:28px; min-height:700px; }
+  .mobile .topbar { height:48px; padding:0 8px; gap:8px; } .mobile .brand { font-size:16px; } .mobile .nav, .mobile .topbar .out { display:none; } .mobile .burger { display:block; }
+  .mobile .page { padding:12px; } .mobile .card { background:none; padding:0; } .mobile .head .t { display:none; }
+  .mobile .filters.desk, .mobile .scroll.desk { display:none; } .mobile .cards { display:flex; }
+  .mobile .btn { height:40px; } .mobile .in { height:40px; font-size:16px; width:100% !important; }
+  .mobile .drawer { width:100%; } .mobile .dh { padding:12px 14px; } .mobile .db { padding:14px; }
+  .mobile .lt .seg { width:100%; } .mobile .lt .seg button { flex:1; height:40px; }
+  .mobile .lines .c { display:none; }
+  /* 手机上步骤和事件的名字太长时折行，不把抽屉撑出横向滚动 */
+  .mobile .lines { table-layout:fixed; } .mobile .lines th:first-child { width:96px; } .mobile .lines td { word-break:break-all; }
+  .only-mobile { display:none; } .mobile .only-mobile { display:inline-flex; }
+  .mobile .foot { justify-content:center; } .mobile .pnums { display:none; } .mobile .psimple { display:inline; padding:0 8px; }
+  .mobile .pg { min-width:40px; height:40px; font-size:18px; } .mobile .foot .in { width:auto !important; }
+  /* 真在窄屏上打开原型时不画手机外框 */
+  @media (max-width:480px) { .stage { padding:0; } .stage.mobile .app { width:100%; border:0; border-radius:0; } .notes { margin:12px; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>原型：客户端日志页</b>
+  <span>宽度 <span class="seg" id="viewSeg"><button data-view="desktop">桌面</button><button data-view="mobile">手机</button></span></span>
+  <span>列表 <span class="seg" id="dataSeg"><button data-data="ok">有日志</button><button data-data="empty">没有日志</button><button data-data="error">读取失败</button></span></span>
+</div>
+<div class="stage" id="stage"></div>
+<details class="notes">
+  <summary>页面上没写出来的规则</summary>
+  <ul>
+    <li>分页查看，新的在前。每页 50 条，可以改成 100 或 200 条，200 是上限。不自动刷新。翻页、改每页条数都会重新向平台读这一页。</li>
+    <li>换了筛选条件或每页条数，回到第 1 页。页码和每页条数也写进地址栏。</li>
+    <li>筛选点「查询」才生效，条件写进地址栏。账号和业务单号要填完整的。</li>
+    <li>结果和原因是客户端自己的说法。结果认识的配中文名和颜色，不认识的原样显示；原因原样显示。</li>
+    <li>「上传」一列是上传时用的那把密钥的名称，下面是客户端的版本和系统。</li>
+    <li>抽屉里的日志点一行展开这一行的原文。「下载」取回整份 <span class="code">trail.jsonl</span>。</li>
+    <li>单号后面的「这笔单的证据」到取证页，按这个单号筛选。</li>
+    <li>日志过了保留期被清理后，抽屉里说明「没有这份日志」，可以关闭并刷新列表（和取证页一样，这里没有画）。</li>
+  </ul>
+</details>
+
+<script>
+// ---- 示例数据：账号、单号、密钥名称都是编的；步骤和事件的名字照客户端现在写的日志 ----
+const P = "https://rpa.example.com";
+const RESULT = { done:["成功","ok"], failed:["失败","red"], timeout:["超时","org"], challenge:["遇到验证","org"], skipped:["跳过","gray"], unknown:["结果不明","org"], stopped:["没办完","gray"] };
+const TRIGGER = { auto:"自动上号", onboard:"上号", retry:"重试" };
+const SYSTEMS = { onedayapi:"1DayAPI", iwz:"ClaudeGateway" };
+
+function makeLines(start, trigger, parts, ending) {
+  const out = []; let t = 0;
+  const add = (dt, step, event, fields = {}, level = "INFO") => { t += dt; out.push({ time:new Date(start.getTime() + t), level, step, event, ...fields }); };
+  if (trigger === "auto") add(0, "queue", "row_started", { queue_run:"a41c09d2", position:3 });
+  add(0, "press", "pressed", { automation:true, sso_password_saved:true, human_level:2 });
+  add(830, "platform", "answered", { method:"GET", url:P + "/api/systems", http_status:200, ms:816 });
+  add(230, "platform", "answered", { method:"GET", url:P + "/api/sessions", http_status:200, ms:215 });
+  add(440, "press", "systems_chosen", { ms:1517, systems:parts.map((p) => ({ code:p.system, version:"v1", order:true })) });
+  add(4900, "launch", "launched", { ms:4914, pid:48211 });
+  add(1, "watch", "started", { systems:parts.map((p) => p.system) });
+  add(0, "navigate", "tab_seen", { tab:1, url:"about:blank" });
+  add(2, "start_page", "opening", { url:"https://claude.ai/", fill_email:true });
+  if (ending === "closed") {
+    add(0, "queue", "waiting_for_result", { timeout_s:600 });
+    add(2470, "navigate", "tab_closed", { tab:1 });
+    add(0, "watch", "stopped", { browser_closed:true, states:{} });
+    add(34, "queue", "result_waited", { result:"failed", reason:"rpa_browser_closed", ms:2503 }, "WARNING");
+    add(1, "record", "written", { system:parts[0].system, result:"failed", reason:"rpa_browser_closed" }, "WARNING");
+    add(444, "close", "row_browser_closed", { total_ms:9244 });
+    add(1, "queue", "row_finished", { queue_run:"a41c09d2", position:3, result:"failed", reason:"rpa_browser_closed" }, "WARNING");
+    return out;
+  }
+  add(2800, "navigate", "went_to", { tab:1, url:"https://claude.ai/login" });
+  add(1, "passage", "on_sign_in", { tab:1 });
+  if (ending === "challenge") {
+    add(3100, "visit_check", "problem", { tab:1, looks:"challenge", title:"Just a moment..." }, "WARNING");
+    add(60000, "queue", "challenge_seen", { was:"timeout" }, "WARNING");
+    add(2, "record", "written", { system:parts[0].system, result:"failed", reason:"rpa_challenge" }, "WARNING");
+    add(520, "close", "row_browser_closed", { total_ms:72400 });
+    add(1, "queue", "row_finished", { queue_run:"a41c09d2", position:3, result:"challenge", reason:"rpa_challenge" }, "WARNING");
+    return out;
+  }
+  add(1650, "sign_in", "email_field_shown", { ms:70, url:"https://claude.ai/login" });
+  add(54, "sign_in", "email_entered", { human:true });
+  add(2700, "sign_in", "sso_pressed", { label:"Continue with SSO" });
+  add(7300, "sign_in", "authentik_reached", { ms:7277, url:"https://auth.example.com/if/flow/default-authentication-flow/" });
+  add(4470, "sign_in", "authentik_identity_submitted", { attempt:1 });
+  if (ending === "timeout") {
+    add(2200, "sign_in", "authentik_stage", { attempt:2, stage:"password", alerts:["Invalid password"] }, "WARNING");
+    add(900, "sign_in", "failed", { ms:19200, outcome:"address entered; identity entered; password refused" }, "WARNING");
+    add(576000, "queue", "result_waited", { result:"timeout", reason:"rpa_row_timeout", ms:600012 }, "WARNING");
+    add(2, "record", "written", { system:parts[0].system, result:"failed", reason:"rpa_row_timeout" }, "WARNING");
+    add(480, "close", "row_browser_closed", { total_ms:606300 });
+    add(1, "queue", "row_finished", { queue_run:"a41c09d2", position:3, result:"timeout", reason:"rpa_row_timeout" }, "WARNING");
+    return out;
+  }
+  add(2200, "sign_in", "authentik_password_submitted", { attempt:2, ms:844 });
+  add(100, "sign_in", "finished", { ms:16879, outcome:'address entered; pressed "Continue with SSO"; identity entered; password entered and submitted' });
+  add(8250, "passage", "login_to_onboarding", { tab:1, url:"https://claude.ai/onboarding" });
+  add(2, "round", "begun", { systems:parts.map((p) => p.system) });
+  parts.forEach((p, index) => {
+    const base = { system:p.system, order_no:p.order_no }, tab = index + 2;
+    const flow = (name) => `${P}/api/systems/${p.system}/versions/v1/flows/${name}/execute`;
+    add(1, "system", "begun", { system:p.system, version:"v1" });
+    add(370, "account", "matches");
+    add(880, "platform", "answered", { method:"POST", url:P + "/api/orders", http_status:201, ms:818 });
+    add(5, "apply_order", "got_order", { ...base, ms:877 });
+    if (p.result === "failed") {
+      add(1260, "platform", "answered", { method:"POST", url:flow("get_auth_link"), http_status:409, ms:1224, platform_code:"BUSINESS_REJECTED", platform_message:"节点 worker-08 已满（30/30）" }, "WARNING");
+      add(6, "get_auth_link", "failed", { ...base, reason:"BUSINESS_REJECTED", ms:1266 }, "WARNING");
+      add(3, "record", "written", { system:p.system, result:"failed", reason:"BUSINESS_REJECTED" }, "WARNING");
+      return;
+    }
+    add(1260, "platform", "answered", { method:"POST", url:flow("get_auth_link"), http_status:200, ms:1224 });
+    add(6, "get_auth_link", "link", { ...base, ms:1266, queued_ms:1266 });
+    add(73, "open_link", "opened", { ...base, tab, how:"tab", url:"https://claude.ai/oauth/authorize", ms:73 });
+    add(1550, "link_tab", "authorize_page_reached", { ...base, tab, url:"https://claude.ai/oauth/authorize" });
+    add(8630, "authorize_button", "pressed", { ...base, tab, ms:4085 });
+    add(2500, "link_tab", "code_page_reached", { ...base, tab, url:"https://platform.claude.com/oauth/code/callback" });
+    add(2920, "copy_button", "pressed", { ...base, tab, ms:1798 });
+    add(1050, "submit_code", "begun", { ...base, tab });
+    add(4700, "platform", "answered", { method:"POST", url:flow("submit_auth_code"), http_status:200, ms:4343 });
+    add(9, "submit_code", "platform_answered", { ...base, tab, ms:4700, result:"succeeded" });
+    add(5, "settle", "result", { ...base, tab, result:"succeeded", record:"done", onboarded:true });
+    add(36, "close", "tab_closed", { ...base, tab });
+  });
+  const states = Object.fromEntries(parts.map((p) => [p.system, p.result === "failed" ? "failed" : "onboarded"]));
+  add(1050, "watch", "stopped", { browser_closed:true, states });
+  add(515, "close", "browser_closed", { states });
+  if (trigger === "auto") {
+    const bad = parts.some((p) => p.result === "failed");
+    add(400, "queue", "row_finished", { queue_run:"a41c09d2", position:3, result:bad ? "failed" : "done", reason:bad ? "BUSINESS_REJECTED" : undefined }, bad ? "WARNING" : "INFO");
+  }
+  return out;
+}
+
+function entry(log_id, account, trigger, start, parts, ending, result, reason, by, client) {
+  const lines = makeLines(new Date(start), trigger, parts, ending);
+  const last = lines[lines.length - 1].time;
+  const size = lines.reduce((sum, line) => sum + JSON.stringify(line).length + 1, 0);
+  const systems = parts.map((p) => ({ system:p.system, order_no:ending && !p.keep ? null : p.order_no, result:p.result ?? (ending ? "failed" : "done") }));
+  return { log_id, account, trigger, started_at:new Date(start), finished_at:last, result, reason, systems, lines, size,
+           uploaded_by:by, received_at:new Date(last.getTime() + 900), client };
+}
+const MAC = { name:"camoufox-profile-manager", version:"0.8.3", os:"macOS" }, WIN = { ...MAC, os:"Windows" };
+const one = (n, result) => [{ system:"onedayapi", order_no:"ODAY-ACC-" + n, result }];
+const LOGS = [
+  entry("3f9a1c0e5b7d4a21", "olivia.reed@example.com", "auto", "2026-12-03T17:03:37", one("20261203-000036"), null, "done", null, "上号员-A", MAC),
+  entry("8c2e77a1d0934be6", "marcus.hill@example.com", "auto", "2026-12-03T16:58:02",
+        [{ system:"onedayapi", order_no:"ODAY-ACC-20261203-000035" }, { system:"iwz", order_no:"IWZ-ACC-20261203-000011" }], null, "done", null, "上号员-A", MAC),
+  entry("b71d0f3e92c84a05", "priya.nair@example.com", "auto", "2026-12-03T16:41:19", one("20261203-000034", "failed"), null, "failed", "BUSINESS_REJECTED", "上号员-A", MAC),
+  entry("5e0a9b6c4d1f7283", "daniel.cho@example.com", "auto", "2026-12-03T16:06:06", one("-"), "closed", "failed", "rpa_browser_closed", "上号员-A", MAC),
+  entry("d4c8a2f17e6b9035", "hannah.weiss@example.com", "auto", "2026-12-03T15:41:50", one("-"), "timeout", "timeout", "rpa_row_timeout", "上号员-B", WIN),
+  entry("1a6f3d8e0b7c5294", "frederick.hall@example.com", "retry", "2026-12-03T11:20:44", one("20261203-000012"), null, "done", null, "上号员-B", WIN),
+  entry("9e3b5c1a7f20d864", "sofia.marin@example.com", "auto", "2026-12-02T20:47:13", one("-"), "challenge", "challenge", "rpa_challenge", "上号员-A", MAC),
+  entry("07f2c9d4a8e1b653", "tomas.berg@example.com", "onboard", "2026-12-02T19:15:28", one("20261202-000021"), null, "done", null, "上号员-B", WIN),
+];
+// 再编一批凑够几页，好看分页：账号和单号都是假的。
+(function more() {
+  let seed = 11;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const hex = () => Array.from({ length:16 }, () => "0123456789abcdef"[Math.floor(rnd() * 16)]).join("");
+  const FIRST = ["amy","ben","carla","dev","elena","farid","grace","hugo","ines","jonas","kira","leo","mina","noah","olga","pablo","quinn","rosa","sam","tara"];
+  const LAST = ["lin","ortiz","novak","patel","moreau","keller","sato","brandt","costa","ivanov","haddad","larsen"];
+  const WHO = [["上号员-A", MAC], ["上号员-B", WIN], ["上号员-C", MAC]];
+  const specs = [];
+  let at = new Date("2026-12-02T18:40:00").getTime();
+  for (let i = 0; i < 222; i++) {
+    at -= (15 + rnd() * 100) * 60000;
+    const r = rnd(), t = rnd();
+    specs.push({ at, r, both:rnd() < 0.15, id:hex(), who:WHO[Math.floor(rnd() * 3)],
+                 trigger:t < 0.85 ? "auto" : t < 0.93 ? "retry" : "onboard",
+                 account:`${FIRST[i % 20]}.${LAST[Math.floor(i / 20) % 12]}@example.com` });
+  }
+  const seq = {};   // 单号里的序号按天、按系统从 1 往上排，所以先从早到晚发号
+  const two = (n) => String(n).padStart(2, "0");
+  const number = (prefix, time) => {
+    const t = new Date(time), d = `${t.getFullYear()}${two(t.getMonth() + 1)}${two(t.getDate())}`, key = prefix + d;
+    seq[key] = (seq[key] ?? 0) + 1;
+    return `${prefix}-ACC-${d}-${String(seq[key]).padStart(6, "0")}`;
+  };
+  for (const spec of [...specs].reverse()) {
+    if (spec.r < 0.86) spec.parts = [{ system:"onedayapi", order_no:number("ODAY", spec.at), result:spec.r < 0.78 ? undefined : "failed" }];
+    if (spec.r < 0.78 && spec.both) spec.parts.push({ system:"iwz", order_no:number("IWZ", spec.at) });
+  }
+  for (const spec of specs) {
+    const [by, client] = spec.who, none = one("-");
+    if (spec.r < 0.78) LOGS.push(entry(spec.id, spec.account, spec.trigger, spec.at, spec.parts, null, "done", null, by, client));
+    else if (spec.r < 0.86) LOGS.push(entry(spec.id, spec.account, "auto", spec.at, spec.parts, null, "failed", "BUSINESS_REJECTED", by, client));
+    else if (spec.r < 0.92) LOGS.push(entry(spec.id, spec.account, "auto", spec.at, none, "closed", "failed", "rpa_browser_closed", by, client));
+    else if (spec.r < 0.96) LOGS.push(entry(spec.id, spec.account, "auto", spec.at, none, "timeout", "timeout", "rpa_row_timeout", by, client));
+    else LOGS.push(entry(spec.id, spec.account, "auto", spec.at, none, "challenge", "challenge", "rpa_challenge", by, client));
+  }
+})();
+
+// ---- 页面 ----
+const S = { view:window.innerWidth < 768 ? "mobile" : "desktop", data:"ok", filters:{}, draft:{}, page:1, size:50, open:null, level:"all", step:"", expanded:new Set(), sheet:false, toast:"" };
+const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const stamp = (d) => `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock(d)}`;
+// 原文里的时间和客户端写的一样：本地时间，带时差。
+const isoLocal = (d) => { const o = -d.getTimezoneOffset(); return `${day(d)}T${clock(d)}.${pad(d.getMilliseconds(), 3)}${o < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(o) / 60))}:${pad(Math.abs(o) % 60)}`; };
+const took = (a, b) => { const s = Math.round((b - a) / 1000); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${pad(s % 60)} 秒`; };
+const sizeText = (n) => n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
+const shortId = (id) => `${id.slice(0, 4)}…${id.slice(-4)}`;
+const resultTag = (r) => { const [label, color] = RESULT[r] ?? [r, "gray"]; return `<span class="tag ${color}">${esc(label)}</span>`; };
+const dash = '<span class="muted">—</span>';
+
+function shown() {
+  if (S.data !== "ok") return [];
+  const f = S.filters;
+  return LOGS.filter((log) =>
+    (!f.account || log.account.toLowerCase() === f.account.trim().toLowerCase()) &&
+    (!f.order_no || log.systems.some((s) => s.order_no === f.order_no.trim())) &&
+    (!f.system || log.systems.some((s) => s.system === f.system)) &&
+    (!f.result || log.result === f.result) &&
+    (!f.date || day(log.received_at) === f.date));
+}
+
+function filterFields() {
+  const d = S.draft, sel = (key, value) => d[key] === value ? " selected" : "";
+  return `
+    <input class="in w" data-f="account" placeholder="账号" value="${esc(d.account)}">
+    <input class="in w" data-f="order_no" placeholder="业务单号" value="${esc(d.order_no)}">
+    <select class="in n" data-f="system" aria-label="系统"><option value="">全部系统</option>${Object.entries(SYSTEMS).map(([code, name]) => `<option value="${code}"${sel("system", code)}>${name}（${code}）</option>`).join("")}</select>
+    <select class="in n" data-f="result" aria-label="结果"><option value="">全部结果</option>${Object.entries(RESULT).map(([code, [label]]) => `<option value="${code}"${sel("result", code)}>${label}</option>`).join("")}</select>
+    <input class="in n" data-f="date" type="date" aria-label="日期" value="${esc(d.date)}">
+    <button class="btn p" data-act="search">查询</button><button class="btn" data-act="reset">重置</button>`;
+}
+
+function systemsCell(log) {
+  return log.systems.map((s) => `<div>${esc(s.system)}${s.order_no ? `<div class="code small muted">${esc(s.order_no)}</div>` : ""}</div>`).join("");
+}
+
+function listArea(items) {
+  if (S.data === "error") {
+    return `<div class="alert"><span class="ico">!</span><div class="grow"><b>日志列表读取失败</b><div>日志目录读不了（错误码 CLIENT_LOG_STORE_UNAVAILABLE，追踪编号 5d2c0a7e41b9）</div></div><button class="btn" data-act="reload">重试</button></div>`;
+  }
+  if (items.length === 0) return `<div class="empty"><div class="box"></div>没有符合条件的日志</div>`;
+  const rows = items.map((log) => `
+    <tr class="row" data-open="${log.log_id}">
+      <td class="nw">${stamp(log.finished_at)}<div class="small muted">${took(log.started_at, log.finished_at)}</div></td>
+      <td>${esc(log.account)}</td>
+      <td>${resultTag(log.result)}</td>
+      <td>${systemsCell(log)}</td>
+      <td class="code small">${log.reason ? esc(log.reason) : dash}</td>
+      <td class="nw">${esc(TRIGGER[log.trigger] ?? log.trigger)}</td>
+      <td class="nw">${esc(log.uploaded_by)}<div class="small muted">${esc(log.client.version)} · ${esc(log.client.os)}</div></td>
+      <td><button class="link" data-open="${log.log_id}">查看</button></td>
+    </tr>`).join("");
+  const cards = items.map((log) => `
+    <article class="mcard">
+      <div class="name">${esc(log.account)} ${resultTag(log.result)}</div>
+      <div class="r"><span class="muted">时间</span><span>${stamp(log.finished_at)} · ${took(log.started_at, log.finished_at)}</span></div>
+      ${log.systems.map((s) => `<div class="r"><span class="muted">${esc(s.system)}</span><span class="code">${s.order_no ? esc(s.order_no) : "—"}</span></div>`).join("")}
+      ${log.reason ? `<div class="r"><span class="muted">原因</span><span class="code">${esc(log.reason)}</span></div>` : ""}
+      <div class="r"><span class="muted">上传</span><span>${esc(log.uploaded_by)} · ${esc(TRIGGER[log.trigger] ?? log.trigger)}</span></div>
+      <button class="btn" data-open="${log.log_id}">查看</button>
+    </article>`).join("");
+  return `<div class="scroll desk"><table>
+      <tr><th>时间</th><th>账号</th><th>结果</th><th>系统 / 业务单号</th><th>原因</th><th>怎么开始的</th><th>上传</th><th>操作</th></tr>${rows}
+    </table></div><div class="cards">${cards}</div>`;
+}
+
+function fieldChips(line) {
+  const skip = new Set(["time", "level", "step", "event"]);
+  return Object.entries(line).filter(([key, value]) => !skip.has(key) && value !== undefined).map(([key, value]) => {
+    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    return `<span class="kv" title="${esc(text)}"><i>${esc(key)}</i>${esc(text)}</span>`;
+  }).join("");
+}
+
+function drawer() {
+  const log = LOGS.find((item) => item.log_id === S.open);
+  if (!log) return "";
+  const warns = log.lines.filter((line) => line.level !== "INFO").length;
+  const steps = [...new Set(log.lines.map((line) => line.step))];
+  const lines = log.lines.map((line, index) => ({ line, index }))
+    .filter(({ line }) => (S.level === "all" || line.level !== "INFO") && (!S.step || line.step === S.step));
+  const body = lines.map(({ line, index }) => {
+    const cls = line.level === "ERROR" ? "err" : line.level === "WARNING" ? "warn" : "";
+    const raw = S.expanded.has(index) ? `<tr class="${cls}"><td colspan="${S.view === "mobile" ? 3 : 4}"><pre class="raw">${esc(JSON.stringify({ ...line, time:isoLocal(line.time) }, null, 2))}</pre></td></tr>` : "";
+    return `<tr class="ln ${cls}" data-line="${index}"><td class="t">${clock(line.time)}.${pad(line.time.getMilliseconds(), 3)}</td><td>${esc(line.step)}</td><td>${esc(line.event)}</td><td class="c">${fieldChips(line)}</td></tr>${raw}`;
+  }).join("");
+  return `<div class="mask" data-act="close"><aside class="drawer" data-stop>
+    <div class="dh"><button class="x" data-act="close" aria-label="关闭">✕</button><span>日志 · <span class="code">${shortId(log.log_id)}</span></span><button class="link copy" data-act="copy">复制编号</button></div>
+    <div class="db">
+      <dl class="facts">
+        <dt>结果</dt><dd>${resultTag(log.result)}${log.reason ? ` <span class="code">${esc(log.reason)}</span>` : ""}</dd>
+        <dt>账号</dt><dd>${esc(log.account)}</dd>
+        <dt>时间</dt><dd>${day(log.started_at)} ${clock(log.started_at)} → ${clock(log.finished_at)}，用了 ${took(log.started_at, log.finished_at)}</dd>
+        <dt>开始</dt><dd>${esc(TRIGGER[log.trigger] ?? log.trigger)}</dd>
+        <dt>系统</dt><dd>${log.systems.map((s) => `<div class="sysline">${esc(s.system)} ${resultTag(s.result)} ${s.order_no ? `<span class="code">${esc(s.order_no)}</span> <button class="link" data-evidence="${esc(s.order_no)}">这笔单的证据</button>` : ""}</div>`).join("")}</dd>
+        <dt>客户端</dt><dd>${esc(log.client.name)} ${esc(log.client.version)} · ${esc(log.client.os)}</dd>
+        <dt>上传</dt><dd>${esc(log.uploaded_by)} · ${day(log.received_at)} ${clock(log.received_at)}</dd>
+        <dt>日志</dt><dd>${log.lines.length} 行 · ${sizeText(log.size)} <button class="link" data-act="download">下载</button></dd>
+      </dl>
+      <div class="lt">
+        <span class="seg"><button data-level="all" class="${S.level === "all" ? "on" : ""}">全部 ${log.lines.length}</button><button data-level="warn" class="${S.level === "warn" ? "on" : ""}">警告和错误 ${warns}</button></span>
+        <select class="in" data-step aria-label="步骤"><option value="">全部步骤</option>${steps.map((step) => `<option${S.step === step ? " selected" : ""}>${esc(step)}</option>`).join("")}</select>
+      </div>
+      ${lines.length ? `<table class="lines"><tr><th>时刻</th><th>步骤</th><th>事件</th><th class="c">内容</th></tr>${body}</table>` : `<div class="empty">没有这样的行</div>`}
+    </div></aside></div>`;
+}
+
+// 页码：页数少时全列出来，多时只留头尾和当前页前后各一页。
+function pageNumbers(page, pages) {
+  if (pages <= 7) return Array.from({ length:pages }, (_, i) => i + 1);
+  const keep = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  return keep.flatMap((n, i) => i > 0 && n - keep[i - 1] > 1 ? [0, n] : [n]);
+}
+function pager(total, pages) {
+  if (S.data !== "ok" || total === 0) return "";
+  const nums = pageNumbers(S.page, pages).map((n) => n === 0 ? '<span class="pgap">•••</span>' : `<button class="pg${n === S.page ? " on" : ""}" data-page="${n}">${n}</button>`).join("");
+  return `<div class="foot">
+    <button class="pg" data-page="${S.page - 1}" aria-label="上一页"${S.page <= 1 ? " disabled" : ""}>‹</button>
+    <span class="pnums">${nums}</span><span class="psimple">${S.page} / ${pages}</span>
+    <button class="pg" data-page="${S.page + 1}" aria-label="下一页"${S.page >= pages ? " disabled" : ""}>›</button>
+    <select class="in" data-size aria-label="每页条数">${[50, 100, 200].map((n) => `<option value="${n}"${S.size === n ? " selected" : ""}>${n} 条/页</option>`).join("")}</select>
+  </div>`;
+}
+
+function render() {
+  const stage = document.getElementById("stage"), all = shown();
+  const pages = Math.max(1, Math.ceil(all.length / S.size));
+  S.page = Math.min(Math.max(1, S.page), pages);
+  const items = all.slice((S.page - 1) * S.size, S.page * S.size);
+  stage.className = "stage " + S.view;
+  document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === S.view));
+  document.querySelectorAll("#dataSeg button").forEach((b) => b.classList.toggle("on", b.dataset.data === S.data));
+  const count = S.data === "error" ? "" : `<span class="muted">共 ${all.length} 份</span>`;
+  stage.innerHTML = `<div class="app">
+    <header class="topbar"><span class="burger">☰</span><span class="brand">${S.view === "mobile" ? "客户端日志" : "RPA 业务执行台"}</span>
+      <div class="nav"><span>首页</span><span>系统管理</span><span>会话</span><span>取证</span><span class="on">客户端日志</span><span>密钥管理</span></div><span class="out">退出</span></header>
+    <main class="page"><div class="card">
+      <div class="head"><span><span class="t">客户端日志</span>${count}</span><span class="btns"><button class="btn only-mobile" data-act="sheet">筛选</button><button class="btn" data-act="reload">刷新</button></span></div>
+      <div class="filters desk">${filterFields()}</div>
+      ${listArea(items)}
+      ${pager(all.length, pages)}
+    </div></main>
+    ${S.sheet ? `<div class="sheet"><div class="dh"><button class="x" data-act="sheet-close" aria-label="关闭">✕</button><span>筛选</span></div><div class="db">${filterFields()}</div></div>` : ""}
+    ${drawer()}
+    ${S.toast ? `<div class="toast">${esc(S.toast)}</div>` : ""}
+  </div>`;
+}
+function toast(text) { S.toast = text; render(); clearTimeout(toast.timer); toast.timer = setTimeout(() => { S.toast = ""; render(); }, 1800); }
+function closeDrawer() { S.open = null; S.level = "all"; S.step = ""; S.expanded = new Set(); }
+
+document.addEventListener("input", (event) => {
+  const field = event.target.dataset.f;
+  if (field) S.draft[field] = event.target.value;
+});
+document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-step]")) { S.step = event.target.value; S.expanded = new Set(); render(); }
+  if (event.target.matches("[data-size]")) { S.size = Number(event.target.value); S.page = 1; render(); }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && S.open) { closeDrawer(); render(); }
+  if (event.key === "Enter" && event.target.dataset.f) { S.filters = { ...S.draft }; S.page = 1; S.sheet = false; render(); }
+});
+document.addEventListener("click", (event) => {
+  const el = event.target.closest("[data-view],[data-data],[data-act],[data-open],[data-line],[data-level],[data-evidence],[data-page]");
+  if (!el) return;
+  const d = el.dataset;
+  if (d.act === "close" && el.classList.contains("mask") && event.target.closest("[data-stop]")) return;
+  if (d.view) S.view = d.view;
+  else if (d.data) { S.data = d.data; closeDrawer(); }
+  else if (d.page) { S.page = Number(d.page); render(); return window.scrollTo(0, 0); }
+  else if (d.open) S.open = d.open;
+  else if (d.line !== undefined) { const n = Number(d.line); S.expanded.has(n) ? S.expanded.delete(n) : S.expanded.add(n); }
+  else if (d.level) { S.level = d.level; S.expanded = new Set(); }
+  else if (d.evidence) return toast(`到取证页，按单号 ${d.evidence} 筛选`);
+  else if (d.act === "search") { S.filters = { ...S.draft }; S.page = 1; S.sheet = false; }
+  else if (d.act === "reset") { S.filters = {}; S.draft = {}; S.page = 1; S.sheet = false; }
+  else if (d.act === "close") closeDrawer();
+  else if (d.act === "sheet") S.sheet = true;
+  else if (d.act === "sheet-close") S.sheet = false;
+  else if (d.act === "reload") { if (S.data === "error") S.data = "ok"; return toast("已重新读取"); }
+  else if (d.act === "copy") return toast("已复制 " + S.open);
+  else if (d.act === "download") return toast(`下载 ${S.open}-trail.jsonl`);
+  render();
+});
+render();
+</script>
+</body>
+</html>

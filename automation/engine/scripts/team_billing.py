@@ -390,6 +390,68 @@ def fill_card(ctx, frame, conf: dict) -> None:
         raise RuntimeError(f"卡号没填对：框里是 {len(typed)} 位，应该是 {len(number)} 位")
 
 
+US_ZIP = re.compile(r"(?<!\d)\d{5}(?:-\d{4})?(?!\d)")
+
+
+def clean_postal(country: str, postal: str) -> str:
+    """美国地址的邮编只留 ZIP 本身：配置里常被连着州缩写一起填（「CA 90040」），Stripe 不认，Subscribe 一直是灰的
+    （2026-12-09 第一次真跑就卡在这，第 7 步等 30 秒超时）。别的国家原样返回；美国但找不出 5 位 ZIP 就报错"""
+    postal = str(postal or "").strip()
+    if str(country or "").strip().upper() != "US":
+        return postal
+    found = US_ZIP.search(postal)
+    if not found:
+        raise RuntimeError(f"账单地址的邮编「{postal}」不是美国邮编（要 5 位数字，比如 90040）：到流程配置 →「母号付款」改")
+    return found.group(0)
+
+
+def form_problems(ctx, address, card) -> list:
+    """Stripe 两个表单里被标成不合格的项（aria-invalid）和框下面的提示。空 = 都认了"""
+    out = []
+    for frame in (address, card):
+        if frame is None:
+            continue
+        try:
+            out += frame.evaluate("""() => {
+                const rows = [];
+                for (const el of document.querySelectorAll('input, select')) {
+                    if (el.getAttribute('aria-invalid') !== 'true') continue;
+                    const label = (el.getAttribute('aria-label') || el.getAttribute('autocomplete') || el.id || el.name || '').trim();
+                    const hint = document.getElementById((el.getAttribute('aria-describedby') || '').split(' ')[0] || '');
+                    rows.push(label + (hint && hint.innerText ? '（' + hint.innerText.trim() + '）' : ''));
+                }
+                for (const el of document.querySelectorAll('.p-FieldError, [role=alert]')) {
+                    const text = (el.innerText || '').trim();
+                    if (text && !rows.some(r => r.includes(text))) rows.push(text);
+                }
+                return rows;
+            }""")
+        except Exception:  # noqa: BLE001 - 读不到不算错
+            continue
+    return list(dict.fromkeys(str(x)[:120] for x in out if x))
+
+
+def check_ready(ctx, address, card) -> None:
+    """填完之后 Subscribe 要变成能点的。还是灰的 = Stripe 不认表单里的某一项：在这里说清楚是哪项，
+    不要留到下一步去点一个点不动的按钮（那边只会报「click element is not enabled」）"""
+    button = ctx.page.get_by_role("button", name="Subscribe", exact=True)
+    card.locator("#payment-cvcInput").press("Tab")       # 焦点离开最后一个框，Stripe 才校验它
+    waited = 0.0
+    while waited < 8:
+        try:
+            if button.is_enabled():
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        ctx.sleep(0.4, 0.5)
+        waited += 0.45
+    problems = form_problems(ctx, address, card)
+    raise RuntimeError("付款表单填完了，但 Subscribe 还是灰的，没有扣款。"
+                       + (f"Stripe 不认这几项：{'；'.join(problems)}" if problems
+                          else "表单里没有标红的项（可能是卡号 / 地址被 Stripe 判成不完整）")
+                       + "。到流程配置 →「母号付款」核对账单地址和卡")
+
+
 def run(ctx):
     page = ctx.page
     if URL_PART not in page.url:
@@ -400,6 +462,10 @@ def run(ctx):
     if missing:
         raise RuntimeError(f"config/secrets.ini 的 [{SECTION}] 缺：{'、'.join(missing)}")
     conf = dict(conf)
+    postal = clean_postal(conf["country"], conf["postal_code"])
+    if postal != conf["postal_code"].strip():
+        ctx.log(f"邮编「{conf['postal_code']}」里只有 {postal} 是邮编，按 {postal} 填")
+        conf["postal_code"] = postal
     card_id = str(ctx.param("card", "") or "").strip()
     if card_id or card_store.managed():
         # 卡号管理里有卡：只用那里的卡，不再回头用 [team_billing] 里那张（免得关掉的卡又被用上）
@@ -442,5 +508,6 @@ def run(ctx):
     fill_card(ctx, card, conf)
     last4 = re.sub(r"\D", "", conf["card_number"])[-4:]
     ctx.log(f"已填卡（末 4 位 {last4}）")
+    check_ready(ctx, address, card)
     return (f"已刷新、选月付、席位高级 {seats['premium']} 标准 {seats['standard']}（今日应付 {total}）、"
             f"填好姓名、地址和卡（末 4 位 {last4}）；没点 Subscribe")

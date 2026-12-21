@@ -83,7 +83,20 @@ def run(installer: Path) -> None:
             nested = payload / "personal.txt"
             nested.write_bytes(b"unowned file in an owned directory")
             expected[nested] = nested.read_bytes()
-            install()  # Same-version reinstall must preserve added files.
+            # Simulate leftover pre-0.8.10 camoufox 0.5.9 files that previously
+            # shadowed camoufox 0.5.11 after an in-place upgrade.
+            legacy_dist = payload / "camoufox-0.5.9.dist-info" / "METADATA"
+            legacy_dist.parent.mkdir(parents=True, exist_ok=True)
+            legacy_dist.write_bytes(b"Name: camoufox\nVersion: 0.5.9\n")
+            legacy_pkgman = (
+                payload / "camoufox" / "pkgman.py" if (payload / "camoufox").is_dir() else None
+            )
+            if legacy_pkgman is not None:
+                legacy_pkgman.write_bytes(b"# stale camoufox 0.5.9 shadow module\n")
+            install()  # Same-version reinstall must preserve added files and clean legacy shadows.
+            assert not legacy_dist.exists() and not legacy_dist.parent.exists()
+            if legacy_pkgman is not None:
+                assert not legacy_pkgman.exists()
             preserved()
             kernel = ctypes.WinDLL("kernel32", use_last_error=True)
             kernel.CreateFileW.argtypes = [

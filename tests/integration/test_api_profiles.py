@@ -24,11 +24,11 @@ async def test_create_and_get_profile(client):
 
 @pytest.mark.asyncio
 async def test_single_creation_retries_a_duplicate_fpgen_draw(client, monkeypatch):
-    import fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     draws = iter((1920, 1920, 1920, 2560))
 
-    def generate(_conditions):
+    def generate(*_args, **_kw):
         return {
             "browser": "Firefox",
             "os": "Windows",
@@ -36,7 +36,7 @@ async def test_single_creation_retries_a_duplicate_fpgen_draw(client, monkeypatc
             "screen": {"width": next(draws), "height": 1080},
         }
 
-    monkeypatch.setattr(fpgen, "generate", generate)
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", generate)
     first = await client.post("/api/profiles", json={"name": "first"})
     second = await client.post("/api/profiles", json={"name": "second"})
 
@@ -907,11 +907,11 @@ async def test_batch_creation_assigns_one_group_proxy_and_a_unique_fingerprint_p
 
 @pytest.mark.asyncio
 async def test_batch_creation_retries_a_duplicate_fpgen_draw(client, monkeypatch):
-    import fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     draws = iter((1920, 1920, 2560))
 
-    def generate(_conditions):
+    def generate(*_args, **_kw):
         return {
             "browser": "Firefox",
             "os": "Windows",
@@ -919,7 +919,7 @@ async def test_batch_creation_retries_a_duplicate_fpgen_draw(client, monkeypatch
             "screen": {"width": next(draws), "height": 1080},
         }
 
-    monkeypatch.setattr(fpgen, "generate", generate)
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", generate)
     response = await client.post("/api/v1/profiles/batch", json={"names": ["One", "Two"]})
 
     assert response.status_code == 200, response.text

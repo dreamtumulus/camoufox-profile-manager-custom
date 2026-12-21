@@ -300,6 +300,15 @@ class Citywind(Platform):
                 return p.get("id")
         return None
 
+    def _bindable_proxies(self):
+        """平台上现在能绑给新号的出口代理有几条；接口问不到返回 None（不拦上架）"""
+        try:
+            d = self.api("GET", "/admin/outbound-proxies", params={
+                "limit": 1000, "available_for_binding": 1, "inference_backend": "native"}) or {}
+        except PlatformError:
+            return None
+        return len(d.get("proxies") or [])
+
     def _outbound_proxy(self, ctx, proxy_url):
         """上架用的出口代理参数 + 日志说明。
         给了代理（身份代理）：事先不查列表，直接 POST /admin/outbound-proxies/import {"text": 完整 URL}
@@ -309,7 +318,13 @@ class Citywind(Platform):
         gw.arjfr.org:8001-8100 依次把 host 换成 ALT_HOSTS（端口、账号不变）再导入，全不行就失败。
         没给代理：原来的 auto，平台自己挑。"""
         if not proxy_url:
-            return {"outbound_proxy_mode": "auto", "outbound_proxy_id": None}, "出口代理由平台自动挑"
+            # 平台说上架必须有出口代理的（ccgateways 的 onboarding-config：outbound_proxy_required），先看一眼平台上
+            # 还有没有能绑的：一条都没有时 auto 也挑不出来，报错里看不出原因
+            free = self._bindable_proxies()
+            if free == 0:
+                raise PlatformError(f"{self.label}上没有可绑定的出口代理了（流程也没交成员代理）：先到平台的「出口代理」里加代理")
+            return ({"outbound_proxy_mode": "auto", "outbound_proxy_id": None},
+                    "出口代理由平台自动挑" + (f"，平台上可绑定的有 {free} 条" if free else ""))
         variants = _proxy_variants(proxy_url)
         problems = []
         for url in variants:

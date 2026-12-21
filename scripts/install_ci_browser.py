@@ -4,9 +4,9 @@
 CI supplies a read-only GITHUB_TOKEN for release discovery. The normal installer
 verifies readiness and the exact upstream browser pair before acceptance starts.
 
-Upstream's release repository disappeared in November 2026, so a build that
-cannot reach it installs the same pinned build from a mirror that records its
-source release and published digests (see mirror_browser.py).
+Upstream publishes every browser as a GitHub release asset. If release discovery
+fails, the same pinned build can be fetched from the fixed, checksum-verified
+assets recorded in mirror_browser.py.
 """
 
 import sys
@@ -24,7 +24,7 @@ def install_browser() -> str:
         import mirror_browser
 
         print(
-            "Upstream browser releases are unreachable; installing the pinned build from the mirror.",
+            "Upstream release discovery failed; installing the pinned build from fixed assets.",
             file=sys.stderr,
         )
         mirror_browser.seed_browser()

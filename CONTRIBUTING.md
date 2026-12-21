@@ -5,7 +5,7 @@ describes how to set up a development environment and the conventions we follow.
 
 ## Development setup
 
-The backend uses [uv](https://docs.astral.sh/uv/) and targets Python 3.10+.
+The backend uses [uv](https://docs.astral.sh/uv/) and targets Python 3.11+.
 
 ```bash
 # Install dependencies (including dev and the optional Chrome-migration extra)
@@ -13,6 +13,14 @@ uv sync --extra dev --extra chrome-migration
 
 # Download the Camoufox browser binary (needed for browser tests)
 uv run camoufox fetch
+```
+
+The Apify fingerprint generator and its model are bundled with the Python package.
+To update or rebuild that bundle, run:
+
+```bash
+npm ci --prefix fingerprint-suite
+npm run build --prefix fingerprint-suite
 ```
 
 The frontend is a Next.js app in `web/`. It needs Node.js 20.19+ — ESLint 10's
@@ -41,7 +49,7 @@ uv run pytest -m browser           # opt-in: real Camoufox launch
 cd web && npm test && npm run lint && npm run build
 ```
 
-CI runs the same checks on Python 3.10–3.13.
+CI runs the same checks on Python 3.11–3.13.
 
 Own SQLite handles explicitly: `with closing(sqlite3.connect(path)) as db, db:`
 keeps commit/rollback and closes the connection on every exit. A connection's

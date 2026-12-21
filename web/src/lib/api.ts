@@ -691,6 +691,10 @@ export interface SystemConfig {
   automation_enabled?: boolean
   /** CPM_AUTOMATION_ENABLED decides it; the screen shows the switch without offering it. */
   automation_locked?: boolean
+  /** Whether the shared Authentik password is saved; the password itself is never returned. */
+  rpa_authentik_password_saved?: boolean
+  /** off / basic / realistic: how human-like the automation moves and types. */
+  human_level?: string
 }
 
 export interface BrowserReadiness {
@@ -733,20 +737,6 @@ export interface UpdateRecovery {
   installed_version?: string
 }
 
-export interface BackupInfo {
-  id: string
-  profile_id: string
-  profile_name: string
-  created_at: string
-  reason: string
-  size_bytes: number
-}
-
-export interface BackupResult {
-  backups: BackupInfo[]
-  skipped: { profile_id: string; reason: string }[]
-}
-
 export const recoveryAPI = {
   async trash(): Promise<(Profile & { deleted_at: string })[]> {
     const body = await request<{ data: { profiles: (Profile & { deleted_at: string })[] } }>(`${API_PREFIX}/trash/profiles`)
@@ -758,21 +748,6 @@ export const recoveryAPI = {
   },
   permanentlyDelete(id: string): Promise<unknown> {
     return request(`${API_PREFIX}/trash/profiles/${id}?confirm=true`, { method: 'DELETE' })
-  },
-  async backups(): Promise<BackupInfo[]> {
-    const body = await request<{ data: { backups: BackupInfo[] } }>(`${API_PREFIX}/system/backups`)
-    return body.data.backups
-  },
-  async createBackup(): Promise<BackupResult> {
-    const body = await request<{ data: BackupResult }>(`${API_PREFIX}/system/backups`, { method: 'POST', body: JSON.stringify({ reason: 'manual' }) })
-    return body.data
-  },
-  async restoreBackup(id: string): Promise<Profile> {
-    const body = await request<{ data: Profile }>(`${API_PREFIX}/system/backups/${id}/restore`, { method: 'POST', body: JSON.stringify({}) })
-    return body.data
-  },
-  deleteBackup(id: string): Promise<unknown> {
-    return request(`${API_PREFIX}/system/backups/${encodeURIComponent(id)}?confirm=true`, { method: 'DELETE' })
   },
 }
 
@@ -838,8 +813,8 @@ export const systemAPI = {
     const body = await request<{ data: AppUpdate }>(`${API_PREFIX}/system/updates${preview ? '?channel=preview' : ''}`)
     return body.data
   },
-  async prepareUpdate(preview = false): Promise<{ release_url: string; backup_count: number; message: string }> {
-    const body = await request<{ data: { release_url: string; backup_count: number; message: string } }>(`${API_PREFIX}/system/updates/prepare${preview ? '?channel=preview' : ''}`, { method: 'POST' })
+  async prepareUpdate(preview = false): Promise<{ release_url: string; message: string }> {
+    const body = await request<{ data: { release_url: string; message: string } }>(`${API_PREFIX}/system/updates/prepare${preview ? '?channel=preview' : ''}`, { method: 'POST' })
     return body.data
   },
   downloadVerifiedUpdate(preview = false): Promise<UpdateRecovery> {
@@ -867,6 +842,15 @@ export const systemAPI = {
     const body = await request<{ data: { enabled: boolean; locked: boolean } }>(`${API_PREFIX}/system/automation`, { method: 'PUT', body: JSON.stringify({ enabled }) })
     return body.data
   },
+  async setHumanLevel(level: 'off' | 'basic' | 'realistic'): Promise<{ level: string }> {
+    const body = await request<{ data: { level: string } }>(`${API_PREFIX}/system/human-level`, { method: 'PUT', body: JSON.stringify({ level }) })
+    return body.data
+  },
+
+  async setRpaAuthentikPassword(password: string): Promise<{ saved: boolean }> {
+    const body = await request<{ data: { saved: boolean } }>(`${API_PREFIX}/system/rpa-authentik-password`, { method: 'PUT', body: JSON.stringify({ password }) })
+    return body.data
+  },
 }
 
 // --- Display helpers ---------------------------------------------------------
@@ -883,6 +867,13 @@ export function formatProxyString(proxy?: ProxyConfig | null): string {
   return `${scheme}${proxy.server}`
 }
 
+/** The colour alone, for counting many checks without wording each one. */
+export function proxyCheckTone(check: ProxyCheckRecord): 'ok' | 'warn' | 'danger' {
+  const notes = check.findings.filter((finding) => finding.level !== 'info')
+  const worst = notes.find((finding) => finding.level === 'error') ?? notes[0]
+  return !check.reachable || worst?.level === 'error' ? 'danger' : worst ? 'warn' : 'ok'
+}
+
 /** How a checked proxy reads: what colour it is, and why.
  *
  * Derived rather than stored, so a row written by an older version cannot
@@ -897,8 +888,6 @@ export function readProxyCheck(check: ProxyCheckRecord, locale: Locale = 'en'): 
   detail: string
 } {
   const t: Translator = (message, values) => translate(locale, message, values)
-  const notes = check.findings.filter((finding) => finding.level !== 'info')
-  const worst = notes.find((finding) => finding.level === 'error') ?? notes[0]
   // Repeats what the row shows on purpose: the line truncates, and an IPv6 exit
   // address is long enough to be cut off mid-address, taking the country and the
   // latency with it. The tooltip is the only place left to read them.
@@ -912,7 +901,7 @@ export function readProxyCheck(check: ProxyCheckRecord, locale: Locale = 'en'): 
     t('Checked {time}', { time: formatLastUsed(check.checked_at, locale).toLowerCase() }),
   ].filter(Boolean)
 
-  const tone = !check.reachable || worst?.level === 'error' ? 'danger' : worst ? 'warn' : 'ok'
+  const tone = proxyCheckTone(check)
 
   return {
     tone,

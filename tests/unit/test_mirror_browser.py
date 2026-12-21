@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import maxminddb
 import pytest
-from camoufox import geolocation
+from camoucore import geolocation
 
 from camoufox_pm.core import browser_install
 from tests.support.geoip import (
@@ -80,7 +80,7 @@ def test_the_mirrored_source_is_the_published_one_with_the_flat_layout():
     config = geolocation._get_geoip_config_by_name(mirror.GEOIP_SOURCE_NAME)
     assert config["paths"] == FLAT_PATHS
     assert sorted(config["urls"]) == ["ipv4", "ipv6"]
-    # The library's default went away with its repository; the build must not rely on it.
+    # The build deliberately selects the alternate source with the flat layout.
     assert geolocation._get_geoip_config_by_name(None)["name"] != mirror.GEOIP_SOURCE_NAME
 
 

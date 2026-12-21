@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · 账号库（第一版）</title>
+<style>
+:root{--bg:#101113;--panel:#17191c;--raised:#22252a;--line:#30343a;--text:#edf0f4;--muted:#a1aab7;--faint:#6f7782;--orange:#ff8652;--action:#ff773c;--action-text:#211109;--green:#86d7ae;--warn:#edbd70;--red:#ff9297;--proto-bg:#1d1a10;--proto-line:#4a3d14;--proto-text:#e2c26a;color-scheme:dark}
+:root[data-theme=light]{--bg:#f6f7f8;--panel:#fff;--raised:#eef0f3;--line:#dfe3e8;--text:#242830;--muted:#626b77;--faint:#8a929c;--orange:#b94712;--action:#d9581f;--action-text:#fff;--green:#16714a;--warn:#885b12;--red:#b62e37;--proto-bg:#fbf3d9;--proto-line:#e3cf8b;--proto-text:#6b5410;color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+h1,h2,h3,p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:is(button,input,select,textarea):focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+
+/* 原型说明：黄色的都不属于产品界面 */
+.proto{position:relative;z-index:20;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:8px 16px;background:var(--proto-bg);border-bottom:1px solid var(--proto-line);color:var(--proto-text);font-size:12px}
+.proto b{font-weight:600}
+.proto label{display:inline-flex;align-items:center;gap:6px}
+.proto select{background:transparent;border:1px solid var(--proto-line);border-radius:5px;padding:3px 6px;font-size:12px;color:inherit}
+.proto select option{color:#222}
+.proto button{background:transparent;border:1px solid var(--proto-line);border-radius:5px;padding:3px 9px;font-size:12px;color:inherit}
+.proto .grow{flex:1 1 auto}
+
+.app{display:grid;grid-template-columns:186px minmax(0,1fr);min-height:calc(100vh - 41px)}
+aside{padding:18px 9px;background:var(--panel);border-right:1px solid var(--line)}
+.brand{padding:0 9px 20px;font-size:12px;font-weight:500}
+.nav{padding:9px;font-size:13px;color:var(--muted);border-radius:6px;margin:2px 0;white-space:nowrap}
+.nav.active{background:var(--raised);color:var(--text);box-shadow:inset 2px 0 var(--orange)}
+main{min-width:0}
+
+.btn{border:1px solid var(--line);border-radius:5px;background:var(--raised);color:var(--text);padding:5px 12px;font-size:12px;min-height:30px;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.btn.ghost{background:transparent}
+.btn.primary{background:var(--action);border-color:var(--action);color:var(--action-text);font-weight:500}
+.field{width:100%;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:5px 8px;font-size:12px;min-height:30px}
+textarea.field{min-height:150px;resize:vertical;padding:9px 10px;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace}
+.field::placeholder{color:var(--faint)}
+
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--line)}
+.bar h1{font-size:14px;font-weight:600}
+.bar .grow{flex:1}
+.crumb{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
+.crumb button{border:0;background:transparent;padding:0;color:var(--muted);font:inherit;font-weight:500}
+.crumb span{color:var(--faint);font-weight:400}
+
+table{border-collapse:collapse;width:100%;font-size:12px}
+th{text-align:left;color:var(--faint);font-weight:500;font-size:11px;letter-spacing:.05em;padding:8px 16px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 16px 9px 0;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent);vertical-align:top}
+th:first-child,td:first-child{padding-left:20px}
+.sub{font-size:11px;color:var(--faint);margin-top:2px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;flex:none}
+.dot.ok{background:var(--green)}.dot.bad{background:var(--red)}.dot.idle{background:var(--faint)}
+.dot.pulse{background:var(--orange);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.check{display:flex;align-items:center;gap:6px;font-size:11px}
+tr.fresh td:first-child{box-shadow:inset 2px 0 var(--orange)}
+tr.fresh{background:color-mix(in srgb,var(--orange) 7%,transparent)}
+.empty td{padding:40px 0;text-align:center;color:var(--faint)}
+.sec-row{cursor:pointer}
+.sec-row td{padding:7px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.sec-row:hover td{background:var(--raised)}
+.sec-line{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.sec-toggle{display:inline-flex;align-items:center;gap:8px;border:0;background:transparent;padding:0;font-weight:600;font-size:13px}
+.chev{display:inline-block;width:10px;color:var(--faint);font-size:15px;line-height:1;transition:transform .15s}
+.chev.open{transform:rotate(90deg)}
+.sec-time{margin-left:auto;font-size:12px;color:var(--faint)}
+.acc td:nth-child(2){padding-left:18px}
+th.ck,td.ck{padding-left:20px;padding-right:0}
+.ck input{width:14px;height:14px;margin:2px 0 0;accent-color:var(--action);cursor:pointer}
+.ck input:disabled{cursor:default;opacity:.35}
+.sec-row td.ck{padding:7px 0 7px 20px}
+.sec-row td.ck + td{padding-left:0}
+.ops{text-align:right;padding-right:20px!important}
+.btn.sm{min-height:26px;padding:3px 10px}
+.btn.danger{background:transparent;border-color:color-mix(in srgb,var(--red) 55%,var(--line));color:var(--red)}
+.btn.danger:not(:disabled):hover{background:color-mix(in srgb,var(--red) 12%,transparent)}
+.acc .btn.ghost.sm{color:var(--muted)}
+.acc .btn.ghost.sm:not(:disabled):hover{color:var(--red);border-color:color-mix(in srgb,var(--red) 55%,var(--line))}
+.check.busy{margin-top:3px;color:var(--orange);font-family:inherit}
+.mask{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:20px;background:color-mix(in srgb,#000 55%,transparent)}
+.dialog{width:min(380px,100%);padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 24px 60px rgb(0 0 0 / .45)}
+.dialog h3{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.dialog p{margin-top:8px;font-size:12px}
+.c-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.bad-text{color:var(--red)}
+
+/* 添加页 */
+.form{padding:18px 20px 30px}
+.sec{margin-top:18px}
+.sec:first-child{margin-top:0}
+.sec-head{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}
+.sec-head label{font-size:12px;color:var(--muted)}
+.sec-head .count{margin-left:auto;font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+.count.bad{color:var(--red)}
+.opts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px 12px}
+.opts label{display:block;font-size:12px;color:var(--muted)}
+.opts .field{margin-top:5px}
+.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.actions .grow{flex:1}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border:1px solid var(--line);border-radius:10px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.chip b{color:var(--text);font-weight:500}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
+.card + .card{margin-top:12px}
+.card table th:first-child,.card table td:first-child{padding-left:14px;width:40px;color:var(--faint)}
+.card td{overflow-wrap:anywhere}
+.card tr:last-child td{border-bottom:0}
+.card tr.no td:not(:last-child){opacity:.5}
+.locked .field{opacity:.6;pointer-events:none}
+
+@media(max-width:760px){.app{display:block}aside{display:none}.opts{grid-template-columns:1fr 1fr}.hide-sm{display:none}}
+</style>
+</head>
+<body>
+<div class="proto">
+  <span><b>交互原型 · 账号库 · 第一版</b> · 本地模拟。黄色条不属于产品界面。</span>
+  <button type="button" id="s-normal">填入示例</button>
+  <button type="button" id="s-dead">填入示例（代理全不通）</button>
+  <button type="button" id="s-empty">填入示例（已有分组，代理留空）</button>
+  <button type="button" id="s-empty-bad">填入示例（留空，一个旧代理不通）</button>
+  <span class="grow"></span>
+  <label>菜单
+    <select id="d-menu"><option value="new">只留新功能</option><option value="old">保留原有菜单</option></select></label>
+  <button type="button" id="theme">浅色主题</button>
+  <button type="button" id="reset">重新演示</button>
+</div>
+
+<div class="app">
+  <aside aria-label="应用导航" id="nav"></aside>
+  <main>
+    <!-- 列表 -->
+    <section id="v-list">
+      <div class="bar">
+        <h1>账号库</h1>
+        <select id="g-filter" class="field" style="width:170px" aria-label="按分组筛选"></select>
+        <span class="grow"></span>
+        <button type="button" class="btn danger" id="del-selected" hidden></button>
+        <span id="fold-all"><button type="button" class="btn ghost" id="expand-all">全部展开</button> <button type="button" class="btn ghost" id="collapse-all">全部折叠</button></span>
+        <button type="button" class="btn primary" id="open-add">添加</button>
+      </div>
+      <table aria-label="账号列表" style="table-layout:fixed">
+        <colgroup><col style="width:48px"><col style="width:28%"><col style="width:31%"><col style="width:23%"><col style="width:13%"><col style="width:84px"></colgroup>
+        <thead><tr><th class="ck"><input type="checkbox" id="ck-all" aria-label="全选"></th><th>邮箱</th><th>代理</th><th>指纹</th><th>添加时间</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+
+    <!-- 添加 -->
+    <section id="v-add" hidden>
+      <div class="bar"><div class="crumb"><button type="button" id="back-list">账号库</button><span>/</span>添加</div></div>
+      <div class="form">
+        <div id="inputs">
+          <div class="sec">
+            <div class="sec-head"><label for="f-group">分组</label></div>
+            <input id="f-group" class="field" list="groups" autocomplete="off" spellcheck="false">
+            <datalist id="groups"></datalist>
+          </div>
+          <div class="sec">
+            <div class="sec-head"><label for="f-emails">邮箱</label><span class="count" id="c-emails">0 / 100</span></div>
+            <textarea id="f-emails" class="field" spellcheck="false" placeholder="alice@example.com&#10;bob@example.com"></textarea>
+          </div>
+          <div class="sec">
+            <div class="sec-head"><label for="f-proxies">代理</label><span class="count" id="c-proxies">0 / 100</span></div>
+            <textarea id="f-proxies" class="field" spellcheck="false" placeholder="socks5://user:pass@1.2.3.4:1080&#10;http://user:pass@5.6.7.8:8000"></textarea>
+          </div>
+          <div class="sec opts">
+            <label>系统<select id="o-os" class="field"><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select></label>
+            <label>指纹来源<select id="o-src" class="field"><option value="fpgen">fpgen 自动生成</option><option value="preset">真实设备预设</option></select></label>
+            <label>语言<input id="o-lang" class="field" value="en-US, en" spellcheck="false"></label>
+            <label>时区<input id="o-tz" class="field" placeholder="跟随代理" spellcheck="false"></label>
+            <label>WebRTC<select id="o-rtc" class="field"><option>替换</option><option>禁用</option><option>真实</option><option>转发</option></select></label>
+          </div>
+        </div>
+
+        <div id="preview" class="sec" hidden>
+          <div class="chips" id="p-sum"></div>
+          <div class="card">
+            <table aria-label="代理检测">
+              <thead><tr><th>#</th><th>代理</th><th>检测</th><th>分到</th></tr></thead>
+              <tbody id="p-proxies"></tbody>
+            </table>
+          </div>
+          <div class="card">
+            <table aria-label="邮箱分配">
+              <thead><tr><th>#</th><th>邮箱</th><th>代理</th><th>结果</th></tr></thead>
+              <tbody id="p-emails"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="actions">
+          <span class="grow"></span>
+          <span id="a-edit"><button type="button" class="btn ghost" data-cancel>取消</button> <button type="button" class="btn primary" id="go-check" disabled>检测代理</button></span>
+          <span id="a-check" hidden><button type="button" class="btn ghost" id="go-back">返回修改</button> <button type="button" class="btn primary" id="go-add" disabled>添加</button></span>
+          <span id="a-done" hidden><button type="button" class="btn primary" id="go-done">完成</button></span>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="mask" id="confirm" hidden>
+  <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="c-title" aria-describedby="c-body">
+    <h3 id="c-title"></h3>
+    <p id="c-body" class="muted">浏览器数据一起删除，不能恢复。</p>
+    <div class="c-actions"><button type="button" class="btn ghost" id="c-cancel">取消</button><button type="button" class="btn danger" id="c-ok">删除</button></div>
+  </div>
+</div>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s)
+const MAX = 100
+const ROUNDS = 3
+// 示例里第一轮不通、重试就通的代理
+const FLAKY = new Set(['38.44.90.52'])
+const COUNTRIES = ['US', 'US', 'JP', 'SG', 'DE']
+const SEED = [
+  { email: 'mia.jones@outlook.com', group: '美国01', proxy: 'socks5://u1:pw1@45.61.12.8:1080', pIndex: 1, check: { ok: true, ip: '45.61.12.8', country: 'US', ms: 162 }, os: 'Windows', fp: 'fpgen', added: '2 天前' },
+  { email: 'leo.park@gmail.com', group: '美国01', proxy: 'http://u2:pw2@38.44.90.17:8000', pIndex: 2, check: { ok: true, ip: '38.44.90.17', country: 'US', ms: 410 }, os: 'Windows', fp: 'fpgen', added: '2 天前' },
+  { email: 'zoe.h@outlook.com', group: '美国01', proxy: 'socks5://u1:pw1@45.61.12.8:1080', pIndex: 1, check: { ok: true, ip: '45.61.12.8', country: 'US', ms: 162 }, os: 'Windows', fp: 'fpgen', added: '2 天前' },
+  { email: 'yui.tanaka@gmail.com', group: '日本01', proxy: 'socks5://u3:pw3@103.5.140.2:1080', pIndex: 1, check: { ok: true, ip: '103.5.140.2', country: 'JP', ms: 88 }, os: 'macOS', fp: '真实设备预设 · M14-0091', added: '5 天前', busy: true },
+  { email: 'mia.jones@outlook.com', group: '日本01', proxy: 'socks5://u3:pw3@103.5.140.2:1080', pIndex: 1, check: { ok: true, ip: '103.5.140.2', country: 'JP', ms: 88 }, os: 'macOS', fp: '真实设备预设 · M14-0102', added: '5 天前' },
+]
+const SAMPLE = {
+  group: '美国01',
+  emails: ['emma.w@outlook.com', 'noah.k@gmail.com', 'ava.lee@gmail.com', 'mia.jones@outlook.com', 'liam.c@outlook.com', 'emma.w@outlook.com', 'olivia.r@gmail', 'sophia.t@gmail.com'].join('\n'),
+  proxies: ['socks5://u81:pw81@45.61.12.31:1080', 'http://u82:pw82@10.0.3.9:8000', '38.44.90.52:8000', 'ftp://45.61.12.42:21'].join('\n'),
+}
+const DEAD = { ...SAMPLE, group: '美国02', proxies: ['socks5://u81:pw81@10.0.3.1:1080', 'http://u82:pw82@10.0.3.9:8000'].join('\n') }
+// 已有分组，代理留空：用分组原有的代理接着轮流
+const EMPTY = { group: '美国01', emails: ['ethan.b@outlook.com', 'chloe.m@gmail.com', 'lucas.w@gmail.com', 'zoe.h@outlook.com', 'harper.d@outlook.com'].join('\n'), proxies: '' }
+// 留空，分组原有的第 2 个代理这次不通
+const EMPTY_BAD = { ...EMPTY, fail: '38.44.90.17' }
+const DEFAULTS = { os: 'windows', src: 'fpgen', lang: 'en-US, en', tz: '', rtc: '替换' }
+// 每个分组上次添加时选的选项
+const SEED_OPTS = { 美国01: DEFAULTS, 日本01: { os: 'macos', src: 'preset', lang: 'ja-JP, ja', tz: '', rtc: '禁用' } }
+const OPT_IDS = { os: 'o-os', src: 'o-src', lang: 'o-lang', tz: 'o-tz', rtc: 'o-rtc' }
+const PH = $('#f-proxies').placeholder
+const NAV_NEW = ['账号库', 'RPA 上号', '设置']
+const NAV_OLD = ['账号库', '浏览器配置', 'RPA 上号', '代理库', '模板', '分组', '设置']
+
+let accounts, view, stage, proxies, emails, timers = [], expanded = new Set(), selected = new Set(), pending = []
+let seq = 0, optsFrom = null, startAt = 0, base = 0, ownIndex = new Map(), failHost = null
+const hide = url => url.replace(/\/\/[^@]*@/, '//')
+const masked = url => url.replace(/\/\/([^:@]+):[^@]+@/, '//$1:••••@')
+const lines = id => $('#' + id).value.split('\n').map(s => s.trim()).filter(Boolean)
+const groupsOf = () => [...new Set(accounts.map(a => a.group))]
+function hash(s) { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h }
+// 只有一张表：分组的代理就是分组里账号用着的代理，按加入的先后排
+function groupProxies(group) {
+  const seen = new Map()
+  accounts.filter(a => a.group === group).forEach(a => { if (!seen.has(a.proxy)) seen.set(a.proxy, { url: a.proxy, pIndex: a.pIndex, check: a.check }) })
+  return [...seen.values()].sort((x, y) => x.pIndex - y.pIndex)
+}
+// 分组里最后添加的那个账号：接着轮流和带出选项都看它
+const lastOf = group => accounts.filter(a => a.group === group).sort((x, y) => y.seq - x.seq)[0]
+const readOpts = () => Object.fromEntries(Object.entries(OPT_IDS).map(([k, id]) => [k, $('#' + id).value]))
+const setOpts = o => Object.entries(OPT_IDS).forEach(([k, id]) => $('#' + id).value = o[k])
+
+// 选了已有分组：选项带出上次的（还能改），代理可以留空
+function syncGroup() {
+  const group = $('#f-group').value.trim()
+  const last = lastOf(group)
+  if (last) { setOpts(last.opts); optsFrom = group }
+  else if (optsFrom) { setOpts(DEFAULTS); optsFrom = null }
+  const own = groupProxies(group).length
+  $('#f-proxies').placeholder = own ? `留空用分组原有的 ${own} 个代理` : PH
+}
+
+function renderNav() {
+  const items = $('#d-menu').value === 'old' ? NAV_OLD : NAV_NEW
+  $('#nav').innerHTML = '<div class="brand">赵露思 上号系统</div>' + items.map(n => `<div class="nav${n === '账号库' ? ' active' : ''}"${n === '账号库' ? ' aria-current="page"' : ''}>${n}</div>`).join('')
+}
+
+function renderFilter(value) {
+  const counts = {}
+  accounts.forEach(a => counts[a.group] = (counts[a.group] ?? 0) + 1)
+  $('#g-filter').innerHTML = `<option value="">全部分组 · ${accounts.length}</option>` + groupsOf().map(g => `<option value="${g}">${g} · ${counts[g]}</option>`).join('')
+  $('#g-filter').value = value ?? ''
+  $('#groups').innerHTML = groupsOf().map(g => `<option value="${g}">`).join('')
+}
+
+// 按分组折叠：默认全部折叠，只有一个分组时自己展开（和浏览器配置页的分组视图一样）
+function renderList() {
+  const f = $('#g-filter').value
+  const sections = groupsOf().filter(g => !f || g === f).map(g => ({ g, rows: accounts.filter(a => a.group === g) }))
+  const single = sections.length === 1
+  $('#fold-all').hidden = single || !sections.length
+  $('#rows').innerHTML = sections.length ? sections.map(({ g, rows }) => {
+    const open = single || expanded.has(g)
+    const bad = rows.filter(a => !a.check.ok).length
+    const free = rows.filter(a => !a.busy)
+    const picked = free.filter(a => selected.has(a.id)).length
+    return `
+    <tr class="sec-row" data-group="${g}">
+      <td class="ck"><input type="checkbox" data-ck-group="${g}" aria-label="选择 ${g} 全部账号" ${!free.length ? 'disabled' : ''} ${picked && picked === free.length ? 'checked' : ''} data-mixed="${picked > 0 && picked < free.length}"></td>
+      <td colspan="5">
+        <div class="sec-line">
+          <button type="button" class="sec-toggle" aria-expanded="${open}" data-toggle="${g}"><span class="chev${open ? ' open' : ''}" aria-hidden="true">›</span>${g}</button>
+          <span class="chip">${rows.length} 个</span>
+          ${bad ? `<span class="check bad-text"><span class="dot bad"></span>代理不通 ${bad}</span>` : ''}
+          <span class="sec-time">最近添加 ${rows[0].added}</span>
+        </div>
+      </td>
+    </tr>` + (open ? rows.map(row).join('') : '')
+  }).join('') : '<tr class="empty"><td colspan="6">—</td></tr>'
+  // 整行都能点，和浏览器配置页一样
+  document.querySelectorAll('.sec-row').forEach(r => r.onclick = () => {
+    if (single) return
+    const g = r.dataset.group
+    expanded.has(g) ? expanded.delete(g) : expanded.add(g)
+    renderList()
+  })
+  document.querySelectorAll('.ck input').forEach(c => {
+    c.onclick = e => e.stopPropagation()
+    if (c.dataset.mixed === 'true') c.indeterminate = true
+  })
+  document.querySelectorAll('[data-ck-group]').forEach(c => c.onchange = () => {
+    accounts.filter(a => a.group === c.dataset.ckGroup && !a.busy).forEach(a => c.checked ? selected.add(a.id) : selected.delete(a.id))
+    renderList()
+  })
+  document.querySelectorAll('[data-ck]').forEach(c => c.onchange = () => {
+    c.checked ? selected.add(c.dataset.ck) : selected.delete(c.dataset.ck)
+    renderList()
+  })
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => ask([b.dataset.del]))
+  // 顶部全选：只管当前看得到的分组，正在上号的不选
+  const visible = accounts.filter(a => (!f || a.group === f) && !a.busy)
+  const n = visible.filter(a => selected.has(a.id)).length
+  $('#ck-all').checked = n > 0 && n === visible.length
+  $('#ck-all').indeterminate = n > 0 && n < visible.length
+  $('#ck-all').disabled = !visible.length
+  $('#del-selected').hidden = !selected.size
+  $('#del-selected').textContent = `删除 ${selected.size} 个`
+}
+
+function ask(ids) {
+  pending = ids
+  const one = ids.length === 1 && accounts.find(a => a.id === ids[0])
+  $('#c-title').textContent = one ? `删除 ${one.email}？` : `删除 ${ids.length} 个账号？`
+  $('#confirm').hidden = false
+  $('#c-cancel').focus()
+}
+
+function remove() {
+  const gone = new Set(pending)
+  accounts = accounts.filter(a => !gone.has(a.id))
+  gone.forEach(id => selected.delete(id))
+  pending = []
+  $('#confirm').hidden = true
+  const f = $('#g-filter').value
+  renderFilter(groupsOf().includes(f) ? f : '')
+  renderList()
+}
+
+function row(a) {
+  return `
+    <tr class="acc${a.fresh ? ' fresh' : ''}" data-id="${a.id}">
+      <td class="ck"><input type="checkbox" data-ck="${a.id}" aria-label="选择 ${a.email}" ${a.busy ? 'disabled title="上号中"' : ''} ${selected.has(a.id) ? 'checked' : ''}></td>
+      <td class="mono">${a.email}${a.busy ? '<div class="check busy"><span class="dot pulse"></span>上号中</div>' : ''}</td>
+      <td><div class="mono faint">${hide(a.proxy)}</div>
+        <div class="check faint mono" style="margin-top:2px" title="代理 ${groupProxies(a.group).findIndex(p => p.url === a.proxy) + 1}"><span class="dot ${a.check.ok ? 'ok' : 'bad'}"></span>${a.check.ok ? `${a.check.ip} · ${a.check.country} · ${a.check.ms} ms` : `<span class="bad-text">${a.check.why ?? '代理不通'}</span>`}</div></td>
+      <td class="muted" title="${a.detail ?? ''}">${a.os}<div class="sub mono">${a.fp}</div></td>
+      <td class="muted">${a.added}</td>
+      <td class="ops"><button type="button" class="btn ghost sm" data-del="${a.id}" ${a.busy ? 'disabled title="上号中"' : ''}>删除</button></td>
+    </tr>`
+}
+
+function show(next) {
+  view = next
+  $('#v-list').hidden = next !== 'list'
+  $('#v-add').hidden = next !== 'add'
+}
+
+function setStage(next) {
+  stage = next
+  $('#inputs').classList.toggle('locked', next !== 'edit')
+  $('#preview').hidden = next === 'edit'
+  $('#a-edit').hidden = next !== 'edit'
+  $('#a-check').hidden = next !== 'check'
+  $('#a-done').hidden = next !== 'done'
+}
+
+function count() {
+  const e = lines('f-emails').length, p = lines('f-proxies').length
+  $('#c-emails').textContent = `${e} / ${MAX}`; $('#c-emails').classList.toggle('bad', e > MAX)
+  $('#c-proxies').textContent = `${p} / ${MAX}`; $('#c-proxies').classList.toggle('bad', p > MAX)
+  const group = $('#f-group').value.trim()
+  // 新分组必须有代理；已有分组可以留空
+  $('#go-check').disabled = !group || !e || (!p && !groupProxies(group).length) || e > MAX || p > MAX
+}
+
+function parseProxy(s) {
+  let m = s.match(/^(https?|socks4|socks5):\/\/(?:([^:@\s]+):([^@\s]+)@)?([a-z0-9.-]+):(\d{1,5})$/i)
+  if (m) return { url: s, host: m[4] }
+  m = s.match(/^([0-9a-z.-]+):(\d{1,5})$/i)
+  if (m) return { url: 'http://' + s, host: m[1] }
+  return null
+}
+
+function startCheck() {
+  const group = $('#f-group').value.trim()
+  const own = groupProxies(group), last = lastOf(group), pasted = lines('f-proxies')
+  const seen = new Map()
+  // 粘贴了代理：只用这次粘贴的，从第一个开始。
+  // 留空：用分组全部代理，都重新检测，从上次分到的下一个接着轮流。
+  proxies = pasted.length ? pasted.map((raw, i) => {
+    const p = { n: i + 1, raw, parsed: parseProxy(raw), state: 'checking', got: 0 }
+    if (!p.parsed) { p.state = 'bad'; p.why = '格式不对' }
+    else if (seen.has(p.parsed.url)) { p.state = 'bad'; p.why = `与第 ${seen.get(p.parsed.url)} 个重复` }
+    else seen.set(p.parsed.url, p.n)
+    return p
+  }) : own.map((o, i) => ({ n: i + 1, raw: o.url, parsed: parseProxy(o.url), known: o.check, pIndex: o.pIndex, state: 'checking', got: 0 }))
+  startAt = pasted.length || !last ? 0 : own.findIndex(o => o.url === last.proxy) + 1
+  base = own.length ? own[own.length - 1].pIndex : 0
+  ownIndex = new Map(own.map(o => [o.url, o.pIndex]))
+  const inGroup = new Set(accounts.filter(a => a.group === group).map(a => a.email.toLowerCase()))
+  const firstAt = new Map()
+  emails = lines('f-emails').map((raw, i) => {
+    const e = { n: i + 1, email: raw, state: 'ok' }
+    const key = raw.toLowerCase()
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(raw)) { e.state = 'bad'; e.why = '邮箱格式不对' }
+    else if (inGroup.has(key)) { e.state = 'bad'; e.why = '本分组已有' }
+    else if (firstAt.has(key)) { e.state = 'bad'; e.why = `与第 ${firstAt.get(key)} 行重复` }
+    else firstAt.set(key, e.n)
+    return e
+  })
+  setStage('check'); renderPreview()
+  proxies.filter(p => p.state === 'checking').forEach((p, i) => { p.round = 1; checkOne(group, p, 600 + i * 500) })
+}
+
+// 不通的再检测，一共 3 轮，两轮之间等 5 秒（原型里缩短成 1.2 秒）。任何一轮通过就算通过。
+function checkOne(group, p, delay) {
+  timers.push(setTimeout(() => {
+    const h = hash(p.raw)
+    const down = p.parsed.host.startsWith('10.') || p.parsed.host === failHost || (!p.known && FLAKY.has(p.parsed.host) && p.round === 1)
+    if (down && p.round < ROUNDS) { p.round++; renderPreview(); return checkOne(group, p, 1200) }
+    if (down) { p.state = 'bad'; p.why = '连接超时' }
+    else if (p.known) { p.state = 'ok'; p.ip = p.known.ip; p.country = p.known.country; p.ms = p.known.ms }
+    else { p.state = 'ok'; p.ip = p.parsed.host; p.country = COUNTRIES[h % COUNTRIES.length]; p.ms = 80 + h % 360 }
+    refreshRows(group, p)
+    if (!proxies.some(x => x.state === 'checking')) assign()
+    renderPreview()
+  }, delay))
+}
+
+// 检测完就把结果写回分组里用着这个代理的旧账号，不等点「添加」
+function refreshRows(group, p) {
+  accounts.filter(a => a.group === group && a.proxy === p.parsed.url).forEach(a => {
+    a.check = p.state === 'ok' ? { ok: true, ip: p.ip, country: p.country, ms: p.ms } : { ...a.check, ok: false, why: p.why }
+  })
+}
+
+function assign() {
+  const pool = [...proxies.slice(startAt), ...proxies.slice(0, startAt)].filter(p => p.state === 'ok')
+  // 新代理排在分组原有代理后面；分组里已经有的还是原来那个
+  let next = base
+  proxies.filter(p => p.state === 'ok' && !p.pIndex).forEach(p => p.pIndex = ownIndex.get(p.parsed.url) ?? ++next)
+  let k = 0
+  emails.filter(e => e.state === 'ok').forEach(e => {
+    if (!pool.length) { e.state = 'bad'; e.why = '没有可用代理'; return }
+    e.proxy = pool[k++ % pool.length]; e.proxy.got++
+  })
+}
+
+function proxyResult(p) {
+  if (p.state === 'checking') return `<span class="check faint"><span class="dot pulse"></span>${p.round > 1 ? `重试 ${p.round}/${ROUNDS}` : '检测中'}</span>`
+  if (p.state === 'ok') return `<span class="check mono"><span class="dot ok"></span>${p.ip} · ${p.country} · ${p.ms} ms</span>`
+  return `<span class="check"><span class="dot bad"></span><span class="bad-text">${p.why}</span></span>`
+}
+function emailResult(e) {
+  if (e.state === 'adding') return '<span class="check faint"><span class="dot pulse"></span>生成指纹</span>'
+  if (e.state === 'added') return '<span class="check"><span class="dot ok"></span>已添加</span>'
+  if (e.state === 'bad') return `<span class="check"><span class="dot bad"></span><span class="bad-text">${e.why}</span></span>`
+  return checking() ? '<span class="faint">—</span>' : '<span class="check"><span class="dot idle"></span>将添加</span>'
+}
+const checking = () => proxies.some(p => p.state === 'checking')
+
+function renderPreview() {
+  const busy = checking()
+  $('#p-proxies').innerHTML = proxies.map(p => `
+    <tr data-proxy="${p.n}" class="${p.state === 'bad' ? 'no' : ''}">
+      <td>${p.n}</td>
+      <td class="mono faint">${p.parsed ? masked(p.parsed.url) : masked(p.raw)}</td>
+      <td>${proxyResult(p)}</td>
+      <td class="faint" style="font-variant-numeric:tabular-nums">${busy || p.state !== 'ok' ? '—' : p.got}</td>
+    </tr>`).join('')
+  $('#p-emails').innerHTML = emails.map(e => `
+    <tr data-email="${e.n}" class="${e.state === 'bad' ? 'no' : ''}">
+      <td>${e.n}</td>
+      <td class="mono">${e.email}</td>
+      <td class="mono faint">${e.proxy && e.state !== 'bad' ? `<span class="muted">#${e.proxy.n}</span> ${hide(e.proxy.parsed.url)}` : '—'}</td>
+      <td>${emailResult(e)}</td>
+    </tr>`).join('')
+  const good = emails.filter(e => ['ok', 'adding', 'added'].includes(e.state)).length
+  const bad = emails.filter(e => e.state === 'bad').length
+  const okP = proxies.filter(p => p.state === 'ok').length
+  $('#p-sum').innerHTML = busy
+    ? `<span class="chip"><span class="dot pulse"></span>检测中 <b>${proxies.filter(p => p.state === 'checking').length}</b></span>`
+    : `<span class="chip"><span class="dot ok"></span>代理可用 <b>${okP}</b> / ${proxies.length}</span>` +
+      `<span class="chip"><span class="dot ${stage === 'done' ? 'ok' : 'idle'}"></span>${stage === 'done' ? '已添加' : '将添加'} <b>${good}</b></span>` +
+      `<span class="chip"><span class="dot bad"></span>不添加 <b>${bad}</b></span>`
+  $('#go-add').disabled = busy || !good
+  $('#go-add').textContent = busy || !good ? '添加' : `添加 ${good} 个`
+}
+
+function add() {
+  setStage('done'); $('#go-done').disabled = true
+  const group = $('#f-group').value.trim()
+  const os = $('#o-os').selectedOptions[0].textContent
+  const todo = emails.filter(e => e.state === 'ok')
+  todo.forEach(e => e.state = 'adding'); renderPreview()
+  todo.forEach((e, i) => timers.push(setTimeout(() => {
+    const h = hash(e.email + group)
+    e.state = 'added'
+    accounts.unshift({
+      id: 'n' + h.toString(36), email: e.email, group, proxy: e.proxy.parsed.url, pIndex: e.proxy.pIndex, seq: ++seq, opts: readOpts(),
+      check: { ok: true, ip: e.proxy.ip, country: e.proxy.country, ms: e.proxy.ms }, os,
+      fp: $('#o-src').value === 'preset' ? `真实设备预设 · ${os === 'macOS' ? 'M14' : os === 'Linux' ? 'L22' : 'W11'}-${String(h % 900 + 100).padStart(4, '0')}` : 'fpgen',
+      detail: `CPU ${[4, 8, 12, 16][h % 4]} 核 · 内存 ${[8, 16][h % 2]} GB · Firefox 146`, added: '刚刚', fresh: true,
+    })
+    renderPreview()
+    if (!emails.some(x => x.state === 'adding')) $('#go-done').disabled = false
+  }, 500 + i * 450)))
+}
+
+function openAdd(sample) {
+  timers.forEach(clearTimeout); timers = []
+  show('add'); setStage('edit')
+  failHost = sample?.fail ?? null
+  $('#f-group').value = sample?.group ?? $('#g-filter').value
+  $('#f-emails').value = sample?.emails ?? ''
+  $('#f-proxies').value = sample?.proxies ?? ''
+  syncGroup(); count(); (sample ? $('#go-check') : $('#f-group')).focus()
+}
+
+function backToList(group) {
+  timers.forEach(clearTimeout); timers = []
+  accounts.forEach(a => { if (group === undefined) a.fresh = false })
+  show('list'); renderFilter(group ?? $('#g-filter').value); renderList()
+}
+
+function reset() {
+  timers.forEach(clearTimeout); timers = []
+  accounts = SEED.map((a, i) => ({ ...a, id: 's' + i, seq: i, opts: SEED_OPTS[a.group] }))
+  seq = SEED.length; optsFrom = null
+  expanded = new Set(); selected = new Set(); $('#confirm').hidden = true
+  setOpts(DEFAULTS)
+  renderNav(); renderFilter(); renderList(); show('list')
+}
+
+$('#open-add').onclick = () => openAdd()
+$('#back-list').onclick = () => backToList()
+document.querySelector('[data-cancel]').onclick = () => backToList()
+$('#f-group').addEventListener('input', syncGroup)
+;['f-group', 'f-emails', 'f-proxies'].forEach(id => $('#' + id).addEventListener('input', count))
+// 自己改过选项后，换成新分组名也不再改回默认值
+Object.values(OPT_IDS).forEach(id => $('#' + id).addEventListener('input', () => optsFrom = null))
+$('#go-check').onclick = startCheck
+$('#go-back').onclick = () => { timers.forEach(clearTimeout); timers = []; setStage('edit'); count() }
+$('#go-add').onclick = add
+// 回到列表时筛到刚添加的分组，新行高亮这一次
+$('#go-done').onclick = () => { backToList($('#f-group').value.trim()); accounts.forEach(a => a.fresh = false) }
+$('#g-filter').onchange = () => { selected.clear(); renderList() }
+$('#ck-all').onchange = () => {
+  const f = $('#g-filter').value
+  accounts.filter(a => (!f || a.group === f) && !a.busy).forEach(a => $('#ck-all').checked ? selected.add(a.id) : selected.delete(a.id))
+  renderList()
+}
+$('#del-selected').onclick = () => ask([...selected])
+$('#c-cancel').onclick = () => { pending = []; $('#confirm').hidden = true }
+$('#c-ok').onclick = remove
+$('#confirm').addEventListener('keydown', e => { if (e.key === 'Escape') $('#c-cancel').click() })
+$('#expand-all').onclick = () => { groupsOf().forEach(g => expanded.add(g)); renderList() }
+$('#collapse-all').onclick = () => { expanded.clear(); renderList() }
+$('#s-normal').onclick = () => openAdd(SAMPLE)
+$('#s-dead').onclick = () => openAdd(DEAD)
+$('#s-empty').onclick = () => openAdd(EMPTY)
+$('#s-empty-bad').onclick = () => openAdd(EMPTY_BAD)
+$('#d-menu').onchange = renderNav
+$('#theme').onclick = () => {
+  const light = document.documentElement.dataset.theme !== 'light'
+  document.documentElement.dataset.theme = light ? 'light' : 'dark'
+  $('#theme').textContent = light ? '深色主题' : '浅色主题'
+}
+$('#reset').onclick = reset
+
+reset()
+window.__proto = { state: () => ({ view, stage, accounts, proxies, emails }) }
+})()
+</script>
+</body>
+</html>

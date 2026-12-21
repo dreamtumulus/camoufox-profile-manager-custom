@@ -14,6 +14,7 @@ def upstream(tmp_path, monkeypatch):
 
     root = tmp_path / "browser"
     root.mkdir()
+    monkeypatch.setattr(multi.PKGMAN, "install_dir", root)
     monkeypatch.setattr(multi, "INSTALL_DIR", root)
     monkeypatch.setattr(multi, "BROWSERS_DIR", root / "browsers")
     monkeypatch.setattr(multi, "CONFIG_FILE", root / "config.json")
@@ -41,7 +42,7 @@ def upstream(tmp_path, monkeypatch):
 
 
 def test_exact_verified_cache_selection_uses_upstream_pin_protocol(upstream):
-    from camoufox.__main__ import _pin_target
+    from camoucore.launcher.cli import _pin_target
 
     multi, pin, release, digest = upstream
     paired = _activate_paired_browser(

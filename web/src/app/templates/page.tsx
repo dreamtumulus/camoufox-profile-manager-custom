@@ -142,7 +142,7 @@ export default function TemplatesPage() {
       </header>
       <p className="border-b border-line px-5 py-4 text-ink-dim">
         {t(
-          "Reuse settings and extension snapshots with fresh browser data and independent identities. Batch creation can assign saved proxies explicitly. Editing a template never changes existing profiles.",
+          "Reuse settings with fresh browser data and independent identities. Batch creation can assign saved proxies explicitly. Editing a template never changes existing profiles.",
         )}
       </p>
       {error ? (
@@ -190,16 +190,18 @@ export default function TemplatesPage() {
               <p className="mt-1 break-all font-mono text-[11px] text-ink-dim">
                 {item.fingerprint_source === "preset"
                   ? `${t("Real device preset")} · ${item.fingerprint_preset_id ?? t("Automatic unused device")}`
-                  : "fpgen · " + t("Independent device per profile")}
+                  : "Apify · " + t("Independent device per profile")}
               </p>
               <p className="mt-2 text-ink-dim">
                 {item.tags.join(" · ") || "—"}
               </p>
-              <p className="mt-2 text-ink-dim">
-                {t("{count} extension snapshots", {
-                  count: item.extensions.length,
-                })}
-              </p>
+              {item.extensions.length > 0 && (
+                <p className="mt-2 text-ink-dim">
+                  {t("{count} extension snapshots", {
+                    count: item.extensions.length,
+                  })}
+                </p>
+              )}
               {item.notes && (
                 <p className="mt-2 line-clamp-3 break-words text-ink-dim">
                   {item.notes}

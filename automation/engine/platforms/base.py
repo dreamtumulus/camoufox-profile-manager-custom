@@ -66,6 +66,10 @@ class AccountStatus:
     # 这个号在平台上的金额（团队轮换总览页 /rotate 显示，12-07 用户：「把账号在上架平台的金额也拉取回去显示」）：
     # [[名字, 显示的文字], …]，比如 [["今日消费", "$42.39"]]、[["24h 积分", "25.20"], ["7 天积分", "25.20"]]；平台没给就是空的
     money: list = field(default_factory=list)
+    # 平台说这个号不能再用了（团队轮换看它换人，2026-12-09 用户：「自动检测，跑完了，换席位」）：一句原因，没事是 ''。
+    # dead_kind：banned = 号被封了（哪个平台报的都算数）；别的（auth 授权失效 / lost 订阅失效…）只说明这个平台上的授权废了
+    dead: str = ""
+    dead_kind: str = ""
     raw: dict = field(default=None, repr=False, compare=False)   # 平台原始数据，只给平台模块自己用
 
     def to_dict(self) -> dict:

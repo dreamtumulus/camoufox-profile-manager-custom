@@ -104,7 +104,7 @@ NESTED_SOURCE = "GeoIP AIO by daijro"
 
 def point_library_at(monkeypatch, root: Path) -> Path:
     """Make the library read and write location data under `root`/geoip only."""
-    from camoufox import geolocation
+    from camoucore import geolocation
 
     from camoufox_pm.core import browser_install
 
@@ -118,7 +118,7 @@ def point_library_at(monkeypatch, root: Path) -> Path:
 
 def install_source(geoip: Path, name: str, record: dict) -> list[Path]:
     """Select the library source `name` and store `record` in each file it reads."""
-    from camoufox import geolocation
+    from camoucore import geolocation
 
     config = geolocation._get_geoip_config_by_name(name)
     files = [

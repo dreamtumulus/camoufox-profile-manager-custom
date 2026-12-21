@@ -22,7 +22,7 @@
 2. 邮箱：母号用我给的邮箱注册；成员是已有账号，只需登录/进队。
 3. 成员入队：SSO（管理员配 SAML，成员从登录页 Continue with SSO 进队）。
 4. 取信：自建域名 catch-all，本项目自建邮件服务（CF Worker + D1），API 契约与引擎现有 `mailbox.py` 完全一致。
-5. 上架平台：ccmax S1、suphive、ccgateways、D5（distill5）全接。
+5. 上架平台：ccmax S1、suphive、ccgateways、D5（distill5）全接；2026-12-09 加 tmdapi（tmdapi.com/vendor-portal 供应商端，`platforms/tmdapi.py`，配置节 `[platform.tmdapi]`）。
 6. 付款卡：沿用面板卡库（cards.json + 台账）。
 7. hCaptcha：页面开关，默认记住上次选择。
 8. 首版范围：全部一次做到位（含卡库/成员代理池/设置页）。
@@ -71,7 +71,7 @@ Cloudflare（本仓库 scripts/mail_deploy.py 部署）
    - 冻结运行时：`[app.exe, "--engine-launch", name]`
    - 源码运行时：`[sys.executable, launch_identity.py, name]`
 2. 引擎根目录可写：装包只带 `engine_template/`，首启复制到 `data/automation/<version>/`，之后原地升级代码但保留 config/identities/logs。
-3. Camoufox 浏览器缓存：引擎子进程继承 `CPM_CAMOUFOX_CACHE`，用装包内置浏览器（面板锁 158.0.1-beta.41，与 App 一致）。
+3. Camoufox 浏览器缓存：引擎子进程继承 `CPM_CAMOUFOX_CACHE`，用装包内置浏览器（面板锁 159.0-beta.47，与 App 一致）。
 4. `tools/global_run.py`、`tools/*` 的 CLI 入口保留，便于排查。
 5. 不改任何 `scripts/*.py` 的流程逻辑；"邮箱列表"通过参数与数据目录（domains.txt / 预先建好的身份）驱动。
 
@@ -115,6 +115,6 @@ Cloudflare（本仓库 scripts/mail_deploy.py 部署）
 | --- | --- |
 | PyInstaller 冻结后子进程/Playwright 驱动 | 单进程只跑引擎 HTTP；浏览器一律子进程；CI 上跑冒烟脚本 |
 | 两套身份存储 | 引擎 identities 为准；App 只读镜像到配置列表（不做双写） |
-| Camoufox 版本漂移 | 引擎与 App 同版本 0.5.10b2 / 158.0.1-beta.41，锁死 |
+| Camoufox 版本漂移 | 引擎与 App 同版本 0.5.11 / 159.0-beta.47，锁死 |
 | 真实扣款 | 默认 dry-run 开关；付款步骤日志脱敏；卡库页独立 |
 | 公开仓库泄密 | 切私有后再推 automation 代码 |

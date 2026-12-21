@@ -24,6 +24,7 @@ from camoufox_pm.api.middleware.maintenance import MaintenanceMiddleware
 from camoufox_pm.api.models.system import ErrorResponse, HealthResponse
 from camoufox_pm.api.routes import (
     access,
+    account_library,
     auth,
     auto_onboarding,
     automation,
@@ -34,6 +35,7 @@ from camoufox_pm.api.routes import (
     profiles,
     proxies,
     recovery,
+    rpa_onboarding,
     runtime,
     saved_filters,
     schedules,
@@ -43,11 +45,12 @@ from camoufox_pm.api.routes import (
     workflows,
 )
 from camoufox_pm.config import get_settings
-from camoufox_pm.core.backups import ProfileBackupManager
 from camoufox_pm.core.bootstrap import apply_configured_admin
 from camoufox_pm.core.database import StorageManager
+from camoufox_pm.core.legacy_backups import remove_legacy_backups
 from camoufox_pm.core.maintenance import MaintenanceBlocked, MaintenanceGate
 from camoufox_pm.core.onboarding import OnboardingError
+from camoufox_pm.core.profile_cache import trim_existing_profiles
 from camoufox_pm.core.profile_manager import ProfileManager
 from camoufox_pm.core.scheduler import TaskScheduler
 
@@ -69,8 +72,8 @@ async def lifespan(app: FastAPI):
     storage_manager = StorageManager(settings.db_path)
     profile_manager = None
     scheduler = None
-    backup_task = None
     sync_task = None
+    cache_task = None
     monitor_task = None
     try:
         with maintenance_gate.operation():
@@ -91,6 +94,21 @@ async def lifespan(app: FastAPI):
             await profile_manager.initialize()
             set_storage_manager(storage_manager)
             set_profile_manager(profile_manager)
+            # The casual browser of the RPA onboarding page keeps nothing: what an
+            # unclean exit left of it is removed before one can be opened again.
+            from camoufox_pm.core.rpa_onboarding import firefox as casual_browser
+
+            casual_browser.of(profile_manager.data_dir).sweep()
+            # What happens after Onboard is pressed is written to a file of its own.
+            from camoufox_pm.core.rpa_onboarding import trail as onboarding_trail
+
+            onboarding_trail.open_in(Path(settings.db_path).parent)
+            # Each onboarding's log is handed to the RPA platform once it is over.
+            # Begun before the queue goes on, so that no run of this start is
+            # taken for one a forced quit cut short.
+            from camoufox_pm.core.rpa_onboarding import log_upload
+
+            await log_upload.start(profile_manager, Path(settings.db_path).parent)
             sync.set_sync_directory(
                 Path(settings.db_path).expanduser().resolve().parent / "sync-control"
             )
@@ -102,32 +120,45 @@ async def lifespan(app: FastAPI):
 
             sync.set_sync_runtime_factory(sync_runtime)
 
-            backup_manager = ProfileBackupManager(
-                profile_manager,
-                retention=settings.backup_retention,
-                interval_hours=settings.backup_interval_hours,
-            )
-            recovery.set_backup_manager(backup_manager)
+            # Profile backups were retired: nothing makes, lists or prunes them
+            # any more, so the archives an earlier version left are removed here.
+            removed, freed = await asyncio.to_thread(remove_legacy_backups, Path(data_dir))
+            if removed:
+                logger.info(
+                    f"Removed {removed} profile backups left by an earlier version "
+                    f"({freed / 1024 / 1024:.0f} MB freed)"
+                )
 
-            async def back_up_idle_profiles():
-                while True:
-                    try:
-                        with maintenance_gate.operation():
-                            await backup_manager.create_due_backups()
-                    except Exception as exc:
-                        logger.warning(f"Automatic profile backup failed: {exc}")
-                    await asyncio.sleep(60)
+            from camoufox_pm.core.onboarding_queue import of as onboarding_queue_of
 
+            await onboarding_queue_of(profile_manager).recover()
             scheduler = TaskScheduler(storage_manager, profile_manager)
             scheduler.maintenance_gate = maintenance_gate
             await scheduler.start()
             set_scheduler(scheduler)
-            backup_task = asyncio.create_task(back_up_idle_profiles(), name="profile-backups")
             from camoufox_pm.core.sync_background import sync_queue_worker
 
             sync_task = asyncio.create_task(
                 sync_queue_worker(profile_manager, maintenance_gate), name="profile-sync"
             )
+
+            async def trim_profile_caches():
+                # Profiles filled before the browser had a cache limit stay large
+                # until something trims them: a closed browser evicts nothing.
+                try:
+                    result = await trim_existing_profiles(
+                        profile_manager, settings.browser_cache_mb, maintenance_gate
+                    )
+                except Exception as exc:
+                    logger.warning(f"Trimming profile caches failed: {exc}")
+                    return
+                if result and result[0]:
+                    logger.info(
+                        f"Trimmed the browser caches of {result[0]} profiles "
+                        f"({result[1] / 1024 / 1024:.0f} MB freed)"
+                    )
+
+            cache_task = asyncio.create_task(trim_profile_caches(), name="profile-cache-trim")
             from camoufox_pm.automation.background import monitor_loop
 
             monitor_task = asyncio.create_task(monitor_loop(storage_manager), name="platform-monitor")
@@ -138,6 +169,10 @@ async def lifespan(app: FastAPI):
         # neither a heartbeat nor a recovery task holding the database open.
         logger.info("Shutting down API...")
         try:
+            if cache_task is not None:
+                cache_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await cache_task
             if monitor_task is not None:
                 monitor_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -146,13 +181,23 @@ async def lifespan(app: FastAPI):
                 sync_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await sync_task
-            if backup_task is not None:
-                backup_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await backup_task
             if scheduler is not None:
                 await scheduler.stop()
             if profile_manager is not None:
+                from camoufox_pm.core.rpa_onboarding import firefox as casual_browser
+
+                await casual_browser.shutdown()
+                from camoufox_pm.core.rpa_onboarding import watch as onboarding_watch
+
+                await onboarding_watch.shutdown()
+                from camoufox_pm.core.onboarding_queue import of as onboarding_queue_of
+
+                await onboarding_queue_of(profile_manager).shutdown()
+                # After the two above, whose last lines belong to the runs: every
+                # run not packed yet is kept to be sent at the next start.
+                from camoufox_pm.core.rpa_onboarding import log_upload
+
+                await log_upload.stop()
                 # Stop renewal before releasing any of this instance's leases.
                 await profile_manager.browser_sessions.stop_heartbeat()
                 try:
@@ -169,7 +214,6 @@ async def lifespan(app: FastAPI):
                 logger.warning(f"Automation engine did not stop cleanly: {exc}")
             sync.set_sync_runtime_factory(None)
             sync.set_sync_directory(None)
-            recovery.set_backup_manager(None)
             await storage_manager.close()
             maintenance_gate.unregister_manager()
 
@@ -194,11 +238,13 @@ install_error_handlers(app)
 
 
 @app.exception_handler(OnboardingError)
-
 async def _onboarding_error(_request, exc: OnboardingError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": {"code": exc.code, "message": str(exc), "details": None}, "detail": str(exc)},
+        content={
+            "error": {"code": exc.code, "message": str(exc), "details": None},
+            "detail": str(exc),
+        },
     )
 
 
@@ -258,6 +304,13 @@ for _prefix, _in_schema in (("/api/v1", True), ("/api", False)):
         include_in_schema=_in_schema,
     )
     app.include_router(
+        rpa_onboarding.router,
+        prefix=_prefix,
+        tags=["RPA onboarding"],
+        dependencies=protected,
+        include_in_schema=_in_schema,
+    )
+    app.include_router(
         automation.router,
         prefix=_prefix,
         tags=["Automation"],
@@ -301,6 +354,7 @@ for _prefix, _in_schema in (("/api/v1", True), ("/api", False)):
             include_in_schema=_in_schema,
         )
     for _router, _tag in (
+        (account_library.router, "Account library"),
         (cookies.router, "Cookies"),
         (extensions.router, "Extensions"),
         (templates.router, "Templates"),

@@ -29,6 +29,7 @@ class WorkflowsUI(StageThreeUI):
         self.context = self.browser.new_context(
             locale=self.ui_locale, viewport={"width": 1280, "height": 900}
         )
+        self.pin_profile_layout()
         self.page = self.context.new_page()
         self.page.set_default_timeout(8000)
         self.page.route("**/api/v1/**", self.route)
@@ -317,7 +318,7 @@ class WorkflowsUI(StageThreeUI):
         self.role = "operator"
         self.open()
         expect(self.page.get_by_text("Daily demo", exact=True)).to_be_visible()
-        expect(self.page.get_by_role("link", name=self.tr("Schedules"), exact=True)).to_be_visible()
+        expect(self.page.get_by_role("link", name=self.tr("Schedules"), exact=True)).to_have_count(0)
         self.role = "viewer"
         self.workflow_calls.clear()
         self.page.reload()

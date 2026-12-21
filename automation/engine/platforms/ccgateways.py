@@ -29,3 +29,6 @@ class Ccgateways(Citywind):
     # 分组只放默认组 default（12-05 用户：「不要选择 no-fable-5-2 这个分组 默认组就可以」）。
     # 原来照 Citywind 一套「允许供应商选的全选」，default 和 no-fable-5-2 都放了（网页上架抓包里也是两个都勾）
     DEFAULT_GROUP_ONLY = True
+    # 流程没交成员代理也能上架：出口代理让平台从供应商自己上传的那些里挑（网页上架抓包里就是 auto）。
+    # 12-10 用户的这台机器没配「源代理 + 子域名」，平台上有 19 条可绑定的出口代理。team_onboard 看这个
+    NEEDS_FLOW_PROXY = False

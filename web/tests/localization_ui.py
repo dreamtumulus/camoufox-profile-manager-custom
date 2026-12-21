@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from batch_operations_ui import BatchOperationsUI
 from playwright.sync_api import expect
+from select_field import choose_language
 from stage_one_ui import DesktopUI
 from stage_three_ui import StageThreeUI
 from stage_two_ui import profile
@@ -31,6 +32,7 @@ class Localized:
         self.context = self.browser.new_context(
             locale=self.ui_locale, viewport={"width": 1280, "height": 900}
         )
+        self.pin_profile_layout()
         self.page = self.context.new_page()
         self.page.set_default_timeout(8000)
         self.page.route("**/api/v1/**", self.route)
@@ -158,7 +160,7 @@ class OnboardingLocaleUI(Localized, DesktopUI):
         other = self.context.new_page()
         other.route("**/api/v1/**", self.route)
         other.goto(self.origin)
-        other.get_by_label(self.tr("Language"), exact=True).select_option("en")
+        choose_language(other.get_by_label(self.tr("Language"), exact=True), "en")
         dialog = self.page.get_by_role("dialog")
         expect(dialog.get_by_label("Name", exact=True)).to_have_value("Literal $& <name>")
         expect(dialog.get_by_label("Languages", exact=True)).to_have_value("en-US, en")
@@ -168,11 +170,8 @@ class OnboardingLocaleUI(Localized, DesktopUI):
         )
         self.page.set_viewport_size({"width": 375, "height": 812})
         for locale in (self.ui_locale, "en"):
-            other.get_by_role(
-                "combobox",
-                name="Language" if locale == self.ui_locale else self.tr("Language"),
-                exact=True,
-            ).select_option(locale)
+            label = "Language" if locale == self.ui_locale else self.tr("Language")
+            choose_language(other.get_by_role("combobox", name=label, exact=True), locale)
             expect(self.page.locator("html")).to_have_attribute("lang", locale)
             self.assertLessEqual(
                 dialog.evaluate("el => el.scrollWidth"), dialog.evaluate("el => el.clientWidth")
@@ -193,8 +192,8 @@ class OnboardingLocaleUI(Localized, DesktopUI):
             "Object.defineProperty(window, 'localStorage', {get() { throw new Error('Storage disabled') }})"
         )
         self.page.goto(self.origin + "/proxies/")
-        self.label("Language").select_option("en")
-        self.page.get_by_label("Language", exact=True).select_option(self.ui_locale)
+        choose_language(self.label("Language"), "en")
+        choose_language(self.page.get_by_label("Language", exact=True), self.ui_locale)
         self.page.set_viewport_size({"width": 375, "height": 812})
         self.button("New proxy").click()
         dialog = self.page.get_by_role("dialog")
@@ -289,7 +288,7 @@ class AccessLocaleUI(Localized, StageThreeUI):
         self.assertEqual(self.grants, [{"profile_id": "profile-1", "can_export": False}])
         self.page.goto(self.origin + "/settings/")
         self.button("Check for updates").click()
-        self.button("Back up and prepare update").click()
+        self.button("Prepare update").click()
         expect(
             self.page.get_by_role("link", name=self.tr("Open release downloads"), exact=True)
         ).to_be_visible()

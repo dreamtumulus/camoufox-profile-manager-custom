@@ -116,6 +116,42 @@ def ensure_auth_dns(domain: str) -> str:
     return f"{name} 新建 A {ip}（橙云）"
 
 
+def ensure_auth_ssl(domain: str) -> str:
+    """auth.<域名> 是橙云回源到 authentik 那台机器的 443。zone 的 SSL 模式是 off / flexible 时 Cloudflare 用 HTTP 回源，
+    那边只会把它跳回 HTTPS（死循环），改成 full。已经是 full / strict 返回 ''；读不到、改不了抛 AuthentikError。"""
+    zone = cf_zone(domain)
+    mode = str((_cf(f"/zones/{zone}/settings/ssl") or {}).get("value") or "")
+    if mode in ("full", "strict"):
+        return ""
+    _cf(f"/zones/{zone}/settings/ssl", "PATCH", {"value": "full"})
+    return f"{domain} 的 SSL 模式原来是 {mode or '?'}，改成了 full（Cloudflare 要用 HTTPS 回源到 authentik）"
+
+
+# Cloudflare 回源失败的状态码 → 这对 auth.<域名> 意味着什么（写进日志和报错，免得只看到一个数字）
+ORIGIN_HINTS = {
+    525: "Cloudflare 回源握手失败：authentik 那台服务器还没有这个域名的证书。服务器的 Caddy 开了按需签证书的话，"
+         "第一次访问要等十几秒；一直是 525 说明服务器没开（Caddyfile 里的 on_demand_tls 和 https:// 兜底块）",
+    526: "authentik 那台服务器给的证书 Cloudflare 不认（zone 的 SSL 模式是 strict，证书却不是公网可信的）",
+    521: "authentik 那台服务器拒绝连接（Caddy 没在跑，或者 443 没开）",
+    522: "连 authentik 那台服务器超时（server_ip 不对，或者防火墙挡了 Cloudflare）",
+    523: "Cloudflare 找不到 authentik 那台服务器（server_ip 不对）",
+    530: "Cloudflare 还解析不了这个域名（解析刚加上，过一会儿再试）",
+}
+
+
+def origin_problem(domain: str, timeout: float = 25) -> str:
+    """访问一次 https://auth.<域名>/：能回源返回 ''，不能返回一句原因。
+    authentik 那台机器的 Caddy 是第一次访问时才给新域名签证书，所以这一下也是在催它签。"""
+    host = f"auth.{domain}"
+    try:
+        code = requests.get(f"https://{host}/", timeout=timeout, allow_redirects=False).status_code
+    except requests.RequestException as error:
+        return f"{host} 连不上（{type(error).__name__}）"
+    if code in ORIGIN_HINTS:
+        return f"{host} → HTTP {code}（{ORIGIN_HINTS[code]}）"
+    return "" if code < 500 else f"{host} → HTTP {code}"
+
+
 def publish_txt(domain: str, value: str) -> str:
     """域名根上加一条 TXT（只追加，不删别的）。已经同值就跳过。"""
     zone = cf_zone(domain)

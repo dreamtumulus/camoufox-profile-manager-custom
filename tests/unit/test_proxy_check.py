@@ -484,7 +484,7 @@ def test_proxy_error_messages_never_echo_credentials():
 @pytest.fixture
 def location_cache(tmp_path, monkeypatch):
     """The library's location data, in a folder of its own and never refreshed."""
-    from camoufox import geolocation
+    from camoucore import geolocation
 
     monkeypatch.setattr(geolocation, "download_mmdb", Mock(side_effect=AssertionError("download")))
     return point_library_at(monkeypatch, tmp_path)
@@ -505,8 +505,8 @@ def test_database_stored_under_the_wrong_source_is_blamed_instead_of_the_proxy(l
 def test_address_missing_from_a_working_database_is_not_blamed_on_the_database(
     location_cache, monkeypatch
 ):
-    from camoufox import geolocation
-    from camoufox.exceptions import UnknownIPLocation
+    from camoucore import geolocation
+    from camoucore.exceptions import UnknownIPLocation
 
     install_source(location_cache, FLAT_SOURCE, FLAT)
     monkeypatch.setattr(

@@ -120,6 +120,8 @@ dmypy.json
 
 # Node.js
 node_modules/
+!src/camoufox_pm/fingerprint_suite/node_modules/
+!src/camoufox_pm/fingerprint_suite/node_modules/**
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -249,6 +251,8 @@ demo_data/
 
 # Temporary browser launch scripts
 launch_*.py
+# the engine's browser launcher is source, not a scratch script
+!automation/engine/launch_identity.py
 
 # Secrets & local config
 config.ini
@@ -267,6 +271,9 @@ src/camoufox_pm/webui/
 
 # Keep the committed PyInstaller spec
 !packaging/*.spec
+
+# Archify diagram working files (generated)
+.archify/
 
 # Automation engine runtime data (vendored code is tracked, its data is not)
 automation/engine/identities/

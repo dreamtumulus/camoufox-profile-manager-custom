@@ -3,6 +3,7 @@
 import unittest
 
 from playwright.sync_api import expect
+from select_field import choose_language
 from stage_one_ui import DesktopUI
 
 
@@ -47,7 +48,7 @@ class ProxyProtocolUI(DesktopUI):
     def test_chinese_socks4_guidance_explains_remote_dns_and_limits(self):
         self.page.set_viewport_size({'width':375,'height':812})
         self.open_proxy_library()
-        self.page.get_by_label('Language',exact=True).select_option('zh-CN')
+        choose_language(self.page.get_by_label('Language',exact=True), 'zh-CN')
         self.page.get_by_role('button',name='新建代理',exact=True).click()
         self.page.get_by_label('类型',exact=True).select_option('socks4')
         expect(self.page.get_by_text('SOCKS4 使用远程 DNS（SOCKS4a）。不支持用户名/密码认证和 IPv6 目标地址；需要这些功能时请使用 SOCKS5。',exact=True)).to_be_visible()

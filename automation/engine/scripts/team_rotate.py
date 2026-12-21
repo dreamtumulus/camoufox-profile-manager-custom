@@ -70,17 +70,28 @@ PARAMS = [
      # live：运行中可以改（12-05 用户：「让多久查一次参数可以运行中修改」），总览页上改；正在等的那一次也按新的算
      "live": True,
      "hint": "这一轮没有人要踢时，等这么多秒再从头来一轮（核对成员 → 补上架 → 补人 → 查用量）；运行中可以在总览页上改"},
-    {"name": "threshold", "group": "轮换", "label": "用量超过百分之几就踢出", "type": "int", "default": 98, "min": 1, "max": 100,
-     "hint": "5 小时用量或者 7 天用量，哪个超过了都算"},
+    {"name": "threshold", "group": "轮换", "label": "用量到百分之几就踢出", "type": "int", "default": 95, "min": 1, "max": 100,
+     # live：运行中可以改（12-10：号在 95%~97% 不涨了，开着的那一份还是 98，只能停了重开），每一轮开头重新读
+     "live": True,
+     "hint": "5 小时用量或者 7 天用量，哪个到了都算（12-09 用户：「95 以上都可以踢」）；运行中可以在上号页上改"},
+    # 手动换人（12-10 用户：「增加手动，强制踢席位，拉新席位的，按钮，进入下一轮」）：上号页上点「换下」/「全部换下」，
+    # 写进这个 live 参数，值是「<请求编号>|<all 或者 逗号隔开的成员邮箱>」。脚本每次读用量前、等的时候都看一眼，
+    # 编号没处理过的就把点到的人标成「等着被替换」，走的还是那条路：备用成员走到点 SSO 之前才踢、腾席位。
+    # 还可以写「<编号>|top:3」= 换下用量最高的 3 个
+    {"name": "swap_now", "type": "text", "default": "", "hidden": True, "live": True, "label": "手动换下"},
     {"name": "ccmax_s1", "group": "上架", "per_account": "s1", "label": "上架到 ccmax S1（用量也从它读）", "type": "bool", "default": False},
     {"name": "suphive", "group": "上架", "label": "上架到 suphive（用量也从它读）", "type": "bool", "default": False},
     {"name": "suphive_pool", "group": "上架", "show_when": {"suphive": True}, "label": "suphive 上架到哪个池子", "type": "select", "default": "",
      "options": [["", "默认（config/secrets.ini 里指定的；没指定就是平台上第一个）"]], "options_from": "suphive_pools", "remember": True},
     {"name": "ccgateways", "group": "上架", "label": "上架到 ccgateways", "type": "bool", "default": False},
     {"name": "distill5", "group": "上架", "label": "上架到 D5", "type": "bool", "default": False},
+    {"name": "tmdapi", "group": "上架", "label": "上架到 tmdapi（用量也从它读）", "type": "bool", "default": False},
     {"name": "max_members", "group": "轮换", "label": "这次最多用几个新成员（0 = 不限）", "type": "int", "default": 7, "min": 0,
      "hint": "只算这次启动后新进队的。到了这个数就进入收尾：不再补新人（管理员也不顶上），"
              "等在队的成员和顶上的管理员都用满（收尾中用满的不踢、留在团队里）后退出"},
+    {"name": "replace_dead", "group": "轮换", "type": "bool", "default": True,
+     "label": "平台上已经不能用的号（封禁、授权 / 订阅失效）也当成跑完了，换下一个",
+     "hint": "不勾 = 只看用量百分比；号在平台上停了、用量不再涨的话会一直占着席位"},
     {"name": "admin_last", "group": "轮换", "type": "bool", "default": True,
      "label": "域名身份到上限、没有成员可换时，管理员自己顶上（席位改回来 → 上架；管理员不会被踢）"},
     {"name": "rebuild_old", "group": "登录前", "label": "老号（分组「自动注册…」）登录前先重建浏览器换指纹（原浏览器的 Cookie 不能恢复）",
@@ -103,6 +114,8 @@ PARAMS = [
                   "member_proxies": "", "member_proxies_sync": False, "dry_run": False,
                   "join_mode": "sso", "rotate": True, "rotate_afk": True}},
     {"name": "dry_run", "group": "其它", "label": "只查看：列出这一队的记录和平台上的用量，不开浏览器、不踢人", "type": "bool", "default": True},
+    # 套件的上号页带过来的成员代理模板（开队时给成员指定的那一条；带账号密码，不显示）。空 = 成员按自己现有的代理设置走
+    {"name": "member_proxy", "type": "text", "default": "", "hidden": True, "label": "（内部）成员代理模板"},
 ]
 
 AFK_OVERRIDE = next(p for p in PARAMS if p["name"] == "afk_params")["override"]
@@ -128,7 +141,7 @@ def afk_fill_params(text: str) -> dict:
 
 def afk_summary(params: dict) -> str:
     """挂机参数里要紧的几项，一句话（日志里看得出下一队会怎么开）"""
-    on = [k for k in ("ccmax_s1", "suphive", "ccgateways", "distill5") if params.get(k)] + \
+    on = [k for k in ("ccmax_s1", "suphive", "ccgateways", "distill5", "tmdapi") if params.get(k)] + \
          [k for k, v in params.items() if k.startswith("ccmax_s1__") and v]
     return (f"开通席位 高级 {params.get('seats', '默认')} + 标准 {params.get('seats_standard', '默认')}，"
             f"升级到 高级 {params.get('upgrade_premium', '默认')} + 标准 {params.get('upgrade_standard', '默认')}；"
@@ -228,6 +241,7 @@ def usage_of(targets: list, names: list, log, watch: dict = None, money: dict = 
     want = {n.lower(): n for n in names}
     others = {n.lower(): n for n in also if n and n.lower() not in want}
     out = {}
+    gone, alive = {}, set()     # 平台判了死号的 {成员: {平台显示名: (哪一种, 原因)}}；在哪个平台上还有能用的号的成员
     for platform, label in targets:
         try:
             handle = platforms.get(platform)
@@ -245,7 +259,14 @@ def usage_of(targets: list, names: list, log, watch: dict = None, money: dict = 
                 if not acc.archived or label not in money.get(who, {}):
                     money.setdefault(who, {})[label] = {"id": acc.account_id, "money": list(acc.money or []),
                                                         "archived": bool(acc.archived)}
-            if acc.archived or not acc.usage or name is None:
+            if acc.archived or name is None:
+                continue
+            if getattr(acc, "dead", ""):
+                gone.setdefault(name, {})[label] = (getattr(acc, "dead_kind", ""), acc.dead)
+                out.setdefault(name, {"five": None, "week": None, "from": label})
+            else:
+                alive.add(name)
+            if not acc.usage:
                 continue
             if watch is not None and hasattr(handle, "refresh_usage"):
                 acc.usage = refreshed(handle, acc, label, watch, log) or acc.usage
@@ -254,12 +275,19 @@ def usage_of(targets: list, names: list, log, watch: dict = None, money: dict = 
                 pct = (acc.usage.get(key) or {}).get("pct")
                 if pct is not None and (item[key] is None or pct > item[key]):
                     item[key], item["from"] = pct, label
+    # 平台说这个号不能再用了（2026-12-09 用户：「自动检测，跑完了，换席位」；当天 tmdapi 上 10 个号全是这样停的，
+    # 用量停在 0%~96%，光看用量永远等不到）：号被封了，哪个平台报的都算；只是授权 / 订阅失效的，要它在别的平台上也没有能用的号才算
+    for name, marks in gone.items():
+        banned = next(((label, why) for label, (kind, why) in marks.items() if kind == "banned"), None)
+        if banned or name not in alive:
+            label, why = banned or next((label, why) for label, (_, why) in marks.items())
+            out[name]["dead"] = f"{label}：{why}"
     return out
 
 
 def usage_text(item: dict) -> str:
     show = lambda v: "没数据" if v is None else f"{v:g}%"
-    return f"5 小时 {show(item.get('five'))}、7 天 {show(item.get('week'))}"
+    return f"5 小时 {show(item.get('five'))}、7 天 {show(item.get('week'))}" + ("、平台上已停用" if item.get("dead") else "")
 
 
 def _pct(v) -> str:
@@ -313,8 +341,18 @@ def usage_worth_logging(people: list, usage: dict, last: dict) -> bool:
 def over_limit(item: dict, threshold: float) -> str:
     """超了返回一句原因，没超返回 ''"""
     hit = [f"{label} {item[key]:g}%" for key, label in (("five", "5 小时用量"), ("week", "7 天用量"))
-           if item.get(key) is not None and item[key] > threshold]
+           if item.get(key) is not None and item[key] >= threshold]
+    if item.get("dead"):
+        hit.append(f"{DEAD_MARK}（{item['dead']}）")
     return "、".join(hit)
+
+
+DEAD_MARK = "在平台上已经不能用了"
+
+
+def past(why: str, threshold: float) -> str:
+    """日志里接在 over_limit 的原因后面的那半句：用量到了的写「，到了 95%」，只是平台停用的不写"""
+    return f"，到了 {threshold:g}%" if "用量" in why else ""
 
 
 def account_of(message) -> str:
@@ -340,6 +378,22 @@ def onboard_view(info: dict, labels: dict, found: dict = None) -> tuple:
     return done, accounts
 
 
+def adopt_added(team: dict, disk: dict) -> list:
+    """上号运行中在页面上点了「增加成员」：新加的人只写在记录里，这边内存里的那一份没有，原样写回去会把它们冲掉
+    （2026-12-09 第一次真跑时发现的）。把记录里多出来的名单 / 备用接过来，返回新接过来的备用"""
+    mine = set(team.get("members") or []) | set(team.get("spare_members") or [])
+    added = [m for m in disk.get("spare_members") or [] if isinstance(m, str) and m not in mine]
+    if added:
+        team["spare_members"] = list(team.get("spare_members") or []) + added
+        if disk.get("idp_users"):
+            team["idp_users"] = disk["idp_users"]
+    listed = list(team.get("member_list") or [])
+    more = [e for e in disk.get("member_list") or [] if e not in listed]
+    if more:
+        team["member_list"] = listed + more
+    return added
+
+
 def money_view(found: dict) -> dict:
     """总览页上一个人在各平台的金额：{平台显示名: [[名字, 文字], …]}，没有金额的平台不带"""
     return {label: one["money"] for label, one in (found or {}).items() if one.get("money")}
@@ -358,7 +412,26 @@ def run(ctx):
         except (TypeError, ValueError):
             return 180
     interval = every()
-    threshold = float(ctx.param("threshold", 98) or 98)
+
+    def limit_now() -> float:
+        """踢人的门槛。每一轮开头重新读：运行中可以改"""
+        try:
+            return min(100.0, max(1.0, float(ctx.param("threshold", 95) or 95)))
+        except (TypeError, ValueError):
+            return 95.0
+    threshold = limit_now()
+    swap_seen = {"id": str(ctx.param("swap_now", "") or "")}     # 启动时就带着的不算（上一份留下的）
+
+    def swap_pending() -> bool:
+        return str(ctx.param("swap_now", "") or "") not in ("", swap_seen["id"])
+
+    def swap_take() -> list:
+        """页面上新点的「换下」：返回要换的人（["all"] 或者邮箱 / 邮箱 @ 前面那段），没有新的返回 []"""
+        value = str(ctx.param("swap_now", "") or "")
+        if value in ("", swap_seen["id"]):
+            return []
+        swap_seen["id"] = value
+        return [n.strip().lower() for n in value.split("|", 1)[-1].split(",") if n.strip()]
     all_teams = (tm.load_record().get(domain) or {}).get("teams") or []
     index = max((i for i, t in enumerate(all_teams) if t.get("status") == "subscribed"), default=-1)
     if index < 0:
@@ -371,8 +444,17 @@ def run(ctx):
         with flow.record_lock():
             teams = (flow.load_record().get(domain) or {}).get("teams") or []
             if index < len(teams) and teams[index].get("admin") == team.get("admin"):
+                adopt_added(team, teams[index])      # 运行中「增加成员」加进来的备用：先接过来，别冲掉
                 teams[index] = team
                 flow.save_record(domain, {"teams": teams})
+
+    def pull_added() -> list:
+        """看记录里有没有运行中新加的备用成员（页面上点的「增加成员」），有就接过来。返回新接过来的"""
+        with flow.record_lock():
+            teams = (flow.load_record().get(domain) or {}).get("teams") or []
+            if index < len(teams) and teams[index].get("admin") == team.get("admin"):
+                return adopt_added(team, teams[index])
+        return []
     if not tm.sso_team(team):
         raise RuntimeError(f"{domain} 这一队的记录里没有配好的 SSO：轮换靠成员用 SSO 登录进团队，这一队用不了")
     targets = tm.onboard_targets(ctx)
@@ -382,7 +464,7 @@ def run(ctx):
     members = lambda: list(team.get("members") or [])
     joined = lambda: [m for m in members() if (status.get(m) or {}).get("state") == "joined"]
     ctx.log(f"队伍：管理员 {team.get('admin')}，组织 {team.get('org')}；记录里在队 {len(joined())} 个；"
-            f"每 {interval} 秒查一次用量，5 小时或 7 天超过 {threshold:g}% 就踢出；"
+            f"每 {interval} 秒查一次用量，5 小时或 7 天到 {threshold:g}% 就踢出；"
             f"上架到 {'、'.join(label for _, label in targets)}")
     # 挂机：开关在 /rotate 页上，运行中随时勾 / 不勾（afk 是 live 参数，每次用都重新读）。再开team车的参数一开始就定下来、
     # 核对好（写错了现在就报，不要等收尾完了才发现），报给 /rotate 页预览；没勾也先定下来，中途勾上就用这一份
@@ -402,13 +484,43 @@ def run(ctx):
                 f"正式执行时每一轮会先在管理员的浏览器里核对团队成员；没有开浏览器、没有踢人")
 
     tm.check_platforms(targets, ctx)
+    try:
+        import team_stage
+    except ImportError:
+        team_stage = None
+    if team_stage is not None and team.get("admin"):
+        # 母号在本地的登录掉了就先登录：第一步核对成员、后面踢人都在母号的浏览器里做
+        team_stage.relogin_admin(ctx, team["admin"])
+    proxy_tpl = str(ctx.param("member_proxy", "") or "").strip()
+    replace_dead = bool(ctx.param("replace_dead", True))
     if not team.get("member_proxy_at") and not team.get("member_proxies"):
         import team_member_proxy
-        team_member_proxy.prepare_team(team, ctx.log, hosts=0)      # 成员的本地代理还没写过：现在写（纯本地）
-        save()
+        try:
+            team_member_proxy.prepare_team(team, ctx.log, hosts=0)      # 成员的本地代理还没写过：现在写（纯本地）
+            save()
+        except Exception as e:
+            # 这台机器没配「源代理 + 子域名」那一套（[proxy_subdomain]）：成员按自己现有的代理设置走，不拦
+            # （套件里成员的代理是开队时指定的；上架用的代理看平台，tmdapi 自己有 IP 库）
+            if type(e).__name__ != "ProxySubdomainError":
+                raise
+            ctx.log(f"成员的本地代理没写（{str(e)[:120]}）：按成员自己现有的代理设置走")
     out = flow.RunLog(ctx, f"rotate_{domain}")
     flow.show_progress(ctx, teams=1, team=1, asteps=0, domain=domain, stage="member", label="团队轮换")
     kicked_total, joined_total, fails, round_no = [], set(), 0, 0
+
+    def add_from_spare(count: int) -> list:
+        """补人：从这一队的备用里拿（按名单开的队伍，备用是「增加成员」提前建好的，SSO 用户也建好了）；老的队伍照原来的新建身份。
+        这台机器没配「源代理 + 子域名」那一套时，补位的人已经排进成员了、只是没有源代理可写：照常接着做"""
+        pull_added()
+        before = list(team.get("members") or [])
+        try:
+            return flow.add_members(ctx, out, domain, team, count)
+        except Exception as e:
+            if type(e).__name__ != "ProxySubdomainError":
+                raise
+            added = [m for m in team.get("members") or [] if m not in before]
+            out.log(f"补位成员的本地代理没写（{str(e)[:120]}）：按成员自己现有的代理设置走，补了 {len(added)} 个")
+            return added
     # 这次最多用几个新成员（参数 max_members，0 = 不限）。只算这次启动后新进队的，启动前已经在队的不算
     try:
         limit = max(0, int(ctx.param("max_members", 7) or 0))
@@ -433,7 +545,7 @@ def run(ctx):
             done, accounts = onboard_view(info, labels, last_money.get(name))
             people.append({"name": name, "seat": info.get("seat") or "", "five": use.get("five"), "week": use.get("week"),
                            "from": use.get("from") or "", "onboard": done, "accounts": accounts, "at": info.get("at") or "",
-                           "money": money_view(last_money.get(name))})
+                           "money": money_view(last_money.get(name)), "dead": use.get("dead") or use.get("dead_seen") or ""})
         for name in members():      # 用满了、等新成员点 SSO 之前再踢的：还在团队里，也列出来、标出来
             info = status.get(name) or {}
             if info.get("state") != tm.LEAVING:
@@ -461,6 +573,8 @@ def run(ctx):
                             "five": use.get("five"), "week": use.get("week"), "onboard": done, "accounts": accounts,
                             "money": money_view(last_money.get(name))})
         history.sort(key=lambda x: x["out_at"], reverse=True)
+        waiting = [m for m in members() if m not in status]        # 排进成员、还没轮到登录的
+        ctx.progress(spare=len(team.get("spare_members") or []) + len(waiting), listed=len(members()) + len(team.get("spare_members") or []))
         ctx.progress(domain=domain, run_log=str(out.path), round=round_no, phase=phase, people=people, history=history,
                      joined_total=len(joined_total), kicked_total=len(kicked_total), interval=every(), threshold=threshold,
                      max_members=limit, closing=closing["why"] or None,
@@ -473,6 +587,8 @@ def run(ctx):
         board(phase, next_check=start + seconds)
         while (left := start + seconds - time.time()) > 0:
             ctx.sleep(min(2.0, left), min(2.0, left))
+            if swap_pending() or limit_now() != threshold:
+                return      # 页面上点了「换下」或者改了门槛：不等了，马上进下一轮
             if every() != seconds:
                 out.log(f"多久查一次改了：{seconds} 秒 → {every()} 秒")
                 seconds = every()
@@ -510,14 +626,21 @@ def run(ctx):
                 try:
                     host = team_member_proxy.host_for(team, admin, slot)
                     if not host:
-                        team_member_proxy.add_hosts(team, 1, out.log)
+                        try:
+                            team_member_proxy.add_hosts(team, 1, out.log)
+                        except Exception as e:
+                            if type(e).__name__ == "TaskCancelled" or not tm.flow_proxy_optional(platform):
+                                raise
                         host = team_member_proxy.host_for(team, admin, slot)
                     save()
-                    if not host:
+                    if host:
+                        tm.settle_hosts(team, out.log, host=host)
+                        proxy = team_onboard.platform_proxy(team.get("member_source_proxy") or tm.team_proxy_source(), host)
+                        (identity_dir(admin) / team_onboard.PROXY_FILE).write_text(proxy, "utf-8")
+                    elif tm.flow_proxy_optional(platform):
+                        out.log(f"没有上架用的子域名：{label} 用它自己那边的代理（IP 库 / IP 池）")
+                    else:
                         raise RuntimeError("没有上架用的子域名")
-                    tm.settle_hosts(team, out.log, host=host)
-                    proxy = team_onboard.platform_proxy(team.get("member_source_proxy") or tm.team_proxy_source(), host)
-                    (identity_dir(admin) / team_onboard.PROXY_FILE).write_text(proxy, "utf-8")
                     try:
                         result["message"] = flow.run_step(ctx, out, admin, k + 1, f"管理员上架到 {label}", tm.ONBOARD_SCRIPT,
                                                           {"platform": platform, "org": team.get("org") or "", **team_onboard.extra_params(ctx, platform)},
@@ -648,7 +771,7 @@ def run(ctx):
             return
         if why:
             out.log(f"补不了人：{why}——进入收尾：用满的不再踢（踢了也没人补），等在队的"
-                    + ("人（含顶上的管理员）" if admin_in() else "成员") + f"都超过 {threshold:g}% 再退出，退出时都留在团队里"
+                    + ("人（含顶上的管理员）" if admin_in() else "成员") + f"都到 {threshold:g}% 再退出，退出时都留在团队里"
                     + "（之后核对时又能补上人，就照常补、照常踢，不在收尾了）")
             board(f"收尾：{why}")
         else:
@@ -690,6 +813,15 @@ def run(ctx):
 
     while True:
         round_no += 1
+        if limit_now() != threshold:
+            out.log(f"踢人的门槛改了：{threshold:g}% → {limit_now():g}%")
+            threshold = limit_now()
+        fresh = pull_added()
+        if fresh:
+            out.log(f"名单上新加了 {len(fresh)} 个备用成员（{'、'.join(n.split('@')[0] for n in fresh)}），"
+                    f"备用现在 {len(team.get('spare_members') or [])} 个")
+            if closing["why"]:
+                need_sync = True        # 在收尾（没人可换）：现在有人了，这一轮就去核对、补人
         synced = need_sync or bool(not_onboarded()) or (admin_in() and retry_due(admin_info()))
         if synced:
             out.log(f"======== 第 {round_no} 轮（核对成员、补人）========")
@@ -720,7 +852,7 @@ def run(ctx):
             info = {}
             if want > 0:
                 summary = tm.join_members(ctx, out, team, want, save=save,
-                                          more=lambda n: flow.add_members(ctx, out, domain, team, n),
+                                          more=lambda n: add_from_spare(n), proxy_tpl=proxy_tpl,
                                           clear=bool(ctx.param("clear_data", True)), parallel=bool(ctx.param("parallel", True)),
                                           onboard=targets, sso=True, check_roster=False, info=info, before_sso=make_room)
                 save()
@@ -766,7 +898,7 @@ def run(ctx):
                 status[name].pop("leaving_at", None)
             if stay:
                 save()
-                out.log(f"没有新成员替上来：用满的 {'、'.join(n.split('@')[0] for n in stay)} 不踢，留在团队里")
+                out.log(f"没有新成员替上来：等着换下的 {'、'.join(n.split('@')[0] for n in stay)} 不踢，留在团队里")
             set_closing(cannot)
             need_sync = False
             board("读用量", free=max(0, want - len(now_in)) if free < tm.UNLIMITED else None)
@@ -775,6 +907,11 @@ def run(ctx):
         money = {}
         usage = usage_of(targets, now_in + ([admin] if admin_in() else []), out.log, watch,
                          money=money, also=members() + ([admin] if admin else []))
+        if not replace_dead:
+            # 不换平台上停用的号：只留着给总览页看（dead_seen），判断踢不踢时不算
+            for item in usage.values():
+                if item.get("dead"):
+                    item["dead_seen"] = item.pop("dead")
         last_usage.clear()
         last_usage.update(usage)
         last_money.clear()
@@ -798,13 +935,28 @@ def run(ctx):
                 if not (status.get(name) or {}).get("full_at"):
                     status[name] = {**(status.get(name) or {}), "full_at": time.strftime("%Y-%m-%d %H:%M:%S"), "full_why": why}
                     save()
-                    out.log(f"成员 {name} {why}，超过 {threshold:g}%：在收尾（{closing['why']}），踢了也补不上人，不踢，留在团队里")
+                    out.log(f"成员 {name} {why}{past(why, threshold)}：在收尾（{closing['why']}），踢了也补不上人，不踢，留在团队里")
             over = []
+        # 手动换下（上号页上点的）：不看用量、在不在收尾都算，和用满的一样标成「等着被替换」，下一轮去补人
+        wanted = swap_take()
+        if wanted:
+            picked = [n for n in now_in if "all" in wanted or n.lower() in wanted or n.split("@")[0].lower() in wanted]
+            # 「top:N」= 用量最高的 N 个（12-10 用户：「我手动选择可以踢拉多少个席位，按照满额的进行踢拉席位」）：
+            # 按 5 小时 / 7 天里高的那个从高到低排，没读到用量的排最后
+            top = next((int(w.split(":", 1)[1]) for w in wanted if w.startswith("top:") and w.split(":", 1)[1].isdigit()), 0)
+            if top > 0:
+                used = lambda n: max((usage.get(n) or {}).get("five") or -1.0, (usage.get(n) or {}).get("week") or -1.0)
+                ranked = sorted((n for n in now_in if n not in picked), key=used, reverse=True)
+                picked += ranked[:top]
+            already = {name for name, _ in over}
+            over += [(name, "手动换下") for name in picked if name not in already]
+            out.log("页面上点了换下：" + ("、".join(n.split("@")[0] for n in picked) if picked
+                                     else f"要换的人（{'、'.join(wanted)}）现在不在队里，没有可换的"))
         for name, why in over:
             # 不马上踢：标成「等着被替换」，下一轮去补人，补上来的新成员点 SSO 之前才踢（见 make_room）
             status[name] = {**(status.get(name) or {}), "state": tm.LEAVING, "leaving_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                            "why": why, "usage": {key: usage[name].get(key) for key in ("five", "week")}}   # 用满时的用量，总览页历史里显示
-            out.log(f"成员 {name} {why}，超过 {threshold:g}%：先不踢，去补人——补上来的新成员走到点 SSO 之前再踢它、腾席位")
+                            "why": why, "usage": {key: (usage.get(name) or {}).get(key) for key in ("five", "week")}}   # 用满时的用量，总览页历史里显示
+            out.log(f"成员 {name} {why}{past(why, threshold)}：先不踢，去补人——补上来的新成员走到点 SSO 之前再踢它、腾席位")
         if over:
             save()
         # 收尾中、在队的都满足了才退出：在队的成员、顶上的管理员用量都超过阈值（收尾中都不踢，退出时留在团队里）
@@ -823,7 +975,7 @@ def run(ctx):
             # 还没用满的（用满了的不踢、留在队里，不用再等）
             waiting = [n.split("@")[0] + ("（管理员" + ("" if n in usage else "，平台上还没读到用量") + "）" if n == admin and admin_in() else "")
                        for n in not_full(usage)]
-            line = f"收尾中，还在等用满（超过 {threshold:g}%）：{'、'.join(waiting)}"
+            line = f"收尾中，还在等用满（到 {threshold:g}%）：{'、'.join(waiting)}"
             if synced or shown.get("_closing") != line:
                 out.log(line)
             shown["_closing"] = line

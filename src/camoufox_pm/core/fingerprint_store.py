@@ -24,6 +24,8 @@ from typing import Any
 
 from loguru import logger
 
+from .renderer_probe import configure_renderer_probe
+
 # Prefixes whose values describe the machine. These are frozen for the life of
 # the profile: navigator, screen/window geometry, GPU, and the noise seeds that
 # drive canvas/audio/font rendering.
@@ -35,6 +37,8 @@ _FROZEN_PREFIXES = (
     "webGl2:",
     "webGl.",
     "webGl2.",
+    "cpu:",
+    "input:",
     "canvas:",
     "audio:",
     "fonts",
@@ -165,7 +169,7 @@ def _fill_app_version(pin: dict[str, Any]) -> None:
 
 
 def _use_recorded_fpgen_gpu(constraints: dict[str, Any], sample: dict[str, Any]) -> None:
-    """Keep a supported fpgen GPU through Camoufox's own recorded-device resolver."""
+    """Keep a supported hardware fpgen GPU through Camoucat's own recorded-device resolver."""
     gpu = sample.get("gpu") or {}
     vendor, renderer = gpu.get("vendor"), gpu.get("renderer")
     target_os = {"windows": "win", "macos": "mac", "linux": "lin"}.get(
@@ -173,9 +177,9 @@ def _use_recorded_fpgen_gpu(constraints: dict[str, Any], sample: dict[str, Any])
     )
     if not vendor or not renderer or target_os is None:
         return
-    from camoufox.webgl import firefox_gpus
+    from camoufox.webgl import firefox_gpus, is_software_renderer
 
-    if (vendor, renderer) in firefox_gpus(target_os):
+    if (vendor, renderer) in firefox_gpus(target_os) and not is_software_renderer(renderer):
         constraints.setdefault("os", str(sample["os"]).lower())
         constraints.setdefault("webgl_config", (vendor, renderer))
 
@@ -185,11 +189,11 @@ def resolve(
     preset: dict[str, Any] | None = None,
     fpgen_fingerprint: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Resolve a full fpgen or real-device fingerprint for these constraints.
+    """Resolve a full native Camoucat fpgen or real-device fingerprint for these constraints.
 
-    Synthetic identities are drawn explicitly from Scrapfly's fpgen model here,
-    then passed to Camoufox for conversion and coherence checks. With a ``preset``
-    the captured real device is used instead.
+    Synthetic identities are drawn natively from Camoucat's pinned Bayesian fpgen
+    model and validated by Camoucat's own coherence, WebGL and CPU resolvers.
+    With a ``preset`` the captured real device is used instead.
 
     Returns the frozen subset, or an empty dict if Camoufox cannot resolve one
     (it is not installed, or its internals moved). An empty result is not fatal:
@@ -216,8 +220,11 @@ def resolve(
     # whenever the proxy was unreachable, which has nothing to do with its screen
     # or its GPU.
     constraints["geoip"] = False
+    has_explicit_screen = "screen" in constraints
     if preset is not None:
         constraints["fingerprint_preset"] = preset
+        constraints.pop("screen", None)
+        constraints.pop("window", None)
         # The selected device is the identity, not a suggestion to regenerate
         # its CPU from this host. Camoufox 0.5.8 otherwise replaces a preset's
         # count with host parallelism (including rounding a two-core host to
@@ -229,15 +236,32 @@ def resolve(
             config.setdefault("navigator.hardwareConcurrency", cores)
             constraints["config"] = config
 
+    configure_renderer_probe()
     try:
         if preset is None:
             from .fingerprint_generator import generate_fpgen_fingerprint
 
             if fpgen_fingerprint is not None:
-                constraints["fingerprint"] = fpgen_fingerprint
+                constraints["fingerprint"] = {
+                    key: value
+                    for key, value in fpgen_fingerprint.items()
+                    if not key.startswith("_modern_")
+                }
                 _use_recorded_fpgen_gpu(constraints, fpgen_fingerprint)
             elif "fingerprint" not in constraints:
-                constraints["fingerprint"] = generate_fpgen_fingerprint(constraints.get("os"))
+                screen_opt = constraints.get("screen")
+                screen_str = (
+                    f"{screen_opt.min_width}x{screen_opt.min_height}"
+                    if screen_opt is not None
+                    and getattr(screen_opt, "min_width", None)
+                    and getattr(screen_opt, "min_width", None) == getattr(screen_opt, "max_width", None)
+                    and getattr(screen_opt, "min_height", None)
+                    and getattr(screen_opt, "min_height", None) == getattr(screen_opt, "max_height", None)
+                    else None
+                )
+                constraints["fingerprint"] = generate_fpgen_fingerprint(
+                    constraints.get("os"), screen_str
+                )
             cores = constraints["fingerprint"].get("navigator", {}).get("hardwareConcurrency")
             if type(cores) is int and cores > 0:
                 config = dict(constraints.get("config") or {})
@@ -261,6 +285,20 @@ def resolve(
 
     frozen = freeze(config)
     _fill_app_version(frozen)
+    if (
+        preset is None
+        and (has_explicit_screen or fpgen_fingerprint is not None)
+        and "window.devicePixelRatio" not in frozen
+    ):
+        sw, sh = frozen.get("screen.width"), frozen.get("screen.height")
+        if isinstance(sw, int) and isinstance(sh, int) and sw > 0 and sh > 0:
+            is_mac_retina = pinned_os(frozen) == "macos" and (sw, sh) in {
+                (1440, 900),
+                (1680, 1050),
+                (1512, 982),
+                (1728, 1117),
+            }
+            frozen["window.devicePixelRatio"] = 2 if is_mac_retina else 1
     source = "real-device preset" if preset is not None else "fpgen"
     logger.info(f"Pinned a {source} fingerprint with {len(frozen)} properties")
     return frozen
@@ -344,6 +382,22 @@ def backfill_identity_allocations(connection: Any) -> None:
                 "INSERT OR IGNORE INTO profile_fingerprint_allocations(identity_key,profile_id) VALUES(?,?)",
                 (key, row["id"]),
             )
+
+
+def latest_gpu(connection: Any) -> str | None:
+    """Return the most recently created profile's GPU for cross-restart variation."""
+    rows = connection.execute(
+        "SELECT fpgen_sample,fingerprint FROM profiles "
+        "ORDER BY created_at DESC,rowid DESC LIMIT 20"
+    )
+    for sample_text, pin_text in rows:
+        sample = json.loads(sample_text) if sample_text else None
+        pin = json.loads(pin_text) if pin_text else None
+        gpu = (sample or {}).get("gpu") or {}
+        renderer = gpu.get("renderer") or (pin or {}).get("webGl:renderer")
+        if isinstance(renderer, str) and renderer:
+            return renderer
+    return None
 
 
 def used_preset_ids(connection: Any) -> set[str]:

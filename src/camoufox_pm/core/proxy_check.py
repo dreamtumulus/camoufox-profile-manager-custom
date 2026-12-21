@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpcore
 import httpx
-from camoufox.ip import valid_ipv4, valid_ipv6
+from camoucore.ip import valid_ipv4, valid_ipv6
 from loguru import logger
 
 from .models import (
@@ -49,7 +49,7 @@ from .socks_relay import SocksRelay, validate_credentials
 
 # Three of the endpoints Camoufox asks for the exit address, so a check sees the
 # address the browser will. We make the request ourselves rather than calling
-# camoufox.ip.public_ip: that answer is cached for the life of the process, and a
+# camoucore.ip.public_ip: that answer is cached for the life of the process, and a
 # check button has to see the proxy as it is now, not as it was an hour ago.
 #
 # The manager also supplies this verified, uncached answer before proxy launches,
@@ -67,6 +67,10 @@ NEARBY_KM = 100.0
 FAR_KM = 500.0
 
 DEFAULT_TIMEOUT = 10.0
+# A proxy that fails is checked this many times in all, this long apart, where a
+# caller asks for that (check_with_retries); a plain check() asks once.
+CHECK_ROUNDS = 3
+CHECK_GAP = 5.0
 MAX_IP_RESPONSE_BYTES = 256
 
 HTTPS_TIMEOUT_ERROR = (
@@ -237,7 +241,7 @@ def locate(ip: str) -> ProxyLocation:
     the remedy is to reinstall it, not to look at the proxy.
     """
     try:
-        from camoufox.geolocation import get_geolocation
+        from camoucore.geolocation import get_geolocation
     except ImportError as exc:  # pragma: no cover - the geoip extra is a hard dependency
         raise LocationUnavailable(str(exc)) from exc
 
@@ -411,10 +415,9 @@ async def resolve_exit_ip(
                 raise ConnectionError(
                     "The system proxy is configured but cannot be used to reach the proxy."
                 ) from None
-        chained = {"connect": dial} if dial else {}
         if proxy and proxy.type == ProxyType.SOCKS4:
             relay = SocksRelay(
-                f"socks4://{proxy.server}", negotiation_timeout=timeout, **chained
+                f"socks4://{proxy.server}", negotiation_timeout=timeout, connect=dial
             )
             stack.push_async_callback(relay.close)
             await relay.start()
@@ -425,7 +428,7 @@ async def resolve_exit_ip(
                 proxy.username,
                 proxy.password,
                 negotiation_timeout=timeout,
-                **chained,
+                connect=dial,
             )
             stack.push_async_callback(relay.close)
             await relay.start()
@@ -659,3 +662,32 @@ async def check(
     return ProxyCheckResult(
         reachable=True, latency_ms=latency, location=location, findings=findings
     )
+
+
+async def check_with_retries(
+    proxy: ProxyConfig | None,
+    settings: BrowserSettings,
+    *,
+    rounds: int | None = None,
+    gap: float | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    on_round: Callable[[int], None] | None = None,
+) -> ProxyCheckResult:
+    """check(), again for a proxy that did not answer: `rounds` in all, `gap` seconds apart.
+
+    The first round that passes is the answer, and only the last failure is
+    reported. A proxy that cannot be used as written is not asked twice: nothing
+    about it changes in five seconds. `on_round` is told which round begins.
+    """
+    rounds = CHECK_ROUNDS if rounds is None else rounds
+    gap = CHECK_GAP if gap is None else gap
+    result = ProxyCheckResult(reachable=False)
+    for number in range(1, rounds + 1):
+        if on_round is not None:
+            on_round(number)
+        result = await check(proxy, settings, timeout=timeout)
+        unusable = any(finding.level == "error" for finding in result.findings)
+        if result.reachable or unusable or number == rounds:
+            break
+        await asyncio.sleep(gap)
+    return result

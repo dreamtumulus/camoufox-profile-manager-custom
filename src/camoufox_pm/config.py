@@ -9,6 +9,10 @@ from typing import Annotated
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+# The page the app opens on: the account library, not Profiles at the bare
+# address. The web UI leads a sign-in to the same page (web/src/lib/pages.ts).
+FIRST_PAGE = "/account-library/"
+
 
 class Settings(BaseSettings):
     """Runtime configuration. Values come from the environment or a ``.env`` file."""
@@ -59,8 +63,11 @@ class Settings(BaseSettings):
     # saved in the database. Set here, either way, it overrides that one. Ask
     # core.app_settings.automation_enabled rather than reading this field.
     automation_enabled: bool = False
-    backup_interval_hours: int = Field(default=24, ge=1)
-    backup_retention: int = Field(default=7, ge=1)
+    # The most disk a profile's browser may use for cached pages, in megabytes.
+    # The browser's own default grows with free disk space, up to a gigabyte per
+    # profile, which is what fills the disk on an installation with hundreds of
+    # them. Zero leaves the browser's default in place.
+    browser_cache_mb: int = Field(default=50, ge=0)
 
     @field_validator("lease_ttl")
     @classmethod
@@ -79,9 +86,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _configured_admin_is_all_or_nothing(self):
         if (self.admin_username is None) != (self.admin_password is None):
-            raise ValueError(
-                "CPM_ADMIN_USERNAME and CPM_ADMIN_PASSWORD must be set together"
-            )
+            raise ValueError("CPM_ADMIN_USERNAME and CPM_ADMIN_PASSWORD must be set together")
         if self.admin_username is not None:
             self.admin_username = self.admin_username.strip()
             if not self.admin_username:

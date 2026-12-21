@@ -131,7 +131,9 @@ class OnboardingServerStore:
 
     def credential(self) -> str:
         with self.lock, self.connect() as connection:
-            row = connection.execute("SELECT token_encrypted FROM credential WHERE id = 1").fetchone()
+            row = connection.execute(
+                "SELECT token_encrypted FROM credential WHERE id = 1"
+            ).fetchone()
         if row is None:
             raise HTTPException(409, "1dayApi 登录密钥尚未配置")
         return self.fernet.decrypt(row[0]).decode()
@@ -152,7 +154,9 @@ class OnboardingServerStore:
 
     def api_key_credential(self) -> str:
         with self.lock, self.connect() as connection:
-            row = connection.execute("SELECT token_encrypted FROM api_key_credential WHERE id = 1").fetchone()
+            row = connection.execute(
+                "SELECT token_encrypted FROM api_key_credential WHERE id = 1"
+            ).fetchone()
         if row is None:
             raise HTTPException(409, "api-key.xyz Bearer 密钥尚未配置")
         return self.fernet.decrypt(row[0]).decode()
@@ -162,7 +166,9 @@ class OnboardingServerStore:
             rows = connection.execute("SELECT * FROM accounts ORDER BY email").fetchall()
         return [dict(row) for row in rows]
 
-    def _save_account(self, connection: sqlite3.Connection, request: AccountRequest) -> dict[str, Any]:
+    def _save_account(
+        self, connection: sqlite3.Connection, request: AccountRequest
+    ) -> dict[str, Any]:
         email = request.email.strip().lower()
         if "@" not in email or email.startswith("@") or email.endswith("@"):
             raise HTTPException(422, "邮箱地址格式不正确")
@@ -187,7 +193,9 @@ class OnboardingServerStore:
                 try:
                     account = self._save_account(
                         connection,
-                        AccountRequest(email=value, org_id=request.org_id, org_name=request.org_name),
+                        AccountRequest(
+                            email=value, org_id=request.org_id, org_name=request.org_name
+                        ),
                     )
                     accounts.append(account)
                 except HTTPException as exc:
@@ -234,7 +242,9 @@ class OnboardingServerStore:
 
     def session(self, session_id: str, reveal_sk: bool = False) -> dict[str, Any]:
         with self.lock, self.connect() as connection:
-            row = connection.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            row = connection.execute(
+                "SELECT * FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
         if row is None:
             raise HTTPException(404, "上号记录不存在")
         result = dict(row)
@@ -270,16 +280,16 @@ class OnboardingServerStore:
         if "result" in values:
             columns.append("result_json = ?")
             parameters.append(
-                json.dumps(values["result"], ensure_ascii=False) if values["result"] is not None else None
+                json.dumps(values["result"], ensure_ascii=False)
+                if values["result"] is not None
+                else None
             )
         if not columns:
             return current
         columns.append("updated_at = ?")
         parameters.extend([_now(), session_id])
         with self.lock, self.connect() as connection:
-            connection.execute(
-                f"UPDATE sessions SET {', '.join(columns)} WHERE id = ?", parameters
-            )
+            connection.execute(f"UPDATE sessions SET {', '.join(columns)} WHERE id = ?", parameters)
         return self.session(session_id)
 
 

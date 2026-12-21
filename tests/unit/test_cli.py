@@ -71,7 +71,7 @@ def test_a_wildcard_bind_is_opened_as_localhost(run):
     _delay, open_the_browser = started["timers"][0]
     open_the_browser()
 
-    assert started["opened"] == ["http://localhost:9123/"]
+    assert started["opened"] == ["http://localhost:9123/account-library/"]
 
 
 def test_a_real_address_is_opened_as_itself(run):
@@ -79,7 +79,7 @@ def test_a_real_address_is_opened_as_itself(run):
 
     started["timers"][0][1]()
 
-    assert started["opened"] == ["http://192.168.1.5:9123/"]
+    assert started["opened"] == ["http://192.168.1.5:9123/account-library/"]
 
 
 def test_desktop_mode_hands_over_instead_of_serving_here(run, monkeypatch):

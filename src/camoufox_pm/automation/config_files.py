@@ -18,8 +18,10 @@ SECRET_SECTIONS = {
     "nocaptcha": ["user_token"],
     "mailbox": ["url", "bind"],
     "proxy_subdomain": ["url", "token"],
-    "team_billing": ["card_number", "card_exp", "card_cvc", "name", "address", "city", "state", "zip", "country"],
-    "console_billing": ["card_number", "card_exp", "card_cvc", "name", "address", "city", "state", "zip", "country"],
+    # Key names are the ones the engine's team_billing / console_credits scripts read.
+    "team_billing": ["name", "country", "address_line1", "address_line2", "city", "state", "postal_code",
+                     "card_number", "card_exp", "card_cvc"],
+    "console_billing": ["card_number", "card_exp", "card_cvc"],
 }
 SECRET_MASK = re.compile(r"(token|password|secret|key|cvc)", re.I)
 

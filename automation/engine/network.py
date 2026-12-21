@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional
 
 import requests
-from camoufox.geolocation import get_geolocation
-from camoufox.locales import SELECTOR, normalize_locale
+from camoucore.geolocation import get_geolocation
+from camoucore.locales import SELECTOR, normalize_locale
 
 # 查出口 IP 用明文 HTTP：经住宅代理少一次 CONNECT + TLS 握手，实测 0.8s 对 2s；
 # 留一个 HTTPS 给只放行 CONNECT 的代理，并行请求不会拖慢。

@@ -133,9 +133,9 @@ class BrowserSettings(BaseModel):
     timezone: str | None = None
     locale: str | None = None
 
-    # Browser window size
-    window_width: int | None = 1280
-    window_height: int | None = 720
+    # Browser window size (defaults to 1920x1080, clamped cleanly to availHeight by Camoucat)
+    window_width: int | None = 1920
+    window_height: int | None = 1080
 
     # Geolocation
     geolocation: dict[str, float] | None = None
@@ -162,8 +162,9 @@ class BrowserSettings(BaseModel):
     audio_noise: bool = True
 
     # Make the canvas reproducible across launches instead of randomised per
-    # session. Off by default: it trades cross-site unlinkability for a canvas
-    # that behaves like real hardware. See to_camoufox_launch_options().
+    # session. Generated Windows profiles enable it for hardware-like continuity;
+    # elsewhere it trades cross-site unlinkability when explicitly enabled.
+    # See to_camoufox_launch_options().
     stable_canvas: bool = False
 
     # Fonts
@@ -382,23 +383,25 @@ class Profile(BaseModel):
         if bs.webrtc_mode == WebRTCMode.NONE:
             options["block_webrtc"] = True
         if bs.stable_canvas:
-            # Reproducible canvas is an explicit profile choice. Turning off
-            # the baseline randomization makes draws linkable between sites.
+            # Explicit opt-in: keep hardware canvas pixels uncovered even on cross-OS launches.
+            options["canvas_noise"] = False
             options["firefox_user_prefs"] = {
                 "privacy.baselineFingerprintingProtection": False,
             }
-        else:
-            # Firefox 158's baseline mode can produce a fresh canvas value
-            # for each read. Use its keyed protection path with the same
-            # desktop targets as baseline mode, so each site's output stays
-            # stable within the session without linking different sites.
-            options["firefox_user_prefs"] = {
-                "privacy.fingerprintingProtection": True,
-                "privacy.fingerprintingProtection.overrides": (
-                    "-AllTargets,+EfficientCanvasRandomization,"
-                    "+ScreenAvailToResolution,+MaxTouchPointsCollapse"
-                ),
-            }
+        if not self.fingerprint and bs.screen:
+            try:
+                screen_w, screen_h = (int(part) for part in bs.screen.lower().split("x", 1))
+                if screen_w > 0 and screen_h > 0:
+                    from camoufox.fingerprints import Screen
+
+                    options["screen"] = Screen(
+                        min_width=screen_w,
+                        max_width=screen_w,
+                        min_height=screen_h,
+                        max_height=screen_h,
+                    )
+            except (ImportError, ValueError):
+                pass
         if bs.window_width and bs.window_height:
             options["window"] = (bs.window_width, bs.window_height)
         if bs.fonts:

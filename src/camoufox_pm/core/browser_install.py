@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
+from loguru import logger
 from pydantic import BaseModel, SecretStr
 
 if TYPE_CHECKING:
@@ -173,7 +174,7 @@ def _read_path(record: Any, dotted: str) -> Any:
 def _places_an_address(database: Path, paths: dict[str, str], addresses: tuple[str, ...]) -> bool:
     """Whether one address resolves to everything a launch reads from its record."""
     import maxminddb
-    from camoufox.locales import SELECTOR
+    from camoucore.locales import SELECTOR
 
     with maxminddb.open_database(str(database)) as reader:
         for address in addresses:
@@ -206,7 +207,7 @@ def geoip_lookup_works() -> bool:
     """
     global _geoip_check
     try:
-        from camoufox import geolocation
+        from camoucore import geolocation
 
         config = geolocation.load_geoip_config()
         paths = config["paths"]
@@ -237,8 +238,8 @@ def geoip_lookup_works() -> bool:
 def browser_resources_ready() -> bool:
     """The files a normal launch otherwise downloads without a progress UI."""
     try:
-        from camoufox.fpgen_model import is_pinned
-        from camoufox.geolocation import MMDB_DIR, load_geoip_config
+        from camoucore.fpgen_model import is_pinned
+        from camoucore.geolocation import MMDB_DIR, load_geoip_config
 
         config = load_geoip_config()
         return (
@@ -265,9 +266,9 @@ def ensure_browser_ready() -> None:
 @contextmanager
 def installation_lock():
     """Serialize downloads across manager processes, released on process exit."""
-    from camoufox.pkgman import INSTALL_DIR
+    from camoufox.pkgman import PKGMAN
 
-    lock_path = INSTALL_DIR.parent / ".camoufox-pm-install.lock"
+    lock_path = PKGMAN.install_dir.parent / ".camoufox-pm-install.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:
         if sys.platform == "win32":
@@ -367,6 +368,7 @@ class BrowserInstaller:
                 error=None,
             )
         except Exception as exc:
+            logger.exception(f"Browser installation failed: {exc}")
             self._update(
                 state="error",
                 progress=None,
@@ -378,9 +380,24 @@ class BrowserInstaller:
             )
 
     def _install(self, github_token: SecretStr | None = None) -> None:
-        from camoufox.fpgen_model import ensure_fpgen_model
-        from camoufox.geolocation import download_mmdb
+        global _geoip_check
+        from camoucore.fpgen_model import ensure_fpgen_model
+        from camoucore.geolocation import download_mmdb
         from camoufox.pkgman import CamoufoxFetcher
+
+        if (
+            getattr(sys, "frozen", False)
+            and (Path(getattr(sys, "_MEIPASS", "")) / "camoufox-runtime.tar.gz").is_file()
+            and (not installed_browser()[0] or not browser_resources_ready())
+        ):
+            from .bundled_browser import provision_bundled_browser
+
+            self._update(progress=30, message="Restoring bundled browser resources…")
+            try:
+                provision_bundled_browser(force=True)
+            except Exception as exc:
+                logger.warning(f"Bundled browser repair did not finish cleanly: {exc}")
+            _geoip_check = None
 
         owner = self
 
@@ -420,6 +437,7 @@ class BrowserInstaller:
         ensure_fpgen_model()
         if not browser_resources_ready():
             download_mmdb()
+            _geoip_check = None
         if not browser_resources_ready():
             raise RuntimeError(
                 "The location database or fingerprint model could not be downloaded. Please retry."
@@ -427,15 +445,16 @@ class BrowserInstaller:
 
 
 def _install_paired_bundle(fetcher: "CamoufoxFetcher") -> None:
-    from camoufox.multiversion import BROWSERS_DIR, get_repo_name, version_folder_name
+    from camoufox.multiversion import MULTIVERSION, version_folder_name
 
     from .update_permissions import reject_reparse_paths
 
     # Resolve system aliases above the SDK cache, never the SDK cache itself:
     # quarantine must not delete through a substituted cache root.
-    cache = BROWSERS_DIR.parent
-    browsers = cache.parent.resolve() / cache.name / BROWSERS_DIR.name
-    repo = browsers / get_repo_name(fetcher.github_repo)
+    browsers_dir = MULTIVERSION.browsers_dir
+    cache = browsers_dir.parent
+    browsers = cache.parent.resolve() / cache.name / browsers_dir.name
+    repo = browsers / MULTIVERSION.get_repo_name(fetcher.github_repo)
     version = version_folder_name(fetcher.version, fetcher.build)
     target = repo / version_folder_name(fetcher.version, fetcher.build, fetcher.installed_sha8)
     reject_reparse_paths(target)

@@ -138,7 +138,9 @@ def front_proxy_for(host: str) -> FrontProxy | None:
     if mode.lower() != "system":
         front = parse(mode)
         if front is None:
-            raise FrontProxyError("CPM_FRONT_PROXY_MODE is not a usable http:// or socks5:// address")
+            raise FrontProxyError(
+                "CPM_FRONT_PROXY_MODE is not a usable http:// or socks5:// address"
+            )
         return front
     proxies = _system_proxies()
     candidates = [proxies[key] for key in _SYSTEM_KEYS if proxies.get(key)]
@@ -162,9 +164,9 @@ async def _connect_http(reader, writer, front: FrontProxy, host: str, port: int)
     target = _hostport(host, port)
     request = f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Connection: keep-alive\r\n"
     if front.username:
-        token = base64.b64encode(
-            f"{front.username}:{front.password or ''}".encode()
-        ).decode("ascii")
+        token = base64.b64encode(f"{front.username}:{front.password or ''}".encode()).decode(
+            "ascii"
+        )
         request += f"Proxy-Authorization: Basic {token}\r\n"
     writer.write((request + "\r\n").encode("latin-1"))
     await writer.drain()
@@ -233,8 +235,16 @@ async def open_tunnel(
             writer.transport.abort()
         if isinstance(exc, (FrontProxyError, asyncio.CancelledError)):
             raise
-        if isinstance(exc, (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError,
-                            asyncio.LimitOverrunError, ValueError)):
+        if isinstance(
+            exc,
+            (
+                OSError,
+                asyncio.TimeoutError,
+                asyncio.IncompleteReadError,
+                asyncio.LimitOverrunError,
+                ValueError,
+            ),
+        ):
             raise FrontProxyError(
                 f"Could not reach the onboarding proxy through the system proxy {front.label}"
             ) from None

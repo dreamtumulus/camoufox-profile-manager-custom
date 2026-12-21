@@ -81,3 +81,33 @@ def test_helper_dispatch_exits_without_importing_desktop(monkeypatch, arguments)
         runpy.run_path(str(ENTRY_POINT), run_name="__main__")
     assert result.value.code == 0
     assert imports == []
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["camoufox.host_rendering", "camoucat.host_rendering", "camoucore.camoucat.host_rendering"],
+)
+def test_host_gpu_probe_dispatches_without_opening_desktop(monkeypatch, module):
+    monkeypatch.setattr(sys, "argv", ["camoufox-pm", "-m", module])
+    calls = []
+    monkeypatch.setattr(multiprocessing, "freeze_support", lambda: None)
+    monkeypatch.setattr(
+        runpy,
+        "run_module",
+        lambda name, **kwargs: calls.append((name, kwargs, list(sys.argv))),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "camoufox_pm.desktop",
+        SimpleNamespace(main=lambda: pytest.fail("desktop opened"), finish_packaged_desktop=lambda: None),
+    )
+
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(ENTRY_POINT), run_name="__main__")
+
+    assert result.value.code == 0
+    assert len(calls) == 1
+    name, kwargs, arguments = calls[0]
+    assert name == module
+    assert kwargs == {"run_name": "__main__", "alter_sys": True}
+    assert arguments[0].endswith("launch.py") and arguments[1:] == []

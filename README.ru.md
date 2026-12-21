@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/polyackiy/camoufox-profile-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/polyackiy/camoufox-profile-manager/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Camoufox](https://img.shields.io/badge/browser-Camoufox-orange.svg)](https://github.com/daijro/camoufox)
 
 Self-hosted менеджер профилей антидетект-браузера
@@ -114,8 +114,8 @@ Self-hosted менеджер профилей антидетект-браузе�
 
 В старых релизах могут быть только Python-пакеты. По [политике релизов](docs/signing.md)
 установщики не подписаны; macOS/Windows могут показать предупреждение.
-[Краткое руководство](docs/getting-started.ru.md) объясняет установку, резервные
-копии, Trash, обновления и расположение данных.
+[Краткое руководство](docs/getting-started.ru.md) объясняет установку, архивы
+профилей, Trash, обновления и расположение данных.
 
 ### Из исходников (для разработчиков)
 
@@ -157,9 +157,9 @@ docker compose up
    предпочтительнее HTTP/HTTPS: Firefox не поддерживает авторизацию SOCKS.
 4. Нажмите **Run**. Для завершения нажмите **Stop** или закройте окно браузера.
 
-В Settings доступны восстановление установки браузера, резервные копии и
-проверка обновлений. Удалённые профили попадают в **Trash**. Перед подготовкой
-обновления создаётся резервная копия; установщик нужно запустить самостоятельно.
+В Settings доступны восстановление установки браузера и проверка обновлений.
+Удалённые профили попадают в **Trash**. Проверка обновлений предлагает страницу
+загрузки релиза; установщик нужно запустить самостоятельно.
 Подробнее: [начало работы](docs/getting-started.ru.md).
 
 ## Конфигурация
@@ -180,6 +180,7 @@ docker compose up
 | `CPM_CORS_ORIGINS` | `http://localhost:3000` | Разрешённые origin через запятую                |
 | `CPM_WEBUI_DIR`    | *(авто)*                | Переопределяет, откуда отдаётся встроенный веб-интерфейс |
 | `CPM_START_URL`    | `https://claude.ai`     | Страница, которую первой показывает браузер, открытый кнопкой **Запустить**; пустое значение — не открывать. На запуски по расписанию и из сценариев не влияет |
+| `CPM_BROWSER_CACHE_MB` | `50`                | Сколько места на диске браузер профиля может занять кешем страниц, в мегабайтах. `0` оставляет собственное значение браузера, которое растёт до гигабайта на профиль |
 
 Ключ шифрования генерируется так:
 

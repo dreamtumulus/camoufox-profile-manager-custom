@@ -55,7 +55,7 @@ _identity_locks_guard = threading.Lock()
 
 
 def _patch_humanize_sleep() -> None:
-    """camoufox 0.5.10b2 模拟鼠标移动时，等待时间是「预定时刻 − 现在」算出来的，机器忙的时候会算成负数，
+    """camoufox 模拟鼠标移动时，等待时间是「预定时刻 − 现在」算出来的，机器忙的时候会算成负数，
     直接交给 time.sleep 就报 ValueError: sleep length must be non-negative，整个点击失败。
     12-01 lucascarter@hilx8yq.yachts（点 Join team）、12-02 info@art-go-notes.org（选 Team）各撞上一次，流程都因此停了。
     这里把它的 sleep 包一层：负数按 0 算。包升级后要是自己修了，这层也不碍事"""

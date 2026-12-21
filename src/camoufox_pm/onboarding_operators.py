@@ -183,8 +183,18 @@ class OperatorStore:
         view = {
             key: row[key]
             for key in (
-                "id", "platform", "node_id", "node_name", "proxy_group", "platform_proxy_id",
-                "exit_ip", "type", "server", "username", "capacity", "operator_id",
+                "id",
+                "platform",
+                "node_id",
+                "node_name",
+                "proxy_group",
+                "platform_proxy_id",
+                "exit_ip",
+                "type",
+                "server",
+                "username",
+                "capacity",
+                "operator_id",
             )
         }
         view["used"] = used
@@ -210,13 +220,22 @@ class OperatorStore:
     def operators(self) -> list[dict[str, Any]]:
         with self.store.lock, self.store.connect() as connection:
             rows = connection.execute("SELECT * FROM operators ORDER BY username").fetchall()
-            proxies = dict(connection.execute(
-                "SELECT operator_id, COUNT(*) FROM proxies GROUP BY operator_id").fetchall())
-            accounts = dict(connection.execute(
-                "SELECT operator_id, COUNT(*) FROM accounts GROUP BY operator_id").fetchall())
-            done = dict(connection.execute(
-                "SELECT operator_id, COUNT(DISTINCT account_id) FROM sessions "
-                "WHERE status = 'completed' GROUP BY operator_id").fetchall())
+            proxies = dict(
+                connection.execute(
+                    "SELECT operator_id, COUNT(*) FROM proxies GROUP BY operator_id"
+                ).fetchall()
+            )
+            accounts = dict(
+                connection.execute(
+                    "SELECT operator_id, COUNT(*) FROM accounts GROUP BY operator_id"
+                ).fetchall()
+            )
+            done = dict(
+                connection.execute(
+                    "SELECT operator_id, COUNT(DISTINCT account_id) FROM sessions "
+                    "WHERE status = 'completed' GROUP BY operator_id"
+                ).fetchall()
+            )
         return [
             {
                 **self._operator_view(row),
@@ -233,8 +252,12 @@ class OperatorStore:
             try:
                 connection.execute(
                     "INSERT INTO operators(id, username, password_hash, created_at) VALUES(?,?,?,?)",
-                    (operator_id, request.username, auth.hash_password(request.password),
-                     _now().isoformat()),
+                    (
+                        operator_id,
+                        request.username,
+                        auth.hash_password(request.password),
+                        _now().isoformat(),
+                    ),
                 )
             except sqlite3.IntegrityError:
                 raise HTTPException(409, "该上号员账号已存在") from None
@@ -260,8 +283,12 @@ class OperatorStore:
                     "DELETE FROM operator_tokens WHERE operator_id = ?", (operator_id,)
                 )
             self._audit(
-                connection, "admin", "operator.update", operator=row["username"],
-                password=request.password is not None, disabled=request.disabled,
+                connection,
+                "admin",
+                "operator.update",
+                operator=row["username"],
+                password=request.password is not None,
+                disabled=request.disabled,
             )
             return self._operator_view(self._operator(connection, operator_id))
 
@@ -366,10 +393,20 @@ class OperatorStore:
                     "capacity = excluded.capacity, defaults_json = excluded.defaults_json, "
                     "operator_id = COALESCE(excluded.operator_id, proxies.operator_id)",
                     (
-                        uuid.uuid4().hex, request.platform, request.node_id, request.node_name,
-                        match.group, match.id, match.exit_ip, config.type.value, config.server,
-                        config.username, encrypted, request.capacity,
-                        json.dumps(request.defaults, ensure_ascii=False), request.operator_id,
+                        uuid.uuid4().hex,
+                        request.platform,
+                        request.node_id,
+                        request.node_name,
+                        match.group,
+                        match.id,
+                        match.exit_ip,
+                        config.type.value,
+                        config.server,
+                        config.username,
+                        encrypted,
+                        request.capacity,
+                        json.dumps(request.defaults, ensure_ascii=False),
+                        request.operator_id,
                         _now().isoformat(),
                     ),
                 )
@@ -379,8 +416,13 @@ class OperatorStore:
                 ).fetchone()
                 imported.append(self._proxy_view(row, secret=False))
             self._audit(
-                connection, "admin", "proxy.import", platform=request.platform,
-                node=request.node_id, imported=len(imported), unmatched=len(unmatched),
+                connection,
+                "admin",
+                "proxy.import",
+                platform=request.platform,
+                node=request.node_id,
+                imported=len(imported),
+                unmatched=len(unmatched),
             )
         return {"imported": imported, "unmatched": unmatched}
 
@@ -406,7 +448,10 @@ class OperatorStore:
                 (request.operator_id, *request.proxy_ids),
             ).rowcount
             self._audit(
-                connection, "admin", "proxy.assign", operator_id=request.operator_id,
+                connection,
+                "admin",
+                "proxy.assign",
+                operator_id=request.operator_id,
                 proxies=changed,
             )
         return {"assigned": changed}
@@ -437,8 +482,11 @@ class OperatorStore:
             operator = self._operator(connection, request.operator_id)
             usage = self._usage(connection)
             pool = [
-                {"id": row["id"], "exit_ip": row["exit_ip"],
-                 "free": row["capacity"] - usage.get(row["id"], 0)}
+                {
+                    "id": row["id"],
+                    "exit_ip": row["exit_ip"],
+                    "free": row["capacity"] - usage.get(row["id"], 0),
+                }
                 for row in connection.execute(
                     "SELECT * FROM proxies WHERE operator_id = ? AND platform = ? "
                     "ORDER BY created_at, id",
@@ -451,7 +499,12 @@ class OperatorStore:
                 if not email or email in seen:
                     continue
                 seen.add(email)
-                if "@" not in email or email.startswith("@") or email.endswith("@") or len(email) > 320:
+                if (
+                    "@" not in email
+                    or email.startswith("@")
+                    or email.endswith("@")
+                    or len(email) > 320
+                ):
                     invalid.append({"email": value, "reason": "邮箱地址格式不正确"})
                     continue
                 existing = connection.execute(
@@ -480,16 +533,32 @@ class OperatorStore:
                     "ON CONFLICT(email) DO UPDATE SET org_id = excluded.org_id, "
                     "org_name = excluded.org_name, platform = excluded.platform, "
                     "operator_id = excluded.operator_id, proxy_id = excluded.proxy_id",
-                    (uuid.uuid4().hex, email, request.org_id, request.org_name,
-                     _now().isoformat(), request.platform, request.operator_id, target["id"]),
+                    (
+                        uuid.uuid4().hex,
+                        email,
+                        request.org_id,
+                        request.org_name,
+                        _now().isoformat(),
+                        request.platform,
+                        request.operator_id,
+                        target["id"],
+                    ),
                 )
-                row = dict(connection.execute(
-                    "SELECT * FROM accounts WHERE email = ?", (email,)).fetchone())
+                row = dict(
+                    connection.execute(
+                        "SELECT * FROM accounts WHERE email = ?", (email,)
+                    ).fetchone()
+                )
                 row["exit_ip"] = target["exit_ip"]
                 placed.append(row)
             self._audit(
-                connection, "admin", "account.import", operator=operator["username"],
-                placed=len(placed), unplaced=len(unplaced), invalid=len(invalid),
+                connection,
+                "admin",
+                "account.import",
+                operator=operator["username"],
+                placed=len(placed),
+                unplaced=len(unplaced),
+                invalid=len(invalid),
             )
         return {"placed": placed, "unplaced": unplaced, "invalid": invalid}
 
@@ -497,7 +566,8 @@ class OperatorStore:
         with self.store.lock, self.store.connect() as connection:
             if connection.execute(
                 "SELECT 1 FROM sessions WHERE account_id = ? AND status IN "
-                "('submitting','submitted','completed') LIMIT 1", (account_id,)
+                "('submitting','submitted','completed') LIMIT 1",
+                (account_id,),
             ).fetchone():
                 raise HTTPException(409, "该邮箱已提交上号，不能收回")
             if not connection.execute(
@@ -509,11 +579,17 @@ class OperatorStore:
 
     def overview(self) -> dict[str, Any]:
         with self.store.lock, self.store.connect() as connection:
-            accounts = [dict(row) for row in connection.execute(
-                "SELECT a.*, (SELECT s.status FROM sessions s WHERE s.account_id = a.id "
-                "ORDER BY s.created_at DESC LIMIT 1) AS status FROM accounts a ORDER BY a.email")]
-            audit = [dict(row) for row in connection.execute(
-                "SELECT * FROM audit_log ORDER BY id DESC LIMIT 200")]
+            accounts = [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT a.*, (SELECT s.status FROM sessions s WHERE s.account_id = a.id "
+                    "ORDER BY s.created_at DESC LIMIT 1) AS status FROM accounts a ORDER BY a.email"
+                )
+            ]
+            audit = [
+                dict(row)
+                for row in connection.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 200")
+            ]
         return {
             "operators": self.operators(),
             "proxies": self.proxies(),
@@ -529,14 +605,23 @@ class OperatorStore:
             proxies = [
                 self._proxy_view(row, secret=True, used=usage.get(row["id"], 0))
                 for row in connection.execute(
-                    "SELECT * FROM proxies WHERE operator_id = ? ORDER BY exit_ip", (operator["id"],)
+                    "SELECT * FROM proxies WHERE operator_id = ? ORDER BY exit_ip",
+                    (operator["id"],),
                 )
             ]
-            accounts = [dict(row) for row in connection.execute(
-                "SELECT * FROM accounts WHERE operator_id = ? ORDER BY email", (operator["id"],))]
-            session_ids = [row[0] for row in connection.execute(
-                "SELECT id FROM sessions WHERE operator_id = ? ORDER BY created_at DESC LIMIT 500",
-                (operator["id"],))]
+            accounts = [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT * FROM accounts WHERE operator_id = ? ORDER BY email", (operator["id"],)
+                )
+            ]
+            session_ids = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT id FROM sessions WHERE operator_id = ? ORDER BY created_at DESC LIMIT 500",
+                    (operator["id"],),
+                )
+            ]
         sessions = [self.store.session(session_id) for session_id in session_ids]
         latest: dict[str, dict[str, Any]] = {}
         for session in sessions:
@@ -545,7 +630,9 @@ class OperatorStore:
         tasks = [
             {
                 **account,
-                "exit_ip": by_id[account["proxy_id"]]["exit_ip"] if account["proxy_id"] in by_id else None,
+                "exit_ip": by_id[account["proxy_id"]]["exit_ip"]
+                if account["proxy_id"] in by_id
+                else None,
                 "session": latest.get(account["id"]),
             }
             for account in accounts
@@ -571,7 +658,8 @@ class OperatorStore:
                 raise HTTPException(409, "该邮箱对应的 IP 已被收回，请联系管理员")
             if connection.execute(
                 "SELECT 1 FROM sessions WHERE account_id = ? AND status IN "
-                "('submitting','submitted','completed') LIMIT 1", (account_id,)
+                "('submitting','submitted','completed') LIMIT 1",
+                (account_id,),
             ).fetchone():
                 raise HTTPException(409, "该邮箱已提交上号，不能重复上号")
             selection = {
@@ -588,11 +676,24 @@ class OperatorStore:
             connection.execute(
                 "INSERT INTO sessions(id, account_id, email, selection_json, status, "
                 "created_at, updated_at, operator_id) VALUES(?,?,?,?,?,?,?,?)",
-                (session_id, account_id, account["email"],
-                 json.dumps(selection, ensure_ascii=False), "creating", now, now, operator["id"]),
+                (
+                    session_id,
+                    account_id,
+                    account["email"],
+                    json.dumps(selection, ensure_ascii=False),
+                    "creating",
+                    now,
+                    now,
+                    operator["id"],
+                ),
             )
-            self._audit(connection, operator["username"], "session.create",
-                        email=account["email"], exit_ip=proxy["exit_ip"])
+            self._audit(
+                connection,
+                operator["username"],
+                "session.create",
+                email=account["email"],
+                exit_ip=proxy["exit_ip"],
+            )
         session = self.store.session(session_id)
         session["proxy_id"] = proxy["id"]
         return session
@@ -625,8 +726,11 @@ async def _platform_proxies(store, request: ProxyImport) -> list[PlatformProxy]:
             options = await ApiKeyClient(store.api_key_credential()).options()
             return [
                 PlatformProxy(
-                    id=str(ip["id"]), host=str(ip["server"]), port=int(ip["port"]),
-                    exit_ip=str(ip.get("observed_ip") or ip["server"]), group=group.get("name"),
+                    id=str(ip["id"]),
+                    host=str(ip["server"]),
+                    port=int(ip["port"]),
+                    exit_ip=str(ip.get("observed_ip") or ip["server"]),
+                    group=group.get("name"),
                 )
                 for group in options["groups"]
                 for ip in group.get("ips", [])
@@ -634,8 +738,11 @@ async def _platform_proxies(store, request: ProxyImport) -> list[PlatformProxy]:
         rows = await OneDayClient(store.credential()).proxies(request.node_id)
         return [
             PlatformProxy(
-                id=str(row["id"]), host=str(row["host"]), port=int(row["port"]),
-                exit_ip=str(row.get("exitIp") or row["host"]), group=row.get("group"),
+                id=str(row["id"]),
+                host=str(row["host"]),
+                port=int(row["port"]),
+                exit_ip=str(row.get("exitIp") or row["host"]),
+                group=row.get("group"),
             )
             for row in rows
             if row.get("host") and row.get("port")
@@ -677,8 +784,10 @@ async def submit_session(operators: OperatorStore, store, operator, session_id: 
     return store.update_session(
         session_id,
         SessionUpdateRequest(
-            status="submitted", job_id=str(job_id) if job_id else None,
-            result=public_result(result), error=None,
+            status="submitted",
+            job_id=str(job_id) if job_id else None,
+            result=public_result(result),
+            error=None,
         ),
     )
 
@@ -701,7 +810,8 @@ async def refresh_session(operators: OperatorStore, store, operator, session_id:
     return store.update_session(
         session_id,
         SessionUpdateRequest(
-            status=status, result=public_result(result),
+            status=status,
+            result=public_result(result),
             error=result.get("error") if status == "failed" else None,
         ),
     )

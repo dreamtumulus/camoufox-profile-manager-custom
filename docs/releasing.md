@@ -30,15 +30,13 @@ for package labels, integrity checks and normal OS approval prompts.
 ## Browser and location data sources
 
 Desktop builds bundle the browser the installed library pins. Upstream publishes
-those archives as release assets of `daijro/camoufox`, whose account answered
-404 in November 2026. When release discovery fails, `scripts/install_ci_browser.py`
-installs the identical pinned build from `scripts/mirror_browser.py`, which lists
-the mirror, the digests it accepts and the location-database source it selects.
-Do not widen that list without checking the digests against the source release.
+those archives as release assets of `daijro/camoucat`. When release discovery
+fails, `scripts/install_ci_browser.py` installs the identical pinned build from
+the fixed assets in `scripts/mirror_browser.py`, which lists their digests and
+the location-database source it selects. Update that list only after checking
+the digests against the source release.
 
-The library's default location source went away with that account, so the build
-selects its other source, "MaxMind GeoLite2", by name and lets the library
-download it. Name, download addresses and field paths then come from one entry
+The build selects "MaxMind GeoLite2" by name and lets the library download it. Name, download addresses and field paths then come from one entry
 in the library's `repos.yml`. Never store another publisher's database under a
 source's name: MaxMind's own GeoLite2-City nests the fields this source reads
 flat, opens without error and places every address in the country "NONE"
@@ -109,8 +107,8 @@ test checks the installed library for the required sequencer API as well.
    package metadata so its version is available to update checks.
 4. Download workflow artifacts and install them on real target systems. Verify
    first launch without Python/Node, browser installation progress/retry, create
-   and run a profile, restart from a different working directory, backups and
-   restore, Trash, closing running browsers with the manager, and reinstalling
+   and run a profile, restart from a different working directory, profile export
+   and import, Trash, closing running browsers with the manager, and reinstalling
    without data loss. Confirm a second launch gives a clear already-open message.
 5. Record the expected unsigned status and normal Gatekeeper/SmartScreen behavior
    of downloaded packages. No publisher certificate, Authenticode signature,
@@ -168,7 +166,7 @@ assets before packaging and compute checksums from the final files.
 ## Update boundaries
 
 Settings checks only the configured project's GitHub releases. Unsigned preview
-and stable releases prepare a backup and offer the project release URL; users
+and stable releases offer the project release URL; users
 close the manager and install manually. Keep complete pre-upgrade checkpoints and matching
 installers: older managers must not open a newer database schema.
 

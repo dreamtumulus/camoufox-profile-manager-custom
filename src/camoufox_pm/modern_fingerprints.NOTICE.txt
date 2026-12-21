@@ -1,0 +1,30 @@
+Modern device sample sources
+============================
+
+RTX 40 device profiles (143 profiles)
+-------------------------------------
+Source: clearcote-profiles and the Vinyzu chrome-fingerprints dataset
+Repository: https://github.com/clearcotelabs/clearcote-profiles
+Upstream data: https://github.com/Vinyzu/chrome-fingerprints
+License: GNU General Public License v3.0 (see modern_fingerprints.GPL-3.0.txt)
+Attribution: chrome-fingerprints Copyright (C) 2023 Vinyzu
+Changes: converted to the Camoufox/Firefox configuration schema; Firefox 159
+version-specific extension handling is applied by the converter. One non-ANGLE
+record was excluded.
+
+RTX 5080 device profile (1 profile)
+-----------------------------------
+Source: YSbrowser 6.16
+Repository: https://github.com/yuese-code/YSbrowser
+Release: https://github.com/yuese-code/YSbrowser/releases/tag/6.16
+License: PolyForm Noncommercial License 1.0.0
+(see modern_fingerprints.PolyForm-Noncommercial-1.0.0.txt)
+The WebGL1 and WebGL2 values were captured by running the official AppImage
+with --server-gpu-profile=rtx5080. Screen, CPU, memory and font values are
+synthetic defaults; they are not represented as a captured RTX 5080 computer.
+Commercial use requires permission from the YSbrowser rights holder.
+
+Apify data
+----------
+The remaining browser-level fingerprint fields are generated locally by
+fingerprint-generator 3.0.0 (Apify fingerprint-suite).

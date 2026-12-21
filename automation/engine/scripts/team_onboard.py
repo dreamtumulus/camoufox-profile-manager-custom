@@ -15,6 +15,10 @@ suphive（suphive.dev，配置节 [platform.suphive]，2026-12-01 接进来，�
     → 回填，平台回「后台部署中」就算完成，不等部署结果（约 40 秒后账号出现在平台上）。
 代理、授权的做法和 ccmax 一样；同一个成员在两个平台上用的是同一条子域名代理（「不能重复」是各平台自己查的）。
 
+tmdapi（tmdapi.com/vendor-portal，配置节 [platform.tmdapi]，2026-12-09 接进来，勾选项「上架到 tmdapi」，platforms/tmdapi.py）：
+    建上号会话（带代理）→ 平台给授权链接 → 在这个浏览器里授权出 code#state → 回填 → 等平台换凭证、校验、建号、检测完。
+    代理默认和别的平台一样用这个成员的子域名代理；secrets.ini 里 proxy_source = library / pool 时改用平台的 IP 库 / IP 池。
+
 授权怎么做（2026-11-30 用户定：「直接url打开点击操作 出图片再走打码」）：在这个浏览器里打开授权链接、点「Authorize」，
 和人手动授权一样（oauth_click.py）；弹了 hCaptcha 选图题、或者页面点不了，才改成打码平台出码 + 直接发授权请求（0.1 元/次）。
 
@@ -95,6 +99,9 @@ def platform_opts(ctx, kind: str, proxy: str) -> dict:
     if kind == "suphive":
         # RPM / RPS 不设置（12-01 用户定），表单里交空字符串；池子按调用方选的（空 = 默认）
         return {"proxy": proxy, "rpm_limit": "", "rps_limit": "", "connection_id": str(ctx.param("suphive_pool", "") or "").strip()}
+    if kind == "tmdapi":
+        # 只要代理（用不用它由 secrets.ini 的 proxy_source 定，见 platforms/tmdapi.py）；名称平台用授权出来的邮箱
+        return {"proxy": proxy}
     if kind in CITYWIND_KINDS:
         # Citywind 那一套后台（ccgateways，12-05 接进来）：只要代理。平台会把这条代理加进它的出口代理（顺带测通不通），
         # 再用它授权；分组、策略模板、CC 伪装模板都是平台默认的，platforms/citywind.py 自己取
@@ -133,9 +140,9 @@ def run(ctx):
         except OSError:
             proxy = ""
     proxy = proxy or _from_record(ctx.name)
-    if not proxy:
+    if not proxy and getattr(platforms.get(name), "NEEDS_FLOW_PROXY", True):
         raise RuntimeError("没有这个成员的子域名代理（流程没交过来，队伍记录里也找不到），没法上架")
-    ctx.log(f"上架到 {name} 用的代理：{mask_proxy(proxy)}")
+    ctx.log(f"上架到 {name} 用的代理：{mask_proxy(proxy)}" if proxy else f"上架到 {name}：流程没有交代理，由平台那边取")
     # 给哪个组织授权：刚加入的那个团队（team_join 记在账号配置的 team_org 里）。账号配置里没写 org_uuid 时用它，
     # 免得号名下有别的团队组织时挑错
     account = getattr(ctx, "account", None)

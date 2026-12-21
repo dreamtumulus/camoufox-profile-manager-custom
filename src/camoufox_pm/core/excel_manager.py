@@ -340,8 +340,8 @@ class ExcelManager:
         return BrowserSettings(
             os=row_data["os"] or "windows",
             screen=row_data["screen"] or "1920x1080",
-            window_width=int(row_data["window_width"]) if row_data["window_width"] else 1280,
-            window_height=int(row_data["window_height"]) if row_data["window_height"] else 720,
+            window_width=int(row_data["window_width"]) if row_data["window_width"] else 1920,
+            window_height=int(row_data["window_height"]) if row_data["window_height"] else 1080,
             languages=[lang.strip() for lang in row_data["languages"].split(",")]
             if row_data["languages"]
             else ["en-US", "en"],

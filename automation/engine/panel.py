@@ -577,6 +577,7 @@ def _open_identity(name, confirm_no_proxy, confirm_not_us, headless, desktop, ta
                       + ("（非支持地区或未知，已确认照开）" if not supported_region(exit_info["region"]) else "") + "\n")
             log.flush()
             queued_id = task_id or ((task_status(name) or {}).get("id") if has_queued_job(name) else "")
+            _note_launch_mode(name, headless)
             _procs[name] = subprocess.Popen(
                 launcher_command(name),
                 cwd=HERE,
@@ -625,6 +626,119 @@ def close_identity(name: str) -> dict:
             return {"ok": True, "message": "启动器已不在，已强制关闭残留的浏览器进程"}
     queue_job(name, prepare_job("close_browser"), True)   # 有脚本在跑会报错，提示先取消
     return {"ok": True}
+
+
+# ============ 人工介入：把某个身份的浏览器以有界面的方式交到用户手上 ============
+# 2026-12-09 用户：「过程中，有一个可以打开浏览器人工介入的按钮，如果遇到问题我可以直接打开浏览器进行观测或者直接接手」。
+# 套件里流程带起来的浏览器是无头的（ZLS_HEADLESS=1），出了问题什么都看不见。无头的浏览器变不成有界面的，所以：
+#   - 没开着：直接有界面打开（会话恢复上次的页面，登录态都在）；
+#   - 无头开着：取消它身上正在跑的脚本 → 优雅关掉 → 有界面重新打开（同一份浏览器数据，上次的页面会恢复）；
+#   - 本来就是有界面开着：把窗口拉到用户当前所在的桌面。
+# 有界面的浏览器照样接脚本：接手之后再点「开始 / 接着做」，流程就在这个看得见的窗口里跑，随时可以自己上手。
+# 打开前的代理和出口检查同手动打开一样（要好几秒），所以放到后台线程里做，接口马上返回，进展用 takeover_status 查。
+LAUNCH_MODE_FILE = "launch_mode.json"     # {"headless": 是不是无头, "at": 时刻}，每次起浏览器前写
+TAKEOVER_FILE = "takeover.json"           # {"at": 时刻}：用户什么时候点了人工介入（批量开队看到它就停在这个母号上）
+TAKEOVER_CLOSE_WAIT = 40                  # 等无头浏览器关掉最多这么多秒
+_takeovers = {}                           # 身份名 -> {"state": running/done/failed, "message", "at"}
+
+
+def _note_launch_mode(name: str, headless: bool) -> None:
+    try:
+        (identity_dir(name) / LAUNCH_MODE_FILE).write_text(
+            json.dumps({"headless": bool(headless), "at": time.time()}), "utf-8")
+    except OSError:
+        pass
+
+
+def launched_headless(name: str) -> bool:
+    """开着的这个浏览器是不是无头起的。没有记录（这段代码装上之前起的）时按引擎的默认算"""
+    try:
+        return bool(json.loads((identity_dir(name) / LAUNCH_MODE_FILE).read_text("utf-8")).get("headless"))
+    except (OSError, ValueError):
+        return os.environ.get("ZLS_HEADLESS") == "1"
+
+
+def identity_by_email(value: str) -> str:
+    """身份名或邮箱 → 身份名（母号的身份名就是邮箱，改过名的按邮箱找）"""
+    want = str(value or "").strip().lower()
+    if not want:
+        raise ValueError("要给身份名或邮箱")
+    for item in list_identities():
+        if want in (item["name"].lower(), str(item.get("email") or "").lower()):
+            return item["name"]
+    raise LookupError(f"没有身份「{value}」")
+
+
+def takeover_status(name: str) -> dict:
+    name = identity_by_email(name)
+    state = dict(_takeovers.get(name) or {"state": "", "message": ""})
+    running = identity_status(name)["status"] == "running"
+    state.update(name=name, running=running, headless=bool(running and launched_headless(name)))
+    return state
+
+
+def takeover(name: str) -> dict:
+    """人工介入（见上面的说明）。马上返回；实际的关 / 开在后台线程里做"""
+    name = identity_by_email(name)
+    load_meta(name)
+    _ensure_unlocked(name)
+    if _remote(name):
+        raise RuntimeError(f"身份「{name}」在成员机上，这台电脑打不开它的浏览器")
+    with _lock:
+        if (_takeovers.get(name) or {}).get("state") == "running":
+            return {"ok": True, "name": name, "message": _takeovers[name].get("message") or "正在打开"}
+        _takeovers[name] = {"state": "running", "message": "正在准备", "at": time.time()}
+    try:
+        (identity_dir(name) / TAKEOVER_FILE).write_text(json.dumps({"at": time.time()}), "utf-8")
+    except OSError:
+        pass
+    threading.Thread(target=_takeover, args=(name,), daemon=True, name=f"takeover-{name}").start()
+    return {"ok": True, "name": name, "message": "正在把浏览器以有界面的方式打开"}
+
+
+def _takeover(name: str) -> None:
+    def say(message: str, state: str = "running") -> None:
+        _takeovers[name] = {"state": state, "message": message, "at": time.time()}
+        print(f"人工介入 {name}：{message}", flush=True)
+
+    try:
+        if identity_status(name)["status"] == "running":
+            if not launched_headless(name):
+                try:
+                    from desktop_mover import move_browser_to_desktop
+                    move_browser_to_desktop(None, str(profile_dir(name)), log=lambda m: None, timeout=5)
+                except Exception as e:  # noqa: BLE001 - 拉不过来不算失败：窗口本来就在，任务栏里点得到
+                    say(f"浏览器本来就是有界面开着的（窗口没拉到当前桌面：{type(e).__name__}，到任务栏里点它）", "done")
+                    return
+                say("浏览器本来就是有界面开着的，窗口已经拉到当前桌面", "done")
+                return
+            status = task_status(name) or {}
+            if status.get("state") in ACTIVE_STATES:
+                say("无头浏览器里正有脚本在跑：先取消它")
+                signal_task(name, "cancel")
+            say("正在关掉无头浏览器")
+            deadline, asked = time.monotonic() + TAKEOVER_CLOSE_WAIT, False
+            while identity_status(name)["status"] == "running":
+                if not asked:
+                    try:
+                        close_identity(name)
+                        asked = True
+                    except RuntimeError:
+                        pass          # 脚本还没停下来，关闭命令排不进去：等一下再试
+                if time.monotonic() > deadline:
+                    if not _kill_orphan_browsers(name):
+                        raise RuntimeError(f"{TAKEOVER_CLOSE_WAIT} 秒了无头浏览器还没关掉，强制关也没成；先点「停止」再试")
+                    break
+                time.sleep(0.5)
+            time.sleep(1)             # 让 Firefox 把会话文件写完、放开配置目录
+        say("正在以有界面的方式打开浏览器（先检查代理和出口，要几秒）")
+        open_identity(name, confirm_no_proxy=True, headless=False)
+        say("浏览器已经以有界面的方式打开，上次的页面会恢复出来。可以直接在窗口里操作；"
+            "处理完再点「开始」或「继续这一队」，流程就在这个窗口里接着跑", "done")
+    except NeedsConfirm as e:
+        say(f"没有打开：{e}（出口不在支持地区时不替你确认，先换代理）", "failed")
+    except Exception as e:  # noqa: BLE001
+        say(f"没有打开：{type(e).__name__}: {str(e)[:300]}", "failed")
 
 
 def run_script(names: list, script: str, params: dict = None) -> list[dict]:
@@ -716,6 +830,25 @@ def _options_unfinished_teams() -> list:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return [[t["value"], t["text"]] for t in module.unfinished_teams()]
+
+
+def payment_ready(premium: int, standard: int) -> dict:
+    """母号自动付款要的东西齐不齐（账单地址、一张能付这笔钱的卡）：现读 scripts/team_stage.py 算，只读、不占卡。
+    返回 {"ready", "problems": [缺什么…], "price": 这些席位每月多少美元}"""
+    import importlib.util
+    from task_runner import SCRIPTS_DIR
+
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    spec = importlib.util.spec_from_file_location("_team_stage_ready", SCRIPTS_DIR / "team_stage.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    plan = {"premium": max(0, int(premium)), "standard": max(0, int(standard))}
+    problems = module.payment_problems(plan)
+    if plan["premium"] + plan["standard"] < 2:
+        problems.insert(0, "席位加起来至少要 2 个")
+    # price：这一队两笔付款（先订阅 2 个标准席位、再升级到这些席位）合计大约多少，见 team_stage.pay_budget
+    return {"ready": not problems, "problems": problems, "price": module.pay_budget(plan)}
 
 
 def _options_suphive_pools() -> list:
@@ -2191,6 +2324,19 @@ class Handler(BaseHTTPRequestHandler):
             import card_store
             rows = card_store.ledger()
             self._json(200, {"rows": rows, "cards": card_store.ledger_summary(rows)})
+        elif url.path == "/api/takeover":
+            try:
+                self._json(200, takeover_status(q.get("name") or ""))
+            except LookupError as e:     # 这个母号还没有身份（还没注册）：不是出错，只是没有浏览器可开
+                self._json(404, {"error": str(e)})
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
+        elif url.path == "/api/payment/ready":
+            # 母号自动付款前的检查：账单地址填全没有、卡库里有没有能付这些席位的卡（套件的开队页面拿它提示缺什么）
+            try:
+                self._json(200, payment_ready(int(q.get("premium") or 0), int(q.get("standard") or 0)))
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
         elif self.path == "/api/cards":
             # 卡号管理：列表里没有完整卡号和 CVC（card_store.public）。fallback = 卡号管理是空的时候付款页会用的那张
             # （config/secrets.ini 的 [team_billing]）的末 4 位，没有是空
@@ -2295,6 +2441,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True})
             elif self.path == "/api/close":
                 self._json(200, close_identity(body.get("name", "")))
+            elif self.path == "/api/takeover":
+                self._json(200, takeover(body.get("name", "")))
             elif self.path == "/api/account":
                 with _lock:
                     name = validate_name(body.get("name", ""))

@@ -79,9 +79,7 @@ def _stop_server(server: uvicorn.Server, thread: threading.Thread) -> bool:
     return not thread.is_alive() and not server.force_exit
 
 
-def run_desktop(
-    host: str = "127.0.0.1", port: int = 0, title: str = "赵露思 上号系统"
-) -> None:
+def run_desktop(host: str = "127.0.0.1", port: int = 0, title: str = "赵露思 上号系统") -> None:
     """Serve on a reserved socket and stop browsers/server when the window closes."""
     try:
         import webview
@@ -90,7 +88,7 @@ def run_desktop(
             "Desktop mode needs pywebview. From source, run: uv sync --extra desktop"
         ) from exc
 
-    from camoufox_pm.config import bootstrap_desktop, get_settings
+    from camoufox_pm.config import FIRST_PAGE, bootstrap_desktop, get_settings
 
     bootstrap_desktop()
     settings = get_settings()
@@ -115,6 +113,11 @@ def run_desktop(
             os.environ["CPM_HOST"] = host
             os.environ["CPM_PORT"] = str(actual_port)
             get_settings.cache_clear()
+            # This process holds the data folder's lock: an onboarding that is in
+            # the log's files and was never uploaded was cut short, and is sent now.
+            from camoufox_pm.core.rpa_onboarding import log_upload
+
+            log_upload.single_instance = True
             from camoufox_pm.main import app
 
             server = uvicorn.Server(
@@ -131,7 +134,7 @@ def run_desktop(
                     )
                 ui_host = "127.0.0.1" if host in ("0.0.0.0", "127.0.0.1") else host
                 window = webview.create_window(
-                    title, f"http://{ui_host}:{actual_port}/", width=1280, height=800
+                    title, f"http://{ui_host}:{actual_port}{FIRST_PAGE}", width=1280, height=800
                 )
                 if window is None:
                     raise RuntimeError("The native window could not be created.")

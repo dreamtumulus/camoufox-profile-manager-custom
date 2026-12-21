@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
@@ -103,6 +103,10 @@ jobs:
       - name: Test stage two workflows
         working-directory: .
         run: uv run python web/tests/stage_two_ui.py
+
+      - name: Grouped profile list UI contracts
+        working-directory: .
+        run: uv run python web/tests/profile_groups_ui.py
 
       - name: Stage three access UI contracts
         working-directory: .

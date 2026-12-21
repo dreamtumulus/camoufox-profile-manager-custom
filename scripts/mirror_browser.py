@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Install the pinned Camoufox build from documented mirrors when upstream is gone.
+"""Install the pinned browser from fixed release assets when discovery is unavailable.
 
-Upstream publishes every browser as a GitHub release asset of `daijro/camoufox`.
-That repository answered 404 for the whole account in November 2026, so release
-discovery -- and the location database source that lived beside it -- stopped
-working. Builds still have to be reproducible, so this module carries the exact
-asset digests for the build the installed library pins, and refuses anything
-that does not match them.
+The installed library selects the browser build. This module carries the exact
+asset digests for that build and refuses anything that does not match them. The
+browser was renamed Camoucat upstream; the Camoufox compatibility package and
+this project's public naming remain unchanged.
 
 Only the desktop build uses this: a shipped installer carries the browser, so
-the mirror is a build-time dependency, not something an installed app needs.
+the fixed release assets are a build-time dependency, not something an installed
+app needs.
 """
 
 import json
@@ -21,33 +20,36 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-# The mirror republished the upstream release byte for byte and recorded the
-# source release (daijro/camoufox v158.0.1-beta.41) in its manifest.json.
-MIRROR_REPOSITORY = "jo-inc/camofox-browser"
-MIRROR_TAG = "camoufox-backup-428447379"
-MIRROR_BASE = f"https://github.com/{MIRROR_REPOSITORY}/releases/download/{MIRROR_TAG}"
+# Fixed assets from the release paired with camoufox 0.5.11.
+RELEASE_REPOSITORY = "daijro/camoucat"
+RELEASE_TAG = "v159.0-beta.47"
+RELEASE_BASE = f"https://github.com/{RELEASE_REPOSITORY}/releases/download/{RELEASE_TAG}"
 
-# Digests published by the mirror, matching the pinned release's asset sizes.
+# Digests published by the release API, with the corresponding asset sizes.
 BROWSER_ASSETS = {
     "lin.arm64": (
-        "60e25f6eb95e13d9ec655bc02913d51057e669cb31542e6ace9d2190ab5380af",
-        1297503606,
+        "634f6943d4992cff6f92075cf3518b47535c9fa051d177619ac930ce95abe44d",
+        1305573208,
     ),
     "lin.x86_64": (
-        "3f2eb1d0451fa58e45e43e55f5e6181565069791ae60c0574f0ceb1f01341c33",
-        1303577033,
+        "f359e01ce62354b83a8a6f78c44eebd01ccb563a95186c1babe84260453a0940",
+        1313077463,
     ),
     "mac.arm64": (
-        "9038f86d666c9780b6fff199d488737b8596c01f24e3e517845a0ecfb0cf8add",
-        1297694189,
+        "97a1df3e03d45fa9f5d4210dbaecdc3b5e2db0316e0444af483978a94c7ee39b",
+        1303273847,
     ),
     "mac.x86_64": (
-        "1afd6caa1e82caa41a4f56d8519f673e36b0835700b1c9c904e78a84c5711f3a",
-        1305712546,
+        "c45c980b4a9afd31c2f79ed01529aad0510b902eb6fe3b3476cc1f62d16d1ce0",
+        1311316760,
+    ),
+    "win.i686": (
+        "b7c1563462b883683428e80cb205a8ed37e317ac8173f519c65b4f4bf79ba446",
+        1310965893,
     ),
     "win.x86_64": (
-        "2644bd14f1cc345c768f6a70b576bcc87eb3d0bf0df54856d6fe0bbc3027515f",
-        1320075455,
+        "11aa92ad4febae5d8bfcc0675d129684e72b93db8fbb65f1d9b8a2e754765604",
+        1328086239,
     ),
 }
 
@@ -118,11 +120,11 @@ def seed_browser() -> Path:
         _activate(target, pin)
         return target
 
-    name = f"camoufox-{pin.version}-{pin.build}-{key}.zip"
+    name = f"camoucat-{pin.version}-{pin.build}-{key}.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".cpm-mirror-") as workspace:
         archive = Path(workspace) / name
-        _download(f"{MIRROR_BASE}/{name}", archive)
+        _download(f"{RELEASE_BASE}/{name}", archive)
         downloaded = archive.stat().st_size
         if downloaded != size:
             raise SystemExit(f"{name} is {downloaded} bytes; the pinned size is {size}")
@@ -167,7 +169,7 @@ def _activate(target: Path, pin) -> None:
 
 def seed_geoip() -> None:
     """Select the location source that is still published and install its database."""
-    from camoufox import geolocation
+    from camoucore import geolocation
 
     from camoufox_pm.core.browser_install import geoip_lookup_works
 

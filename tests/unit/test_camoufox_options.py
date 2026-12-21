@@ -56,15 +56,15 @@ def test_webrtc_mode_replace_does_not_block():
 
 
 def test_stable_canvas_sets_the_pref_and_is_off_by_default():
-    """Off by default: the default keeps cross-site unlinkability."""
+    """Off by default: Camoucat's native rendering plan owns canvas protection."""
     default = Profile(name="d").to_camoufox_launch_options()
-    prefs = default["firefox_user_prefs"]
-    assert prefs["privacy.fingerprintingProtection"] is True
-    assert "privacy.baselineFingerprintingProtection" not in prefs
+    assert "firefox_user_prefs" not in default
+    assert "canvas_noise" not in default
 
     stable = Profile(
         name="s", browser_settings=BrowserSettings(stable_canvas=True)
     ).to_camoufox_launch_options()
+    assert stable["canvas_noise"] is False
     assert stable["firefox_user_prefs"] == {"privacy.baselineFingerprintingProtection": False}
 
 
@@ -74,6 +74,17 @@ def test_window_tuple_from_width_height():
         browser_settings=BrowserSettings(window_width=1024, window_height=768),
     )
     assert p.to_camoufox_launch_options()["window"] == (1024, 768)
+
+
+def test_default_profile_locks_1920x1080_screen_and_window():
+    p = Profile(name="default-1080p")
+    opts = p.to_camoufox_launch_options()
+    assert p.browser_settings.screen == "1920x1080"
+    assert opts["window"] == (1920, 1080)
+    assert opts["screen"].min_width == 1920
+    assert opts["screen"].max_width == 1920
+    assert opts["screen"].min_height == 1080
+    assert opts["screen"].max_height == 1080
 
 
 def test_default_config_uses_desktop_browser_chrome():

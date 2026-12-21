@@ -2,12 +2,12 @@
 
 A profile's `browser_settings` control how Camoufox launches the browser. For
 synthetic identities the manager draws a complete Firefox fingerprint directly
-from [Scrapfly fpgen](https://github.com/scrapfly/fingerprint-generator), then
+from [Apify fingerprint-suite](https://github.com/apify/fingerprint-suite), then
 Camoufox converts it and applies its coherence checks. The manager does not
 hand-pick a user agent or WebGL renderer, because inconsistent values are easy
 to detect.
 
-This document describes Camoufox **0.5.9 / 158.0.1-beta.41**. See
+This document describes Camoufox **0.5.11 / 159.0-beta.47**. See
 [Camoufox compatibility](camoufox-compatibility.md) for the supported pair and
 upgrade procedure. Measurements from older builds are labelled separately.
 
@@ -21,7 +21,7 @@ upgrade procedure. Measurements from older builds are labelled separately.
 | `languages`            | list[str]   | e.g. `["en-US", "en"]`                        |
 | `timezone`             | str \| null | e.g. `Europe/Berlin`; forwarded to Camoufox   |
 | `locale`               | str \| null | e.g. `en_US`                                  |
-| `window_width/height`  | int \| null | Browser window size                           |
+| `window_width/height`  | int \| null | Window size of a profile that has no pinned machine yet; a pinned profile opens maximized (see below) |
 | `geolocation`          | dict \| null| `{lat, lon, accuracy?}`; enables spoofed geo  |
 | `hardware_concurrency` | int \| null | CPU cores reported to the page                |
 | `device_memory`        | int \| null | Stored intent (not all values map to Camoufox)|
@@ -88,6 +88,37 @@ Only the machine is frozen:
 Location and locale are deliberately left out: freezing them would pin a Berlin
 timezone onto a profile that later moves to a Tokyo proxy, and a timezone that
 contradicts the exit IP is easier to spot than no spoofing at all.
+
+### What follows the computer instead
+
+Three things of the pin are stored but not handed to a browser that is started
+with a window. They follow the computer the application is being used on
+(`core/host_device.py`):
+
+| | What a page sees |
+| --- | --- |
+| The screen (`screen.*`) | This computer's own display, at its own scaling. |
+| The window (`window.*`) | A window maximized from its first frame; Restore goes to a window in the middle of the screen. `window_width/height` is not used. |
+| The graphics card (`webGl*`) | This computer's own, **when the pin is of this computer's operating system**. A profile pinned as another system cannot claim this computer's card and keeps the one it was pinned with. |
+
+Everything else is replayed from the pin as before: the user agent and platform,
+the processor, fonts, voices, media devices and the audio seed.
+
+What this gives up: on one computer every profile now shows the same screen and,
+for profiles of that computer's system, the same graphics card. Moved to another
+computer, a profile shows that computer's.
+
+The pin itself is not rewritten, so the values it was made with are still there.
+A browser started without a window is handed the whole pin, as before. A launch
+that asks for a window size (`window_size` in the launch request) opens at that
+size instead of maximized, and still shows this computer's screen and card.
+
+The window is maximized by saying so in the profile's data folder
+(`xulstore.json`, Firefox's own record of how its windows were left) before each
+launch. This computer's card is read by starting the browser once per browser
+build, without a window on macOS, and kept in `host-gpu.json` beside the
+database; without that, Camoufox would start and close a second browser before
+every first launch of a session.
 
 Legacy pins may contain `canvas:seed` or `fonts:spacing_seed` from older builds.
 Camoufox 0.5.8 no longer generates those fields. Preserving an old config value
@@ -241,8 +272,9 @@ the costume without the memory.
 
 These are properties of Camoufox and Firefox, not of this manager:
 
-- **Canvas image export is randomised by default.** Current browser tests cover
-  repeated launches and cross-site behavior on the supported pair:
+- **Canvas image export is controlled by `stable_canvas`.** Generated Windows
+  profiles keep it stable; other profiles retain the privacy default. Current
+  browser tests cover repeated launches and cross-site behavior on the supported pair:
 
   | Scope | Canvas hash |
   | ----- | ----------- |
@@ -258,8 +290,8 @@ These are properties of Camoufox and Firefox, not of this manager:
 
   | | Same site, relaunched | Different sites |
   | --- | --- | --- |
-  | `stable_canvas` off (default) | different every launch | different |
-  | `stable_canvas` on | identical in the tested renderer environment | identical |
+  | `stable_canvas` off | different every launch | different |
+  | `stable_canvas` on (generated Windows profiles) | identical in the tested renderer environment | identical |
 
   The right-hand column is the cost: a stable canvas is the same everywhere, so
   two sites can tell they are looking at one machine. That is exactly what real
@@ -291,7 +323,8 @@ These are properties of Camoufox and Firefox, not of this manager:
 - **`screen` is not sent to the browser.** It is generated, stored and shown, but
   Camoufox derives the real screen metrics itself.
 - **SOCKS4 credentials are unsupported.** Use SOCKS5 or HTTP/HTTPS for
-  authenticated proxies. The manager handles SOCKS5 authentication through a
-  session-scoped loopback relay; see [proxy-library.md](proxy-library.md).
+  authenticated proxies. Direct SOCKS5 launches use Camoucat's native
+  authentication and UDP support; a session-scoped relay remains for SOCKS4 and
+  chained front proxies. See [proxy-library.md](proxy-library.md).
 - **Changing `os` does not recompute the rest.** Screen size, locale and fonts
   keep their previous values; use *Regenerate fingerprint* for a consistent set.

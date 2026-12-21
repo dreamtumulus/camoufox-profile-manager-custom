@@ -18,7 +18,7 @@ def stage_geoip(destination: Path) -> None:
     to stop the build here. Only the selected source is copied: whatever else a
     build machine's cache holds is not part of what was checked.
     """
-    from camoufox import geolocation
+    from camoucore import geolocation
 
     from camoufox_pm.core.browser_install import geoip_lookup_works
 

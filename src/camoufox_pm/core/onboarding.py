@@ -111,7 +111,9 @@ def _stored_config() -> dict[str, Any]:
 
 def _admin_token_stored() -> bool:
     """Whether this installation can still act as the shared server's administrator."""
-    return bool(os.environ.get("CPM_ONBOARDING_SERVER_TOKEN") or _stored_config().get("server_token"))
+    return bool(
+        os.environ.get("CPM_ONBOARDING_SERVER_TOKEN") or _stored_config().get("server_token")
+    )
 
 
 def forget_admin_token() -> dict[str, Any]:
@@ -123,7 +125,8 @@ def forget_admin_token() -> dict[str, Any]:
     """
     if os.environ.get("CPM_ONBOARDING_SERVER_TOKEN"):
         raise OnboardingError(
-            "管理员令牌来自环境变量 CPM_ONBOARDING_SERVER_TOKEN，请在系统环境中移除", 409,
+            "管理员令牌来自环境变量 CPM_ONBOARDING_SERVER_TOKEN，请在系统环境中移除",
+            409,
             "admin_token_from_environment",
         )
     stored = _stored_config()
@@ -347,7 +350,9 @@ class RemoteClient:
                     headers={"Authorization": f"Bearer {self.token}"} if self.token else {},
                 )
         except httpx.HTTPError as exc:
-            raise OnboardingError(f"无法连接共享服务器：{type(exc).__name__}", 503, "remote_unavailable") from exc
+            raise OnboardingError(
+                f"无法连接共享服务器：{type(exc).__name__}", 503, "remote_unavailable"
+            ) from exc
         if response.status_code == 401 and self.is_operator:
             forget_operator_login()
             raise OnboardingError("登录已失效，请重新登录", 409, "operator_login_required")
@@ -418,7 +423,9 @@ class RemoteClient:
     async def delete_account(self, account_id: str) -> None:
         await self.request("DELETE", f"/v1/accounts/{account_id}")
 
-    async def create_session(self, account_id: str, email: str, selection: Selection) -> dict[str, Any]:
+    async def create_session(
+        self, account_id: str, email: str, selection: Selection
+    ) -> dict[str, Any]:
         return await self.request(
             "POST",
             "/v1/sessions",
@@ -435,7 +442,9 @@ class RemoteClient:
     async def update_session(self, session_id: str, **values: Any) -> dict[str, Any]:
         if self.is_operator:
             # The server owns the platform result; an operator reports progress only.
-            values = {key: value for key, value in values.items() if key not in {"result", "job_id"}}
+            values = {
+                key: value for key, value in values.items() if key not in {"result", "job_id"}
+            }
         return await self.request("PATCH", f"{self._sessions}/{session_id}", values)
 
     async def session_secret(self, session_id: str) -> str:
@@ -463,7 +472,9 @@ class OneDayClient:
                     headers=headers,
                 )
         except httpx.HTTPError as exc:
-            raise OnboardingError(f"无法连接 1dayApi：{type(exc).__name__}", 503, "oneday_unavailable") from exc
+            raise OnboardingError(
+                f"无法连接 1dayApi：{type(exc).__name__}", 503, "oneday_unavailable"
+            ) from exc
         if not response.is_success:
             raise _response_error(response, "1dayApi")
         result = response.json()

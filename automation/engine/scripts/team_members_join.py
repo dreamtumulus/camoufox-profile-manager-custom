@@ -67,6 +67,7 @@ PARAMS = [
     {"name": "parallel", "group": "成员", "label": "成员同时做（同时开的窗口数 = 还空着的席位数）；不勾 = 一个一个做", "type": "bool", "default": True},
     {"name": "ccgateways", "group": "上架", "label": "成员加入后上架到 ccgateways（已经加入、还没上架成功的也会补上）", "type": "bool", "default": False},
     {"name": "distill5", "group": "上架", "label": "成员加入后上架到 D5（已经加入、还没上架成功的也会补上）", "type": "bool", "default": False},
+    {"name": "tmdapi", "group": "上架", "label": "成员加入后上架到 tmdapi（已经加入、还没上架成功的也会补上）", "type": "bool", "default": False},
     {"name": "ccmax_s1", "group": "上架", "per_account": "s1", "label": "成员加入后上架到 ccmax S1（已经加入、还没上架成功的也会补上）", "type": "bool", "default": False},
     {"name": "suphive", "group": "上架", "label": "成员加入后上架到 suphive（已经加入、还没上架成功的也会补上）", "type": "bool", "default": False},
     {"name": "suphive_pool", "group": "上架", "show_when": {"suphive": True}, "label": "suphive 上架到哪个池子", "type": "select", "default": "",
@@ -89,7 +90,9 @@ EXTRA_LIMIT = 6
 # 所以 S1 的目标按配置现算，这里只留固定的
 # ccgateways = supper.ccgateways.com（Citywind 那一套后台，platforms/ccgateways.py；12-05 用户：「上架新增 [platform.ccgateways]」）
 # D5 = distill5.iwz.cc（同一套后台，配置节 [platform.distill5]，platforms/distill5.py；12-05 用户：「把D5平台对接进来」）
-ONBOARD_TARGETS = {"suphive": ("suphive", "suphive"), "ccgateways": ("ccgateways", "ccgateways"), "distill5": ("distill5", "D5")}
+# tmdapi = tmdapi.com/vendor-portal（上号平台·供应商端，配置节 [platform.tmdapi]，platforms/tmdapi.py；12-09 用户：「把这个平台对接到这个系统」）
+ONBOARD_TARGETS = {"suphive": ("suphive", "suphive"), "ccgateways": ("ccgateways", "ccgateways"), "distill5": ("distill5", "D5"),
+                   "tmdapi": ("tmdapi", "tmdapi")}
 ONBOARD_SCRIPT = "team_onboard"
 # SSO 成员勾了上架时，先拿第一个平台的授权链接在成员窗口打开、跳登录页 SSO 登录、登录完直接回同意页授权（join_members 里的
 # combined_plan，12-05 用户定：「这样路径最优」）。走不通（还没登录就卡住）自动退回「先登录、再上架」。False = 一直走老路
@@ -128,7 +131,9 @@ def live_members(ctx, out, team: dict, keep_open: bool = False) -> tuple:
     import domain_fill as flow
     from identity_store import is_running, load_team_seats
 
-    admin, org = team["admin"], team["org"]
+    # 组织 ID 可以还没有（「添加已有队伍」登记的队伍，母号没在这台机器上登录过）：留空让 team_roster 用页面请求里的那个，
+    # 读回来记进队伍记录（调用方存盘）
+    admin, org = team["admin"], str(team.get("org") or "")
     was_open = is_running(admin)
     asked = time.time()
     try:
@@ -137,6 +142,9 @@ def live_members(ctx, out, team: dict, keep_open: bool = False) -> tuple:
         if not was_open and not keep_open and is_running(admin):
             flow.close_admin(ctx, out, admin, force=True)      # 这次为了核对才打开的：查完关掉
     snap = load_team_seats(admin) or {}
+    if not org and snap.get("org") and float(snap.get("updated") or 0) >= asked - 5:
+        org = team["org"] = str(snap["org"])
+        out.log(f"这一队的组织 ID 记下了：{org}")
     if snap.get("org") != org or float(snap.get("updated") or 0) < asked - 5:
         raise RuntimeError("管理员那边没留下这次核对的结果")
     me = str(load_account(admin).get("email") or admin).lower()
@@ -156,6 +164,7 @@ def sync_members(ctx, out, team: dict, save=None, keep_open: bool = False) -> ob
     反过来，记录里是已加入、团队里其实已经没有这个人了（被人手动踢了）：记成 left，以后不再安排它。
     返回团队里还空着的席位数（None = 没查成：只记一笔，照记录接着做）"""
     log = out.log
+    had_org = team.get("org")
     try:
         inside, free, text = live_members(ctx, out, team, keep_open)
     except Exception as e:
@@ -163,6 +172,8 @@ def sync_members(ctx, out, team: dict, save=None, keep_open: bool = False) -> ob
             raise
         log(f"没能核对团队里现在有谁（{str(e)[:160]}），按记录接着做")
         return None
+    if team.get("org") != had_org and save:
+        save()          # 这次核对才读到组织 ID（登记进来的已有队伍）
     status = team.setdefault("member_status", {})
     mine = {m.lower(): m for m in team.get("members") or []}
     found, strangers = [], []
@@ -322,6 +333,16 @@ def onboard_targets(ctx) -> list:
     return s1 + [target for key, target in ONBOARD_TARGETS.items() if ctx.param(key, False)]
 
 
+def flow_proxy_optional(platform: str) -> bool:
+    """这个平台没有流程交过来的代理也能上架：平台自己有 IP 库 / IP 池（platforms/tmdapi.py 的 NEEDS_FLOW_PROXY = False）。
+    这台机器没配「源代理 + 子域名」那一套（要不到子域名）时，这种平台照样上架，别的平台还是上架不了"""
+    import platforms
+    try:
+        return not getattr(platforms.get(platform), "NEEDS_FLOW_PROXY", True)
+    except Exception:
+        return False
+
+
 def host_slots(targets: list) -> int:
     """一个成员上架要几个不同的子域名：同一个平台不让两个号用同一条代理，所以勾了几个 S1 账号就要几个；
     别的平台（suphive）和第一个 S1 账号共用一个。没勾上架是 0"""
@@ -423,6 +444,10 @@ def check_platforms(targets: list, ctx=None) -> None:
                 # 只读：登录 + 拉池子（接入通道），没有合适的、或者这次选的池子不在，它自己会报
                 p._connection_id(str(ctx.param("suphive_pool", "") or "") if ctx is not None else "")
                 continue
+            if hasattr(p, "preflight"):
+                # 平台自己带上架前检查的（tmdapi）：只读——登录、供应商账号是 active、要用 IP 库时库里有空闲代理
+                p.preflight()
+                continue
             if hasattr(p, "_outbound_proxy"):
                 # Citywind 那一套后台（ccgateways 等）：只读——登录 + 拉分组和策略模板，没有可选的分组它自己会报
                 p._defaults()
@@ -488,7 +513,11 @@ def join_members(ctx, out, team: dict, want: int = 0, save=None, more=None, prox
                 if type(e).__name__ == "TaskCancelled":
                     raise
                 state["hosts_error"] = str(e)[:160]
-                out.log(f"上架用的子域名没要到：{e}（成员照常加入；这次上架不了的，之后勾着再执行会补）", quiet=True)
+                own = [label for name, label in onboard if flow_proxy_optional(name)]
+                out.log(f"上架用的子域名没要到：{e}（成员照常加入；"
+                        + (f"{'、'.join(own)} 用平台自己那边的代理，照样上架" if len(own) == len(onboard) else
+                           "这次上架不了的，之后勾着再执行会补" + (f"；{'、'.join(own)} 用平台自己那边的代理，照样上架" if own else ""))
+                        + "）", quiet=True)
 
     def record(name: str, value: dict) -> None:
         with lock:
@@ -526,14 +555,18 @@ def join_members(ctx, out, team: dict, want: int = 0, save=None, more=None, prox
 
         platform, label = onboard[0]
         host = member_host(o, name, platform)
-        if not host:
-            return None
-        settle_hosts(team, o.log, host=host)
-        proxy = team_onboard.platform_proxy(team.get("member_source_proxy") or team_proxy_source(), host)
-        # 代理交接文件放身份目录外面：老号登录前要重建浏览器，身份目录整个删掉重建（team_onboard.HANDOFF_DIR）
         path = team_onboard.handoff_path(name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(proxy, "utf-8")
+        if not host:
+            if not flow_proxy_optional(platform):
+                return None
+            # 要不到子域名、但这个平台自己有代理（tmdapi 的 IP 库 / IP 池）：不交代理，照样先拿授权链接再登录
+            path.unlink(missing_ok=True)       # 以前留下的交接文件不能被当成这次的代理
+        else:
+            settle_hosts(team, o.log, host=host)
+            proxy = team_onboard.platform_proxy(team.get("member_source_proxy") or team_proxy_source(), host)
+            # 代理交接文件放身份目录外面：老号登录前要重建浏览器，身份目录整个删掉重建（team_onboard.HANDOFF_DIR）
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(proxy, "utf-8")
         step = (f"打开 {label} 的授权链接 → SSO 登录 → 授权上架", ONBOARD_SCRIPT,
                 {"platform": platform, "org": org or "", "sso_login": True, **team_onboard.extra_params(ctx, platform)}, STEP_TIMEOUT)
         return platform, label, [step]
@@ -550,19 +583,27 @@ def join_members(ctx, out, team: dict, want: int = 0, save=None, more=None, prox
             slot = host_slot(onboard, platform)
             host = member_host(o, name, platform)
             result = {"ok": False, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-            if not host:
+            if not host and not flow_proxy_optional(platform):
                 result["error"] = "没有上架用的子域名" + (f"（{state['hosts_error']}）" if state["hosts_error"] else "")
                 o.log(f"成员 {name} 没法上架到 {label}：{result['error']}", quiet=True)
             else:
                 swapped = False
                 while True:
-                    # 代理带账号密码，不走脚本参数：写到它身份目录的文件里，子脚本读完就删
-                    settle_hosts(team, o.log, host=host)
-                    proxy = team_onboard.platform_proxy(team.get("member_source_proxy") or team_proxy_source(), host)
-                    (identity_dir(name) / team_onboard.PROXY_FILE).write_text(proxy, "utf-8")
+                    if host:
+                        # 代理带账号密码，不走脚本参数：写到它身份目录的文件里，子脚本读完就删
+                        settle_hosts(team, o.log, host=host)
+                        proxy = team_onboard.platform_proxy(team.get("member_source_proxy") or team_proxy_source(), host)
+                        (identity_dir(name) / team_onboard.PROXY_FILE).write_text(proxy, "utf-8")
+                    else:
+                        # 要不到子域名、但这个平台自己有代理（tmdapi 的 IP 库 / IP 池）：不交代理，由平台那边取
+                        team_onboard.handoff_path(name).unlink(missing_ok=True)
                     try:
+                        # SSO 的队伍：成员的浏览器登录掉了（进队之后隔了一阵才上架、窗口关过）时，授权链接会被带到登录页，
+                        # 让它就地用 SSO 登录再授权（2026-12-09 用户：「子号，席位，也是需要先登录，才能上台子的」）。
+                        # 登录着的不受影响；org 指定给这个团队授权
+                        login = {"sso_login": True, "org": org or ""} if sso else {}
                         result["message"] = flow.run_step(c, o, name, len(steps) + 1 + k, f"上架到 {label}", ONBOARD_SCRIPT,
-                                                          {"platform": platform, **team_onboard.extra_params(ctx, platform)},
+                                                          {"platform": platform, **login, **team_onboard.extra_params(ctx, platform)},
                                                           STEP_TIMEOUT, len(steps) + len(onboard))[:200]
                         result["ok"] = True
                         result.pop("error", None)
@@ -571,7 +612,7 @@ def join_members(ctx, out, team: dict, want: int = 0, save=None, more=None, prox
                         result["error"] = e.message[:200]
                         # 平台说这条代理用不了（被占用 / 409 / 加不进出口代理）：换一个新子域名再试一次
                         # （12-05 用户：「代理失败的换一个新子域名」）。只换一次，再不行就留着之后补
-                        if not swapped and team_member_proxy.proxy_failed(e.message):
+                        if host and not swapped and team_member_proxy.proxy_failed(e.message):
                             swapped = True
                             try:
                                 with lock:

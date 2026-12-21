@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 
 [[package]]
@@ -48,13 +48,30 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "camoufox", extras = ["geoip"], specifier = "==0.5.10b2" },
+    { name = "camoufox", extras = ["geoip"], specifier = "==0.5.11" },
     { name = "curl-cffi", specifier = ">=0.17.0" },
 ]
 
 [[package]]
-name = "camoufox"
-version = "0.5.10b2"
+name = "camoucat"
+version = "0.5.11"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "camoucore" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a3/e6/a894edb1acf353612ab55d447e7348a4dd3285854254ce77230025a2d476/camoucat-0.5.11.tar.gz", hash = "sha256:d26c11e45dfa155377d339fbf9b9f860ebcc1f98a2219a46d8d5d78dbb81e616", size = 40730, upload-time = "2026-12-13T20:26:44.43Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2d/0d/c56d4302d9c121ca87f1d3cb6b30c8927a568600c44bd12e7b3a379aea8f/camoucat-0.5.11-py3-none-any.whl", hash = "sha256:1b439ea50d989eb9923ffdd06c1bdbbb620748c1fd59393d447ac1061c0bac51", size = 23926, upload-time = "2026-12-13T20:26:43.32Z" },
+]
+
+[package.optional-dependencies]
+geoip = [
+    { name = "camoucore", extra = ["geoip"] },
+]
+
+[[package]]
+name = "camoucore"
+version = "0.8.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fpgen" },
@@ -74,14 +91,31 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "ua-parser" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d4/7c/a2ee7cc529b3b24cd53d3e7b43f60278efd3087136da4f9cb77e1f8d2ae8/camoufox-0.5.10b2.tar.gz", hash = "sha256:20565e2732c08ca754be98f33efa4ea6896cfaa866e5a0805f39205fb3d61392", size = 239898, upload-time = "2026-11-22T23:33:07.687Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2a/7f/cc5f50ed0057a0b0be34317fab876772310ea69e7b61d4883e061b6e6d6e/camoucore-0.8.1.tar.gz", hash = "sha256:64b799306a3199417d021cdc1d6354c687fe7b294c3d13d9f7ea60b65b294fb9", size = 356415, upload-time = "2026-12-13T04:13:37.671Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/ff/a417360b1882f3a61f89a6d5058eca8509c24dd7040f160025288f994efb/camoufox-0.5.10b2-py3-none-any.whl", hash = "sha256:e387227d256d260f74b71d7c8c57eb1011be06983bfe5ca92d78b283122b3ff4", size = 249866, upload-time = "2026-11-22T23:33:06.385Z" },
+    { url = "https://files.pythonhosted.org/packages/02/fc/502f635b264cd862f4d47bcab9bd8e8d6d4f7e6fcdbbfdccaad78061d433/camoucore-0.8.1-py3-none-any.whl", hash = "sha256:0d63b5f59230dc7264b8462e9589ad41ac022d3a6bf80e7be9c776054c549580", size = 393358, upload-time = "2026-12-13T04:13:35.905Z" },
 ]
 
 [package.optional-dependencies]
 geoip = [
     { name = "maxminddb" },
+]
+
+[[package]]
+name = "camoufox"
+version = "0.5.11"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "camoucat" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/20/0f/19fa1bba4166e2298d816fb6a5a4f6d71b0f13cf808f3fe0b5fef835e394/camoufox-0.5.11.tar.gz", hash = "sha256:e041e9fd9528a03523ed1a51f63920e9abed0ab3e9241b734567d98de9e93449", size = 2779, upload-time = "2026-12-13T16:36:20.956Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/64/5b/9c031fe81a72459f92eaab1c00d05c6b398800846ddd33e33f1539caa828/camoufox-0.5.11-py3-none-any.whl", hash = "sha256:a356386322c81da979c6fb1981f1f12c6d12637de3dce9372045216acaee919a", size = 4482, upload-time = "2026-12-13T16:36:20.018Z" },
+]
+
+[package.optional-dependencies]
+geoip = [
+    { name = "camoucat", extra = ["geoip"] },
 ]
 
 [[package]]
@@ -670,14 +704,14 @@ wheels = [
 
 [[package]]
 name = "myuri"
-version = "5.1.0"
+version = "5.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cursory" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a6/df/14cc464754f9c312d0327ca8a6151e96d9a3b826d848c7a839c21bcdcb14/myuri-5.1.0.tar.gz", hash = "sha256:761d2f8dd7f4a49376d2c251789c7661a52ce1438e375c5dd25c687b8f189279", size = 83994, upload-time = "2026-11-20T05:40:53.255Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/08/b7/aed4c2d6d5717a2f77dba820771d5acaf77ebe8989ace82176a047a4d3b3/myuri-5.1.1.tar.gz", hash = "sha256:fb54d60589f9aaa8a544c6bb386375b5150eab19343a35dc1dd0366e390334e0", size = 84473, upload-time = "2026-12-12T00:50:54.114Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/aa/fc0042f9e347ad462a85581bfa3c2e74f894e8aee7dcf551d56efa0dc3fa/myuri-5.1.0-py3-none-any.whl", hash = "sha256:a6674ec403e006cb02b3c9ce3a31b7043935551e30c43e4fc16906c87eeea26f", size = 82389, upload-time = "2026-11-20T05:40:51.93Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/b9/286c57e6fec7576817a1165aa4b4132073121f850b6a54653a021702a987/myuri-5.1.1-py3-none-any.whl", hash = "sha256:0af74093f7ff8866f33f342bed95791fb79c6adee3a9c692856e5ce81f2f2b56", size = 82653, upload-time = "2026-12-12T00:50:52.817Z" },
 ]
 
 [[package]]

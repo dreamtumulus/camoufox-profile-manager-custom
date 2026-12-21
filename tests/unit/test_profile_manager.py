@@ -4,12 +4,13 @@ CRUD over the API is covered in tests/integration; these are the parts of the
 manager that touch the filesystem or a profile's identity.
 """
 
+import json
 import shutil
 from pathlib import Path
 
 import pytest
 
-from camoufox_pm.core import fingerprint_store
+from camoufox_pm.core import fingerprint_store, host_device
 from camoufox_pm.core import profile_manager as pm_module
 
 PINNED = {
@@ -27,6 +28,33 @@ async def pin(profile_manager, profile):
     profile.fingerprint = dict(PINNED)
     await profile_manager.storage.update_profile(profile)
     return profile
+
+
+@pytest.mark.asyncio
+async def test_a_new_profile_avoids_the_latest_gpu_after_a_generator_restart(
+    profile_manager, monkeypatch
+):
+    from camoufox_pm.core import fingerprint_generator
+    from camoufox_pm.core.fingerprint_generator import FingerprintGenerator
+
+    source = await profile_manager.create_profile(name="source")
+    original = source.fpgen_sample
+    assert original is not None
+    profile_manager.fingerprint_generator = FingerprintGenerator()
+    draws = iter(
+        (
+            original | {"screen": {"width": 1920, "height": 1080}},
+            original | {"gpu": {"renderer": "Persistent test GPU B"}},
+        )
+    )
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
+
+    created = await profile_manager.create_profile(name="created")
+
+    assert created.fpgen_sample is not None
+    assert created.fpgen_sample["gpu"]["renderer"] == "Persistent test GPU B"
 
 
 # -- Cloning --------------------------------------------------------------------
@@ -69,12 +97,14 @@ async def test_a_clone_is_a_different_machine(profile_manager):
 
 @pytest.mark.asyncio
 async def test_cloning_retries_a_duplicate_fpgen_draw(profile_manager, monkeypatch):
-    import fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     source = await profile_manager.create_profile(name="source")
     original = source.fpgen_sample
     draws = iter((original, original | {"screen": {"width": 2560, "height": 1080}}))
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: next(draws))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
     clone = await profile_manager.clone_profile(source.id, "copy")
 
     assert clone is not None
@@ -207,6 +237,9 @@ def launches(profile_manager, monkeypatch):
 
     monkeypatch.setattr(profile_manager.browser_sessions, "launch", fake_launch)
     monkeypatch.setattr(pm_module.fingerprint_store, "resolve", lambda *_args, **_kw: {})
+    # Not this machine's: the pinned profiles of these tests are Windows machines.
+    monkeypatch.setattr(host_device, "host_os", lambda: "macos")
+    monkeypatch.setattr(host_device, "screen", lambda: (1440, 900))
     return recorded
 
 
@@ -258,8 +291,112 @@ async def test_a_pinned_machine_is_replayed_on_every_launch(profile_manager, lau
 
     await profile_manager.launch_browser(profile.id)
 
-    assert launches[0]["config"]["webGl:renderer"] == PINNED["webGl:renderer"]
-    assert launches[0]["config"]["screen.width"] == 2560
+    config = launches[0]["config"]
+    assert config["navigator.userAgent"] == PINNED["navigator.userAgent"]
+    assert config["navigator.platform"] == "Win32"
+    # A Windows machine on another system keeps the card it was pinned with.
+    assert config["webGl:renderer"] == PINNED["webGl:renderer"]
+
+
+@pytest.mark.asyncio
+async def test_the_screen_and_the_window_follow_the_profile_without_maximizing(
+    profile_manager, launches, monkeypatch
+):
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id)
+
+    options = launches[0]
+    assert options["config"]["screen.width"] == 2560
+    assert options["config"]["screen.height"] == 1440
+    assert (options["config"]["window.outerWidth"], options["config"]["window.outerHeight"]) == (
+        1280,
+        729,
+    )
+    assert options["fingerprint_preset"] == {"screen": {}}
+    # Opens as a fitted normal window instead of maximizing to the host monitor.
+    assert "window" not in options and options["no_viewport"] is True
+    left = json.loads((Path(options["user_data_dir"]) / "xulstore.json").read_text())
+    assert left["chrome://browser/content/browser.xhtml"]["main-window"] == {
+        "sizemode": "normal",
+        "width": "1280",
+        "height": "729",
+        "screenX": "80",
+        "screenY": "85",
+    }
+    # On a wide 3840x1200 host monitor, a 1920x1080 profile opens as a normal ~1080p window.
+    monkeypatch.setattr(host_device, "screen", lambda: (3840, 1200))
+    fhd = await profile_manager.create_profile(
+        name="fhd",
+        browser_settings={"os": "windows", "screen": "1920x1080", "window_width": 1920, "window_height": 1080},
+    )
+    fhd.fingerprint = {
+        **PINNED,
+        "screen.width": 1920,
+        "screen.height": 1080,
+        "screen.availWidth": 1920,
+        "screen.availHeight": 1032,
+        "window.devicePixelRatio": 1,
+    }
+    await profile_manager.storage.update_profile(fhd)
+    await profile_manager.launch_browser(fhd.id)
+    fhd_opts = launches[-1]
+    assert (fhd_opts["config"]["screen.width"], fhd_opts["config"]["screen.height"]) == (1920, 1080)
+    assert fhd_opts["config"]["window.devicePixelRatio"] == 1
+    assert (fhd_opts["config"]["window.outerWidth"], fhd_opts["config"]["window.outerHeight"]) == (
+        1880,
+        992,
+    )
+    fhd_left = json.loads((Path(fhd_opts["user_data_dir"]) / "xulstore.json").read_text())
+    assert fhd_left["chrome://browser/content/browser.xhtml"]["main-window"] == {
+        "sizemode": "normal",
+        "width": "1880",
+        "height": "992",
+        "screenX": "20",
+        "screenY": "44",
+    }
+    # The pin is kept whole: what the browser is handed differs, not what is stored.
+    stored = await profile_manager.get_profile(profile.id)
+    assert stored.fingerprint["screen.width"] == 2560
+    assert stored.fingerprint["webGl:renderer"] == PINNED["webGl:renderer"]
+
+
+@pytest.mark.asyncio
+async def test_the_card_is_this_computers_for_a_profile_of_its_own_system(
+    profile_manager, launches, monkeypatch
+):
+    monkeypatch.setattr(host_device, "host_os", lambda: "windows")
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id)
+
+    config = launches[0]["config"]
+    assert not [key for key in config if key.startswith("webGl")]
+    assert config["navigator.userAgent"] == PINNED["navigator.userAgent"]
+
+
+@pytest.mark.asyncio
+async def test_a_browser_without_a_window_keeps_the_pin_whole(profile_manager, launches):
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id, headless=True)
+
+    options = launches[0]
+    assert options["config"]["screen.width"] == 2560
+    assert "fingerprint_preset" not in options
+    assert not (Path(options["user_data_dir"]) / "xulstore.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_profile_asked_for_at_a_size_opens_at_that_size(profile_manager, launches):
+    profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
+
+    await profile_manager.launch_browser(profile.id, window_size="1600x900")
+
+    options = launches[0]
+    assert options["window"] == (1600, 900)
+    assert "screen.width" not in options["config"]
+    assert not (Path(options["user_data_dir"]) / "xulstore.json").exists()
 
 
 @pytest.mark.asyncio
@@ -274,8 +411,7 @@ async def test_existing_pin_keeps_native_zero_screen_origin(profile_manager, lau
 
     await profile_manager.launch_browser(profile.id)
 
-    config = launches[0]["config"]
-    assert config["screen.availLeft"] == config["screen.availTop"] == 0
+    # Still mended in what is stored, though the screen is no longer handed over.
     stored = await profile_manager.get_profile(profile.id)
     assert stored.fingerprint["screen.availLeft"] == 0
     assert stored.fingerprint["screen.availTop"] == 0
@@ -349,12 +485,14 @@ async def test_rotating_the_fingerprint_drops_the_pinned_machine(profile_manager
 
 @pytest.mark.asyncio
 async def test_rotating_retries_a_duplicate_fpgen_draw(profile_manager, monkeypatch):
-    import fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     profile = await profile_manager.create_profile(name="p")
     original = profile.fpgen_sample
     draws = iter((original, original | {"screen": {"width": 2560, "height": 1080}}))
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: next(draws))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
 
     rotated = await profile_manager.rotate_profile_fingerprint(profile.id)
 
@@ -365,7 +503,7 @@ async def test_rotating_retries_a_duplicate_fpgen_draw(profile_manager, monkeypa
 
 @pytest.mark.asyncio
 async def test_rotating_rejects_a_different_sample_with_the_same_gpu(profile_manager, monkeypatch):
-    import fpgen
+    from camoufox_pm.core import fingerprint_generator
 
     profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
     original = profile.fpgen_sample
@@ -375,7 +513,9 @@ async def test_rotating_rejects_a_different_sample_with_the_same_gpu(profile_man
             original | {"gpu": {"renderer": "AMD Radeon RX 6800"}},
         )
     )
-    monkeypatch.setattr(fpgen, "generate", lambda _conditions: next(draws))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
 
     rotated = await profile_manager.rotate_profile_fingerprint(profile.id)
 

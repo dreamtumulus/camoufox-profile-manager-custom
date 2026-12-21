@@ -11,7 +11,8 @@ from importlib.metadata import version
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
-from camoufox.fpgen_model import PIN, PINNED_MTIME, STAMP, ensure_fpgen_model, fpgen_data_dir, is_pinned
+from nodejs_wheel.executable import ROOT_DIR as NODEJS_ROOT
+from camoucore.fpgen_model import PIN, PINNED_MTIME, STAMP, ensure_fpgen_model, fpgen_data_dir, is_pinned
 
 # Install and verify the upstream-pinned model before collect_all imports fpgen.
 # A frozen app must carry this data rather than writing into its installed bundle.
@@ -62,13 +63,20 @@ datas += copy_metadata("playwright")
 # Explicitly retain the verified stamp, including when data collectors omit
 # hidden files. Its bytes must be present before macOS signs the bundle.
 datas += [(str(fpgen_data_dir() / STAMP), "fpgen/data")]
-binaries = []
+_node_executable = os.path.join(
+    NODEJS_ROOT, "node.exe" if sys.platform == "win32" else os.path.join("bin", "node")
+)
+_node_destination = "nodejs_wheel" if sys.platform == "win32" else "nodejs_wheel/bin"
+binaries = [(_node_executable, _node_destination)]
 hiddenimports = collect_submodules("uvicorn")
 hiddenimports += collect_submodules("keyring.backends")
 # The automation engine ships as data and imports these at runtime, so the
 # frozen app must carry them even though its own modules never import them.
 hiddenimports += ["requests", "requests.adapters", "urllib3", "charset_normalizer", "idna", "certifi", "curl_cffi", "curl_cffi.requests"]
 datas += copy_metadata("keyring")
+datas += copy_metadata("camoufox")
+datas += copy_metadata("camoucat")
+datas += copy_metadata("camoucore")
 if sys.platform.startswith("linux"):
     hiddenimports += ["webview.platforms.qt", "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore"]
 
@@ -76,6 +84,9 @@ if sys.platform.startswith("linux"):
 # PyInstaller does not pick up automatically.
 for _pkg in (
     "camoufox",
+    "camoucat",
+    "camoucat_pin",
+    "camoucore",
     "fpgen",
     "language_tags",
     "ua_parser",

@@ -40,6 +40,13 @@ def _deserialize_proxy(data: dict) -> ProxyConfig:
     return ProxyConfig(**data)
 
 
+# The tables whose rows a running browser holds, each with `locked_by` and
+# `lock_expires`: a profile, and an account of the account library, whose
+# browser RPA onboarding opens (core/account_browser.py). The session manager
+# knows only ids, so renewing and handing back look in both.
+_LEASED = ("profiles", "account_library")
+
+
 class EmailTaken(ValueError):
     """The address already belongs to another profile."""
 
@@ -159,6 +166,8 @@ class DatabaseManager:
 
     async def _create_tables(self):
         """Create the database tables."""
+        # Unused since profile backups were retired. Still created, because an
+        # older build opening this database expects to find it.
         self._connection.execute("""
             CREATE TABLE IF NOT EXISTS recovery_lock (
                 id INTEGER PRIMARY KEY CHECK(id = 1), holder TEXT, expires TIMESTAMP
@@ -301,19 +310,23 @@ class DatabaseManager:
         """)
 
         # Feature-owned table definitions keep metadata modules independent.
+        from .account_library import initialize_tables as initialize_account_library
         from .app_settings import initialize_tables as initialize_app_settings
         from .auto_onboarding.store import initialize_tables as initialize_auto_onboarding
         from .extension_library import initialize_tables as initialize_extensions
         from .profile_templates import initialize_tables as initialize_templates
+        from .rpa_onboarding.store import initialize_tables as initialize_rpa_onboarding
         from .saved_filters import initialize_tables as initialize_saved_filters
         from .template_batches import initialize_tables as initialize_template_batches
 
         initialize_app_settings(self._connection)
         initialize_auto_onboarding(self._connection)
+        initialize_rpa_onboarding(self._connection)
         initialize_extensions(self._connection)
         initialize_templates(self._connection)
         initialize_saved_filters(self._connection)
         initialize_template_batches(self._connection)
+        initialize_account_library(self._connection)
         self._connection.commit()
 
     async def _create_indexes(self):
@@ -937,6 +950,8 @@ class DatabaseManager:
         return cursor.rowcount > 0
 
     def _audit(self, actor, action, object_id, result):
+        if actor is None:
+            return
         self._connection.execute(
             "INSERT INTO audit_events(actor_kind,actor_username,action,object_id,result,created_at) VALUES (?,?,?,?,?,?)",
             (
@@ -1208,16 +1223,20 @@ class DatabaseManager:
         if not profile_ids:
             return 0
         placeholders = ",".join("?" for _ in profile_ids)
-        cursor = self._connection.execute(
-            f"""
-            UPDATE profiles
-               SET lock_expires = datetime('now', '+' || ? || ' seconds')
-             WHERE id IN ({placeholders}) AND locked_by = ?
-            """,
-            (ttl_seconds, *profile_ids, holder),
-        )
+        renewed = 0
+        # An id is a profile's or an account's of the account library, whose
+        # browser this process runs and renews in the same way: see _LEASED.
+        for table in _LEASED:
+            renewed += self._connection.execute(
+                f"""
+                UPDATE {table}
+                   SET lock_expires = datetime('now', '+' || ? || ' seconds')
+                 WHERE id IN ({placeholders}) AND locked_by = ?
+                """,
+                (ttl_seconds, *profile_ids, holder),
+            ).rowcount
         self._connection.commit()
-        return cursor.rowcount
+        return renewed
 
     async def release_lease(self, profile_id: str, holder: str) -> bool:
         """Hand the lease back, but only if we still hold it.
@@ -1225,13 +1244,15 @@ class DatabaseManager:
         Guarded on the holder id so a slow teardown cannot clear the lease of
         whoever took the profile over after ours expired.
         """
-        cursor = self._connection.execute(
-            "UPDATE profiles SET locked_by = NULL, lock_expires = NULL "
-            "WHERE id = ? AND locked_by = ?",
-            (profile_id, holder),
-        )
+        released = 0
+        for table in _LEASED:
+            released += self._connection.execute(
+                f"UPDATE {table} SET locked_by = NULL, lock_expires = NULL "
+                "WHERE id = ? AND locked_by = ?",
+                (profile_id, holder),
+            ).rowcount
         self._connection.commit()
-        return cursor.rowcount > 0
+        return released > 0
 
     async def force_release_lease(self, profile_id: str) -> str | None:
         """Clear a lease whoever holds it; returns the holder it was taken from.
@@ -1292,23 +1313,6 @@ class DatabaseManager:
             }
             for row in cursor.fetchall()
         ]
-
-    async def acquire_recovery_lock(self, holder: str, ttl_seconds: int) -> bool:
-        cursor = self._connection.execute(
-            "UPDATE recovery_lock SET holder = ?, expires = datetime('now', '+' || ? || ' seconds') "
-            "WHERE id = 1 AND (holder IS NULL OR holder = ? "
-            "OR julianday(expires) < julianday('now'))",
-            (holder, ttl_seconds, holder),
-        )
-        self._connection.commit()
-        return cursor.rowcount > 0
-
-    async def release_recovery_lock(self, holder: str) -> None:
-        self._connection.execute(
-            "UPDATE recovery_lock SET holder = NULL, expires = NULL WHERE id = 1 AND holder = ?",
-            (holder,),
-        )
-        self._connection.commit()
 
     # --- Utilities ---
 
@@ -1570,12 +1574,6 @@ class StorageManager:
 
     async def get_lease_holders(self) -> list[dict]:
         return await self.db.get_lease_holders()
-
-    async def acquire_recovery_lock(self, holder: str, ttl_seconds: int) -> bool:
-        return await self.db.acquire_recovery_lock(holder, ttl_seconds)
-
-    async def release_recovery_lock(self, holder: str) -> None:
-        await self.db.release_recovery_lock(holder)
 
     async def close(self):
         """Close the database."""

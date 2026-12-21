@@ -45,6 +45,9 @@ PARAMS = [
     {"name": "premium", "label": "升级后高级席位一共几个（目标数）", "type": "int", "default": 2, "min": 0},
     {"name": "standard", "label": "升级后标准席位一共几个（目标数）", "type": "int", "default": 0, "min": 0},
     {"name": "look_only", "label": "只看：打开改席位的对话框读出现在几个，然后点 Cancel，不改、不付款", "type": "bool", "default": False},
+    # 2026-12-09 用户：「加一个按钮，升级席位。这个操作只是把普通席位升级为高级席位」——目标不用填，读出现在几个之后
+    # 把标准席位全部换成高级席位（总数不变）；上面两个目标数这时不看
+    {"name": "all_premium", "label": "把现在的标准席位全部升级成高级席位（总数不变；勾了就不看上面两个目标数）", "type": "bool", "default": False},
 ]
 
 ORG_URL = "https://claude.ai/admin-settings/organization"
@@ -139,12 +142,13 @@ def rows(dialog) -> dict:
 
 
 def run(ctx):
+    all_premium = bool(ctx.param("all_premium", False))
     want = {"premium": int(ctx.param("premium", 2) or 0), "standard": int(ctx.param("standard", 0) or 0)}
-    if min(want.values()) < 0 or sum(want.values()) < MIN_SEATS:
+    if not all_premium and (min(want.values()) < 0 or sum(want.values()) < MIN_SEATS):
         raise ValueError(f"目标席位不对：高级 {want['premium']} + 标准 {want['standard']}（Team 方案最少 {MIN_SEATS} 个）")
     page = ctx.page
     cap = net_capture.attach(ctx.context, ctx.name)
-    cap.mark(f"升级席位到 高级 {want['premium']} + 标准 {want['standard']}")
+    cap.mark("升级席位：标准席位全部换成高级席位" if all_premium else f"升级席位到 高级 {want['premium']} + 标准 {want['standard']}")
     start = cap.count
 
     adjust = page.locator("[role=dialog]").filter(has_text="Adjusted seats").first
@@ -169,6 +173,10 @@ def run(ctx):
 
     now = rows(adjust)
     before = {kind: value for kind, (_, value) in now.items()}
+    if all_premium:
+        want = {"premium": before["premium"] + before["standard"], "standard": 0}
+        if sum(want.values()) < MIN_SEATS:
+            raise RuntimeError(f"页面上读到的席位是高级 {before['premium']} 个、标准 {before['standard']} 个，不到 {MIN_SEATS} 个，没有动{NO_RETRY_MARK}")
     ctx.log(f"现在：高级 {before['premium']} 个、标准 {before['standard']} 个；目标：高级 {want['premium']} 个、标准 {want['standard']} 个")
     if ctx.param("look_only", False):
         human.click(ctx, adjust.get_by_role("button", name="Cancel", exact=True).first)

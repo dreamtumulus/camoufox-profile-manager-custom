@@ -2,10 +2,16 @@
 
 Reviewed against the official
 [browser releases](https://github.com/daijro/camoufox/releases) and
-[Python package](https://pypi.org/project/camoufox/0.5.9/).
+[Python package](https://pypi.org/project/camoufox/0.5.11/).
 
-The project lockfile uses **Camoufox 0.5.9**, **Playwright 1.62.0** and the
-wrapper's paired [**158.0.1-beta.41** browser](https://github.com/daijro/camoufox/releases/tag/v158.0.1-beta.41).
+The project lockfile uses **Camoufox 0.5.11**, **Playwright 1.62.0** and the
+wrapper's paired [**159.0-beta.47** browser](https://github.com/daijro/camoucat/releases/tag/v159.0-beta.47).
+This release requires Python 3.11 or newer. Upstream renamed the browser and its
+runtime to Camoucat/Camoucore; the `camoufox` package remains the compatibility
+API used by the manager. Direct synthetic profile generation uses
+[Apify fingerprint-suite](https://github.com/apify/fingerprint-suite) 3.0.0, bundled
+locally with its model and a Node 22 runtime. The Python `fpgen` package remains only
+an upstream Camoucore dependency and is not the manager's profile generator.
 Upstream now ships uBlock Origin inside each browser archive. The manager checks
 the executable and bundled add-on manifest together before reporting readiness.
 
@@ -20,17 +26,17 @@ the executable and bundled add-on manifest together before reporting readiness.
 | [Toggle preferences written each launch](https://github.com/daijro/camoufox/pull/808) | Keep desktop/minimal chrome as upstream settings; test switching on a persistent profile |
 | [fpgen-backed wrapper](https://pypi.org/project/camoufox/0.5.8/) | Package the verified model in desktop builds and prepare it during source-install setup |
 
-The manager retains its session-owned authenticated SOCKS5 relay: a newer wrapper
-does not by itself establish that Firefox supports SOCKS username/password auth.
-No change to the Camoufox engine is needed for managed extensions, cookies or
-ordinary desktop tabs.
+Direct authenticated SOCKS5 launches use Camoucat's native credential and UDP
+support. The manager retains its session-owned TCP relay for SOCKS4 and for
+connections carried through a front proxy. No change to the Camoufox engine is
+needed for managed extensions, cookies or ordinary desktop tabs.
 
-With automatic location enabled and no proxy, SDK 0.5.9 also checks the host's
+With automatic location enabled and no proxy, SDK 0.5.11 also checks the host's
 public IPv6 when the location lookup uses IPv4. It uses that result to decide
 whether to keep IPv6 enabled in the browser. The SDK skips this direct IPv6
 lookup when a proxy is configured or automatic location is disabled.
 
-Firefox 158's baseline fingerprinting mode can vary Canvas reads on the same
+Firefox's baseline fingerprinting mode can vary Canvas reads on the same
 page. To preserve per-site, per-session randomization, the manager uses the
 keyed Firefox protection mode with the same three desktop targets as
 [baseline mode](https://searchfox.org/firefox-main/source/toolkit/components/resistfingerprinting/RFPTargetsDefaultBaseline.inc).

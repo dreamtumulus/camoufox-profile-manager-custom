@@ -155,6 +155,11 @@ PARAMS = [
                                                          "和 ccgateways 同一套后台、同样的上架流程，策略模板用「通用速刷」）。代理用这个成员的子域名代理。"
                                                          "配置节是 config/secrets.ini 的 [platform.distill5]",
      "type": "bool", "default": False, "width": "half"},
+    {"name": "tmdapi", "group": "上架", "label": "上架到 tmdapi", "hint": "成员加入团队后，接着在它的浏览器里把号上架到 tmdapi（tmdapi.com/vendor-portal，"
+                                                     "上号平台的供应商端）：建上号会话 → 授权 → 回填，等平台建号、检测完。代理默认用这个成员的子域名代理"
+                                                     "（[platform.tmdapi] 里 proxy_source = library 改用平台「我的 IP 库」里空闲的）。"
+                                                     "要先在 config/secrets.ini 配好 [platform.tmdapi]",
+     "type": "bool", "default": False, "width": "half"},
     {"name": "admin_use_proxy", "group": "管理员", "label": "管理员使用代理", "hint": "勾了：管理员用和这一队成员一样的代理（成员代理池里取的那条，原样写进管理员身份）；"
                                                                 "不勾（默认）：管理员不用代理，走本地环境", "type": "bool", "default": False, "width": "half"},
     # 2026-12-04 用户要的三个参数：成员数量、指定管理员邮箱、选新身份 / 老身份
@@ -189,8 +194,8 @@ PARAMS = [
              "上架平台用上面「上架」里勾的，至少要勾一个（用量从平台读）"},
     {"name": "rotate_interval", "group": "团队轮换", "show_when": {"join_mode": "sso"}, "type": "int", "default": 20, "min": 10,
      "width": "half", "label": "多久查一次用量（秒）"},
-    {"name": "rotate_threshold", "group": "团队轮换", "show_when": {"join_mode": "sso"}, "type": "int", "default": 98, "min": 1, "max": 100,
-     "width": "half", "label": "用量超过百分之几踢出", "hint": "5 小时或 7 天用量，哪个超过都算"},
+    {"name": "rotate_threshold", "group": "团队轮换", "show_when": {"join_mode": "sso"}, "type": "int", "default": 95, "min": 1, "max": 100,
+     "width": "half", "label": "用量到百分之几踢出", "hint": "5 小时或 7 天用量，哪个到了都算"},
     {"name": "rotate_max", "group": "团队轮换", "show_when": {"join_mode": "sso"}, "type": "int", "default": 7, "min": 0,
      "width": "half", "label": "最多用几个新成员（0 = 不限）",
      "hint": "到了这个数就进入收尾：不再补新人，等在队的成员和顶上的管理员都用满（收尾中用满的不踢、留在团队里）后轮换退出"},
@@ -765,7 +770,11 @@ def add_members(ctx, out, domain: str, team: dict, count: int) -> list:
         for name in names:
             set_note(name, MEMBER_NOTE)
         team.setdefault("members", []).extend(names)
-        team_proxy.write_local_proxy(names, ctx.log, proxy=team.get("member_source_proxy"))
+        try:
+            team_proxy.write_local_proxy(names, ctx.log, proxy=team.get("member_source_proxy"))
+        except team_proxy.ProxySubdomainError as e:
+            # 这一队没用「源代理 + 子域名」那一套（[proxy_subdomain] 没配）：补位成员按自己现有的代理设置走，不拦
+            ctx.log(f"补位成员的本地代理没写（{str(e)[:120]}）：按成员自己现有的代理设置走")
         ctx.log(f"从成员列表补 {len(names)} 个：{'、'.join(names)}（列表里还剩 {len(team['spare_members'])} 个）")
         return names
     if str(team.get("member_source") or "") == "list":
@@ -1230,9 +1239,14 @@ def apply_admin_proxy(ctx, out: RunLog, name: str, proxy_tpl: str, member_proxy:
     """给管理员定代理，返回它原来的代理：
       - 命令行给了代理模板（隐藏参数 proxy）：按模板换一个随机的；
       - 勾了「管理员使用代理」：和这一队成员一样（member_proxy = 这一队的成员源代理）；
-      - 都没有（默认）：清空，走本地环境（11-30 用户定的规矩）"""
+      - 都没有（默认）：清空，走本地环境（11-30 用户定的规矩）；
+      - 分段执行的母号（admin_keep_proxy，没给模板时）：不动，它的代理是建身份时定下的"""
     if proxy_tpl:
         return set_admin_proxy(out, name, proxy_tpl)
+    if ctx.param("admin_keep_proxy", False):
+        old = load_meta(name).get("proxy")
+        out.log(f"管理员代理不动：{mask_proxy(old) or '（没配代理，走本地环境）'}", quiet=True)
+        return old
     if ctx.param("admin_use_proxy", False):
         if member_proxy:
             return same_proxy_as_members(out, name, member_proxy)
@@ -1775,7 +1789,7 @@ def start_rotation(ctx, out, domain: str) -> str:
     import team_members_join
 
     params = {"domain": domain, "dry_run": False,
-              "interval": int(ctx.param("rotate_interval", 20) or 20), "threshold": int(ctx.param("rotate_threshold", 98) or 98),
+              "interval": int(ctx.param("rotate_interval", 20) or 20), "threshold": int(ctx.param("rotate_threshold", 95) or 95),
               "max_members": int(ctx.param("rotate_max", 7) or 0), "admin_last": bool(ctx.param("rotate_admin_last", True)),
               "rebuild_old": bool(ctx.param("rebuild_old", True)), "clear_data": bool(ctx.param("clear_data", True)),
               "parallel": bool(ctx.param("member_parallel", True))}
@@ -2479,7 +2493,7 @@ def run(ctx):
             ctx.log(f"上架账号已确认能用：{'、'.join(label for _, label in onboard)}")
         else:
             import onboard_accounts
-            can = [a["label"] for a in onboard_accounts.s1_accounts()] + ["suphive"]
+            can = [a["label"] for a in onboard_accounts.s1_accounts()] + [label for _, label in team_members_join.ONBOARD_TARGETS.values()]
             ctx.log(f"这次没勾上架（成员加入后不会上架）；现在能勾的：{'、'.join(can)}")
         try:
             member_n = len(team_members_join.member_steps("", "")) + len(onboard)

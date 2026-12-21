@@ -33,7 +33,7 @@ publish_txt、publish_auth。auth 解析只支持主域名；它不登记 IdP �
 import json
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -109,10 +109,23 @@ def publish_auth(ctx, domain: str) -> str:
 
         said = authentik.ensure_auth_dns(domain)
         ctx.log(f"{host} 的解析：{said}")
-        return ""
     except Exception as e:  # noqa: BLE001
         ctx.log(f"{host} 的解析没能自动加上：{str(e)[:200]}（人手加一条 A 记录到 IdP 也可以）")
         return ""
+    # 解析有了之后的两件事都只是提前铺路，做不成只记日志：第 3 步等元数据地址时还会再看
+    try:
+        changed = authentik.ensure_auth_ssl(domain)
+        if changed:
+            ctx.log(changed)
+    except Exception as e:  # noqa: BLE001
+        ctx.log(f"{domain} 的 SSL 模式没能检查（{str(e)[:160]}）：是 off / flexible 的话要在 Cloudflare 里改成 full")
+    try:
+        # authentik 那台机器是第一次访问时才给新域名签证书：现在就访问一次，证书在后面几步进行的时候签好
+        waiting = authentik.origin_problem(domain)
+        ctx.log(f"{host} 回源：{waiting}" if waiting else f"{host} 回源正常（证书已经有了）")
+    except Exception as e:  # noqa: BLE001
+        ctx.log(f"{host} 回源没能检查：{str(e)[:160]}")
+    return ""
 
 
 def publish_idp(ctx, domain: str, entity_id: str, acs_url: str) -> None:
@@ -125,6 +138,15 @@ def publish_idp(ctx, domain: str, entity_id: str, acs_url: str) -> None:
                 f"元数据 {authentik.metadata_url(domain)}")
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"authentik 租户没建好：{str(e)[:300]}") from e
+    # 第 5 步「测试登录」是管理员自己在 authentik 的登录页填邮箱 + 默认密码：这个账号以前没有哪一步建，
+    # 租户（组）刚建好，在这里把它建上。建不成只记日志——老的白名单 IdP 不需要账号，测试登录那一步自己会报
+    try:
+        email = (ctx.email or ctx.name).strip().lower()
+        password = str(ctx.param("idp_password") or "") or authentik.cfg("default_password")
+        user = authentik.ensure_user(domain, email, password)
+        ctx.log(f"authentik 上管理员的账号 {email}：{'新建' if user.get('created') else '已有，重设了密码'}")
+    except Exception as e:  # noqa: BLE001
+        ctx.log(f"authentik 上管理员的账号没建好（测试登录可能过不去）：{str(e)[:200]}")
 
 
 def metadata_url(domain: str, entity_id: str = "") -> str:
@@ -153,7 +175,13 @@ def metadata_ready(url: str) -> str:
     except Exception as e:
         return f"连不上（{type(e).__name__}）"
     if resp.status_code != 200:
-        return f"HTTP {resp.status_code}"
+        try:
+            import authentik
+
+            hint = authentik.ORIGIN_HINTS.get(resp.status_code, "")
+        except Exception:  # noqa: BLE001
+            hint = ""
+        return f"HTTP {resp.status_code}" + (f"（{hint}）" if hint else "")
     return "" if "EntityDescriptor" in resp.text else "返回的不是 SAML 元数据"
 
 
@@ -388,6 +416,8 @@ def setup_sso(ctx, page, domain: str, email: str, limit: float, auth_problem: st
 def test_login(ctx, tab, email: str) -> None:
     """第 5 步：测试 SSO 登录（authentik：邮箱 + 密码；老的白名单 IdP 只填邮箱）。"""
     link = tab.locator("a[href*=test-sign-in]").first
+    setup_url = tab.url
+    setup_host = urlsplit(setup_url).netloc
     # 新标签页在这台机器上经常停在空白（弹窗被拦/标签没导航），改成当前标签直接打开
     href = ""
     try:
@@ -395,6 +425,8 @@ def test_login(ctx, tab, email: str) -> None:
     except Exception:  # noqa: BLE001
         href = ""
     if href:
+        # 页面上写的是相对地址（/p/<id>/test-sign-in?...），goto 只认完整地址
+        href = urljoin(setup_url, href)
         ctx.log(f"第 5 步：在当前标签打开 IdP 登录（{href.split('?')[0]}）")
         try:
             tab.goto(href, timeout=90_000, wait_until="domcontentloaded")
@@ -426,15 +458,35 @@ def test_login(ctx, tab, email: str) -> None:
             human.click(ctx, idp.locator("button[type=submit]").first)
             ctx.log(f"IdP 登录页填了 {email}，点了登录")
         host = urlsplit(idp.url).netloc
+        same_tab = idp is tab
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            if idp.is_closed() or urlsplit(idp.url).netloc != host:
+            # 同一个标签里做的：登录太快时这里读到的 host 已经是配置页自己的了，那也算跳回去了
+            if idp.is_closed() or urlsplit(idp.url).netloc != host or (same_tab and host == setup_host):
                 ctx.log("测试登录已从 IdP 跳回去")
+                if same_tab:
+                    back_to_setup(ctx, tab, setup_url)
                 return
             ctx.sleep(0.5, 0.6)
         raise RuntimeError(f"在 IdP 登录页点了登录 60 秒还没跳走（这个邮箱不在白名单里？）：{body_text(idp)[:160]!r}{NO_RETRY_MARK}")
     finally:
-        close_tab(idp)
+        if idp is not tab:       # 同一个标签就是配置页本身，关了后面没法接着做
+            close_tab(idp)
+
+
+def back_to_setup(ctx, tab, setup_url: str) -> None:
+    """测试登录是在配置页那个标签里做的：等 WorkOS 把结果页开出来（断言要先交到 ACS，不能抢着跳走），再回到配置页。"""
+    setup_host = urlsplit(setup_url).netloc
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline and urlsplit(tab.url).netloc != setup_host:
+        ctx.sleep(0.5, 0.6)
+    try:
+        tab.wait_for_load_state("domcontentloaded", timeout=20_000)
+    except Exception:  # noqa: BLE001
+        pass
+    ctx.sleep(2, 3)
+    ctx.log(f"测试登录之后落在 {tab.url.split('?')[0]}：{body_text(tab)[:160]!r}")
+    tab.goto(setup_url, timeout=45_000, wait_until="domcontentloaded")
 
 
 def enable_jit(ctx, page, cap) -> str:

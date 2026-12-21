@@ -15,7 +15,7 @@ TYPES = {"ccmax": ("platforms.ccmax", "Ccmax"), "aka": ("platforms.aka", "Aka"),
          "f2": ("platforms.f2", "F2"), "distill5": ("platforms.distill5", "Distill5"),
          "suphive": ("platforms.suphive", "Suphive"), "luban": ("platforms.luban", "Luban"),
          "p8098": ("platforms.p8098", "P8098"), "ccone": ("platforms.ccone", "Ccone"),
-         "ccgateways": ("platforms.ccgateways", "Ccgateways")}
+         "ccgateways": ("platforms.ccgateways", "Ccgateways"), "tmdapi": ("platforms.tmdapi", "Tmdapi")}
 
 
 def configured() -> dict:

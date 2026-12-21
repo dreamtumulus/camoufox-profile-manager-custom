@@ -6,6 +6,217 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.13] - 2026-12-20
+
+### Changed
+
+- Generate Windows profiles without synthetic touchscreen capabilities and keep their Canvas output stable across launches.
+
+### Fixed
+
+- Use Camoucat's native authenticated SOCKS5 and UDP transport on direct launches so WebRTC no longer loses its proxy-side server-reflexive candidate; retain the TCP relay for SOCKS4 and chained front proxies.
+
+## [0.8.12] - 2026-12-20
+
+### Changed
+
+- Remove the third-party Apify `fingerprint-suite` and `chrome-fingerprints` (`modern_fingerprints.json`) override layer completely and generate profiles directly through `daijro/camoucat`'s native Bayesian `fpgen` model, coherence validator, WebGL resolver, and `plan_rendering()` hardware GPU path.
+- Remove forced `privacy.fingerprintingProtection` / `+EfficientCanvasRandomization` / `+ScreenAvailToResolution` overrides so `camoucat`'s native hardware canvas rendering and Windows taskbar geometry stay coherent.
+
+### Fixed
+
+- Freeze `cpu:` and `input:` keys alongside hardware pins and pair same-OS launches with Camoucat's native host GPU + `general.cpu_identity` matching; skip software rasterizers when preserving recorded `fpgen` GPUs.
+- Verify native `1920x1080 @ DPR=1` Camoucat fingerprint coherence and absence of Chrome-only WebGL extensions inside the frozen desktop CI smoke check.
+
+## [0.8.11] - 2026-12-20
+
+### Fixed
+
+- Preserve each profile's pinned screen geometry (e.g. `1920x1080 @ DPR=1`) and open headed profile launches as a fitted non-maximized window via `host_device.keep_its_screen` instead of discarding screen/window settings and maximizing to the host monitor.
+- Drop stale `window.innerWidth` / `window.innerHeight` when `fitted_window` clamps outer window bounds so live viewport metrics remain coherent with Firefox chrome height.
+
+## [0.8.10] - 2026-12-20
+
+### Fixed
+
+- Provision bundled GeoIP databases into `camoucore`'s shared `GEOIP_DIR` instead of `multiversion.INSTALL_DIR / "geoip"`, fixing first-run and upgraded installations where profiles refused to launch with "The browser needs setup".
+- Run the previous Windows uninstaller and remove legacy `camoufox 0.5.9` files and dist-info directories during in-place NSIS upgrades so stale `.py` files can no longer shadow `camoufox 0.5.11` (`camoucore.camoucat`).
+- Upgrade pre-marker `v0.7.0` official browser caches to the newly bundled `159.0-beta.48` build automatically, and allow frozen builds to repair missing browser/GeoIP resources offline from the bundled runtime archive before falling back to GitHub downloads.
+- Log browser setup failures to `desktop.log`, invalidate GeoIP readiness cache after provisioning or downloading databases, recognize `camoucat` executables in recovery and sync quiescence checks, and verify frozen bundled-browser + split GeoIP provisioning in CI smoke tests.
+
+## [0.8.9] - 2026-12-20
+
+### Changed
+
+- Upgrade bundled browser kernel and launcher to `daijro/camoucat` `0.5.12` (`camoucore` `0.8.3`, Firefox `159.0-beta.48`) with whole-identity coherence and `layout.css.devPixelsPerPx` / `devicePixelRatio` alignment.
+- Default new profiles, templates and Account Library devices to native `1920x1080` screen and window geometry (`DPR=1`), and add a screen resolution selector to the profile form.
+
+### Fixed
+
+- Exclude fractional-scaled, zoomed and portrait records without matching `devicePixelRatio` from `apply_modern_device`, preventing impossible `Screen × DPR=1` combinations during anti-bot checks.
+- Preserve recorded modern GPU and WebGL parameters for Account Library sessions alongside profile launches.
+
+## [0.8.8] - 2026-12-15
+
+### Changed
+
+- Bundle Camoufox 159.0-beta.47 through Camoufox 0.5.11 on Windows, macOS and Linux. Python 3.11 or newer is now required.
+- Generate synthetic profiles locally with Apify fingerprint-suite 3.0.0, with fresh randomized fingerprints for automatic, manual and template creation.
+- Add a bundled pool of 143 real Windows device samples covering RTX 4050 through RTX 4090 and RTX 5080, including laptop variants, with their full WebGL parameters and source licenses.
+- Follow the proxy exit IP for region, timezone and WebRTC by default.
+
+### Fixed
+
+- Preserve a modern sample's GPU and WebGL parameters during headed launches instead of replacing them with the host computer's card.
+- Avoid repeating the previous GPU across application restarts and reject repeated complete generated fingerprints.
+- Upgrade the previously bundled browser to the new pin and support Camoucore's packaged host-GPU probe entry point.
+- Build the bundled mail worker from a clean checkout before running PyInstaller.
+
+## [0.8.6] - 2026-12-07
+
+### Fixed
+
+- RPA onboarding hands the authorization code back for the short sign-in links
+  that Claude Code 2.1.331 and later issue (`…/oauth/authorize?z-…`). Such a
+  link carries no `state`, so there was nothing to look for on the code page
+  and the code was never handed back. The code is now told by the code page
+  itself: by the `state` in the address of that page when it has one, otherwise
+  by the one complete `code#state` the page shows. Links that carry a `state`
+  are read as before.
+
+## [0.8.5] - 2026-12-04
+
+### Changed
+
+- Dropdowns in the account library and RPA onboarding now show an arrow and open a menu as wide as the field. The RPA group picker fills its card, and the add-account form supports both selecting an existing group and typing a new name.
+- The RPA account table now shows a row number to the left of each email. Systems that cannot be selected have a gray checkbox and can still be expanded to view their settings.
+
+## [0.8.4] - 2026-12-04
+
+### Added
+- Each onboarding's log is handed to the RPA platform once the onboarding is
+  over, whatever came of it: an automatic row when the queue ends it, a press of
+  Onboard or Retry when its browser closes or when it was refused. The log is
+  packed five seconds after the end, kept in the database and sent in the
+  background, so no onboarding waits for it; one that cannot be sent is tried
+  again after 1, 5 and 15 minutes and then every hour, for a week. An onboarding
+  cut short by a forced quit is sent from the log file the next time the desktop
+  app starts. A platform that does not have the route yet is asked again every
+  hour. Nothing is shown on any page. The id of a run in `rpa-onboarding.log` is
+  now 16 characters long; it is the id of the log on the platform.
+
+## [0.8.3] - 2026-12-03
+
+### Changed
+- An account of the account library shows the screen of its own machine again,
+  the one made for it when it was added, in place of the screen of the computer
+  it is opened on. Its graphics card still follows that computer. Its window is
+  no longer maximized: it keeps the size its machine was made with where that
+  fits, is otherwise made to fit both its own screen and the computer's display,
+  and opens in the middle. Accounts added before are opened this way as well.
+  Browser profiles are unchanged: they follow the computer and open maximized.
+- When an account is added on a Mac, a machine whose cores or screen that Mac's
+  graphics card cannot belong to is drawn again, up to 30 times an account: an
+  Intel card no longer sits beside the cores or the built-in panel of an
+  Apple-silicon machine, nor the other way round. An account for which no
+  machine fits is left waiting, as one whose machine could not be made already
+  was. Accounts added before keep the machine they have.
+
+## [0.8.2] - 2026-12-03
+
+### Added
+- **Account library**, the first page of the menu and the one the app opens on.
+  A group, a list of emails and a list of proxies go into one form, are checked
+  and then added in one go, in place of the four dialogs it took to get a profile
+  with an email and a proxy. Emails take the proxies that passed their check in
+  order, round and round; a proxy that fails is checked three rounds before it
+  sits out, and nothing is added when all fail. An email is unique within its
+  group. Accounts are kept in a table of their own, each with its proxy, what the
+  check found and the fingerprint made for it. The list folds by group; a group
+  that is alone on screen is open by itself and folds when it is pressed. An
+  account can only be deleted. Administrators and operators have the page.
+- **RPA onboarding**, a page that puts the accounts of the account library onto
+  the systems of the RPA platform. It holds the platform's address and key, the
+  systems that can be onboarded to with their parameters, and the configuration
+  scope: one group's accounts, each with what the platform says of it and an
+  **Onboard** button. Onboard opens the account's own browser on claude.ai; when
+  that browser reaches onboarding, an authorize link is had from the platform
+  for each chosen system, and the code the page gives is handed to the platform,
+  which creates the account. Every result is kept as a record, with the
+  platform's own words when it refuses. Administrators and operators have the
+  page.
+- **Auto onboarding** on that page. One press queues the accounts of the group
+  that are not yet on every chosen system and onboards them one at a time; the
+  queue can be paused, resumed and stopped, and is kept in the database, so a
+  restart continues where it stopped. It needs automation switched on and an
+  Authentik password saved, and says which is missing.
+- Automation settings as the first block of RPA onboarding: the master switch,
+  the human level of page input (off, basic or realistic) and the shared
+  Authentik password. A Cloudflare challenge met while signing in is left for a
+  person to press, for up to three minutes.
+- A **Firefox** button on RPA onboarding that opens the built-in browser for
+  casual use and closes it again.
+- `rpa-onboarding.log`, beside the database: every step after Onboard is
+  pressed, one JSON object a line, a new file each midnight and the day before
+  kept. A link, a code, a key, a password or an address's query is never written.
+
+### Changed
+- The menu is the account library and RPA onboarding. Profiles, the proxy
+  library, templates, groups, extensions, Auto onboarding, Claude Team
+  onboarding, Schedules, Trash, Access and activity and Settings have no menu
+  entry any more; their pages are still served at their own addresses. A
+  viewer's menu is empty.
+- A profile's browser shows the screen of the computer it is used on, opens
+  maximized and, for a profile of that computer's operating system, shows that
+  computer's graphics card. The three used to be replayed from the machine pinned
+  at the profile's first launch; the rest of that pin is handed over as before.
+
+## [0.8.1] - 2026-11-28
+
+### Added
+- The profile list folds by group. **By group**, now the default layout, shows one
+  line per group with its profile count and how many of them are running, blocked
+  or have a proxy that needs attention; a click opens the group. A group's
+  checkbox selects all of its profiles at once, a search opens the groups it
+  matched, and the Group column is gone from this layout, which leaves room for
+  the row actions. **List** brings back the flat, paginated table. The choice and
+  the open groups are remembered per browser. See
+  [docs/profile-organization.md](docs/profile-organization.md#grouped-list).
+
+## [0.8.0] - 2026-11-28
+
+### Removed
+- Profile backups. The manager no longer copies profiles on its own: not once a
+  day, not before an update is prepared, not before a cookie replacement, and not
+  from Settings. Every copy was a complete archive, seven were kept per profile,
+  and nearly all of an archive was data the browser downloads again by itself
+  (uBlock filter lists and the Widevine module), so the copies took about as much
+  disk space as the profiles themselves. **Settings → Profile backups**, the
+  `/system/backups` endpoints and the `CPM_BACKUP_INTERVAL_HOURS` and
+  `CPM_BACKUP_RETENTION` settings are gone. To keep a copy of a profile, use
+  **Export…** in its menu and **Import a profile archive** to bring it back.
+- **The archives an earlier version left in the data folder's `backups`
+  directory are deleted the first time this version starts, and cannot be
+  recovered.** Before upgrading, restore any backup you still need (**Settings →
+  Profile backups → Restore as new profile**) or copy that folder elsewhere.
+
+### Changed
+- A profile's browser cache is now bounded. Most of a used profile's folder was
+  cache the browser can rebuild, and the page cache had no limit short of the
+  browser's own, up to a gigabyte per profile. Each browser is now started with a
+  50 MB limit on cached pages (`CPM_BROWSER_CACHE_MB`; `0` restores the browser's
+  default) and evicts down to it by itself. Its startup cache is deleted when it
+  closes, so the next start is slightly slower. The first start of this version
+  also trims closed profiles once: the startup cache is removed, and a page cache
+  over the limit is removed whole. Cookies, logins, site storage and history are
+  not touched.
+- Replacing a profile's cookies no longer makes a recovery copy first and cannot
+  be undone. The confirmation says so; export the current cookies beforehand if
+  you may need them. The import response no longer has `backup_id`.
+- Preparing an update only confirms the newer release and returns its download
+  link. It no longer waits for every profile to be closed, and its response no
+  longer has `backup_count`.
+
 ## [0.7.6] - 2026-11-26
 
 ### Fixed
@@ -1193,7 +1404,18 @@ First public release after a comprehensive revamp.
   Camoufox owns fingerprint generation for consistency.
 - Committed profile data, leaked proxy credentials, and duplicate/backup files.
 
-[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.8...HEAD
+[0.8.8]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.6...v0.8.8
+[0.8.6]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.5...v0.8.6
+[0.8.5]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.4...v0.8.5
+[0.8.4]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.3...v0.8.4
+[0.8.3]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.2...v0.8.3
+[0.8.2]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.1...v0.8.2
+[0.8.1]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.6...v0.8.0
+[0.7.6]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.5...v0.7.6
+[0.7.5]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.4...v0.7.5
+[0.7.4]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/dreamtumulus/camoufox-profile-manager-custom/compare/7f6c868...v0.7.1

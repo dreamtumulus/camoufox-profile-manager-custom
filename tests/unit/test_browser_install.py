@@ -21,7 +21,8 @@ from tests.support.geoip import FLAT, NESTED, NESTED_PATHS, write_mmdb
 @pytest.fixture
 def upstream_cache(tmp_path, monkeypatch):
     """Every upstream cache path is temporary; imports never start downloads."""
-    from camoufox import addons, fpgen_model, geolocation, multiversion, pkgman
+    from camoucore import fpgen_model, geolocation
+    from camoufox import addons, multiversion, pkgman
 
     browser = tmp_path / "browser"
     browser.mkdir()
@@ -51,6 +52,7 @@ def upstream_cache(tmp_path, monkeypatch):
         },
     )
     monkeypatch.setattr(browser_install, "_geoip_check", None)
+    monkeypatch.setattr(pkgman.PKGMAN, "install_dir", tmp_path)
     monkeypatch.setattr(pkgman, "INSTALL_DIR", tmp_path / "cache")
     monkeypatch.setattr(multiversion, "BROWSERS_DIR", tmp_path / "browsers")
     return SimpleNamespace(
@@ -174,7 +176,7 @@ def test_lookup_check_reads_an_old_database_without_refreshing_it(upstream_cache
 
 
 def test_missing_fpgen_model_blocks_launch_without_downloading(upstream_cache, monkeypatch):
-    from camoufox import fpgen_model
+    from camoucore import fpgen_model
 
     write_resources(upstream_cache)
     monkeypatch.setattr(fpgen_model, "is_pinned", lambda: False)
@@ -192,7 +194,7 @@ def test_incompatible_browser_interface_is_not_ready(upstream_cache, monkeypatch
 
 
 def test_explicit_setup_prepares_the_pinned_model(upstream_cache, monkeypatch):
-    from camoufox import fpgen_model
+    from camoucore import fpgen_model
 
     write_resources(upstream_cache)
     model = Mock()
@@ -309,6 +311,7 @@ def fake_fetcher(cache, monkeypatch, *, checksum=None, payload=b"downloaded arch
     monkeypatch.setattr(cache.pkgman.CamoufoxFetcher, "__init__", initialize)
     monkeypatch.setattr(cache.pkgman.CamoufoxFetcher, "install", install)
     monkeypatch.setattr(cache.multiversion, "get_repo_name", lambda repo: "test")
+    monkeypatch.setattr(cache.multiversion.MULTIVERSION, "get_repo_name", lambda repo: "test")
     monkeypatch.setattr(browser_install.httpx, "stream", lambda *args, **kwargs: Response())
     monkeypatch.setattr(browser_install, "installed_browser", lambda: (False, None))
     monkeypatch.setattr(browser_install, "browser_resources_ready", lambda: True)
@@ -359,6 +362,7 @@ def test_retry_reinstalls_partial_archive_without_touching_other_builds(
     monkeypatch.setattr(cache.pkgman, "ensure_browser_profile_dir", lambda: None)
     monkeypatch.setattr(multi, "COMPAT_FLAG", cache.root / "compat")
     monkeypatch.setattr(multi, "set_active", lambda path: config.update(active_version=path))
+    monkeypatch.setattr(multi.MULTIVERSION, "set_active", lambda path: config.update(active_version=path))
     monkeypatch.setattr(cache.pkgman, "launch_path", lambda build: str(build / "camoufox"))
     monkeypatch.setattr(
         cache.pkgman,
@@ -406,16 +410,18 @@ def test_install_does_not_write_through_a_linked_cache(tmp_path, monkeypatch, li
     else:
         cache.mkdir()
         browsers.symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(multiversion.MULTIVERSION.pkgman, "install_dir", cache)
     monkeypatch.setattr(multiversion, "BROWSERS_DIR", browsers)
     monkeypatch.setattr(multiversion, "get_repo_name", lambda _: "official")
-    target = browsers / "official" / "158.0.1-beta.41-abcd1234"
+    monkeypatch.setattr(multiversion.MULTIVERSION, "get_repo_name", lambda _: "official")
+    target = browsers / "official" / "159.0-beta.47-abcd1234"
     target.mkdir(parents=True)
     protected = target / "must-survive.txt"
     protected.write_text("outside cache")
     fetcher = SimpleNamespace(
         github_repo="owner/browser",
-        version="158.0.1",
-        build="beta.41",
+        version="159.0",
+        build="beta.47",
         installed_sha8="abcd1234",
         install=Mock(),
     )

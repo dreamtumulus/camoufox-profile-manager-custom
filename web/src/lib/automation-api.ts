@@ -39,6 +39,15 @@ export interface GlobalStatus {
   instance?: string
   started_at?: number
   updated?: number
+  /** What the script reports while it runs (the rotation's board: people, usage, money). */
+  progress?: Record<string, unknown>
+}
+
+export interface TeamStep {
+  key: string
+  label: string
+  done: boolean
+  detail: string
 }
 
 export interface TeamSummary {
@@ -46,13 +55,29 @@ export interface TeamSummary {
   updated: string
   teams: number
   state: string
+  complete?: boolean
+  status?: string
+  org?: string
+  progress?: TeamStep[]
+  rotate?: string
   admin: string
   seats: Record<string, number>
   members: string[]
-  member_status: Record<string, { state?: string; at?: string }>
+  member_status: Record<string, {
+    state?: string
+    at?: string
+    seat?: string
+    why?: string
+    kicked_at?: string
+    left_at?: string
+    onboard?: Record<string, { ok?: boolean }>
+  }>
+  /** The team's member list in numbers: seated, waiting as spares, swapped out, and how many more fit (8 at most). */
+  pool?: { max: number; listed: number; joined: number; out: number; waiting: number; room: number }
   sso: { ok?: boolean }
   join_mode: string
   spare_members: string[]
+  member_list?: string[]
   member_source: string
 }
 
@@ -112,6 +137,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const automationAPI = {
   status: () => request<SuiteStatus>('/status'),
+  overview: () => request<SuiteOverview>('/overview'),
   startEngine: () => request<EngineStatus>('/engine/start', { method: 'POST' }),
   stopEngine: () => request<EngineStatus>('/engine/stop', { method: 'POST' }),
   restartEngine: () => request<EngineStatus>('/engine/restart', { method: 'POST' }),
@@ -140,13 +166,20 @@ export const automationAPI = {
     concurrency: number
     group: string
   }) => request<GlobalStatus>('/register-mothers', { method: 'POST', body: JSON.stringify(body) }),
+  teamBatch: (body: Record<string, unknown>) => request<GlobalStatus>('/team/batch', { method: 'POST', body: JSON.stringify(body) }),
   openTeam: (body: Record<string, unknown>) => request<GlobalStatus>('/team/open', { method: 'POST', body: JSON.stringify(body) }),
   teams: () => request<TeamSummary[]>('/teams'),
   teamStages: (domain: string) => request<{ domain: string; team: Record<string, unknown> | null; stages: { key: string; label: string; done: boolean; detail: string }[]; instance: GlobalStatus | null }>(`/teams/${encodeURIComponent(domain)}/stages`),
   runTeamStage: (domain: string, body: Record<string, unknown>) =>
     request<GlobalStatus>(`/teams/${encodeURIComponent(domain)}/stage`, { method: 'POST', body: JSON.stringify(body) }),
   team: (domain: string) => request<Record<string, unknown>>(`/teams/${encodeURIComponent(domain)}`),
+  // Manual takeover: the identity's browser (headless while a flow drives it) is reopened with a window.
+  takeover: (name: string) => request<{ ok: boolean; name: string; message: string }>('/takeover', { method: 'POST', body: JSON.stringify({ name }) }),
+  takeoverStatus: (name: string) => request<TakeoverStatus>(`/takeover?name=${encodeURIComponent(name)}`),
   startRotate: (body: Record<string, unknown>) => request<GlobalStatus>('/rotate/start', { method: 'POST', body: JSON.stringify(body) }),
+  /** Change a running rotation: the kick threshold, and/or swap members out now ('all' = everyone in a seat). */
+  updateRotate: (instance: string, change: { threshold?: number; swap?: string[]; swap_top?: number }) =>
+    request<{ changed: string[] }>('/rotate/update', { method: 'POST', body: JSON.stringify({ instance, ...change }) }),
   stopRotate: (instance: string) => request<unknown>('/rotate/stop', { method: 'POST', body: JSON.stringify({ script: 'team_rotate', instance }) }),
   monitor: () => request<{ counts: Record<string, number>; rows: MonitorRow[]; changes: unknown[]; checked_at: string }>('/monitor'),
   monitorHistory: (email: string) => request<Record<string, unknown>[]>(`/monitor/history?email=${encodeURIComponent(email)}`),
@@ -160,10 +193,54 @@ export const automationAPI = {
   mailTest: (email: string, wait = 0) => request<{ health: Record<string, unknown>; latest: Record<string, unknown> | null }>('/mail/test', { method: 'POST', body: JSON.stringify({ email, wait }) }),
   mailInbox: (email: string, limit = 20) => request<Record<string, unknown>[]>(`/mail/inbox?email=${encodeURIComponent(email)}&limit=${limit}`),
   cards: () => request<{ cards: Record<string, unknown>[]; fallback: string }>('/cards'),
+  paymentReady: (premium: number, standard: number) =>
+    request<PaymentReady>(`/payment/ready?premium=${premium}&standard=${standard}`),
   addCard: (body: Record<string, unknown>) => request<unknown>('/cards', { method: 'POST', body: JSON.stringify(body) }),
   memberProxies: () => request<Record<string, unknown>>('/member-proxies'),
   memberProxyAction: (body: Record<string, unknown>) => request<unknown>('/member-proxies', { method: 'POST', body: JSON.stringify(body) }),
 }
+
+export interface ReadyCheck {
+  key: string
+  step: 'register' | 'pay' | 'sso' | 'onboard' | 'monitor'
+  label: string
+  ok: boolean
+  optional?: boolean
+  href: string
+  detail: string
+}
+
+export interface SuiteOverview {
+  engine: EngineStatus
+  checks: ReadyCheck[]
+  ready: Record<string, boolean>
+  mothers: { total: number; registered: number; failed: number }
+  teams: TeamSummary[]
+}
+
+export interface TakeoverStatus {
+  name: string
+  state: '' | 'running' | 'done' | 'failed'
+  message: string
+  running: boolean
+  headless: boolean
+}
+
+export interface PaymentReady {
+  ready: boolean
+  problems: string[]
+  price: number
+}
+
+/** Platforms a member can be onboarded to. `key` is the flag the engine scripts take, `section` the
+ *  [platform.<section>] account in 流程配置 it needs. */
+export const ONBOARD_PLATFORMS = [
+  { key: 'ccmax_s1', label: 'ccmax S1', section: 'ccmax' },
+  { key: 'suphive', label: 'suphive', section: 'suphive' },
+  { key: 'ccgateways', label: 'ccgateways', section: 'ccgateways' },
+  { key: 'distill5', label: 'D5 (distill5)', section: 'distill5' },
+  { key: 'tmdapi', label: 'tmdapi', section: 'tmdapi' },
+]
 
 export function parseEmailList(text: string): string[] {
   const seen = new Set<string>()

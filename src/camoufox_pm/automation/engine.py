@@ -93,6 +93,7 @@ class EngineManager:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._process: subprocess.Popen | None = None
+        self._client: httpx.Client | None = None
         self._port = 0
         self._error = ""
         self._starting = False
@@ -221,10 +222,27 @@ class EngineManager:
         self.stop()
         raise RuntimeError(message)
 
+    def _http(self) -> httpx.Client:
+        """One client for every call to the engine.
+
+        Building an ``httpx.Client`` loads the certificate store and, with ``trust_env``, the system
+        proxy settings: measured at 0.5-3.7 s per call on Windows while the engine itself answers in
+        2 ms, which made every page that polls the engine crawl. The engine is on loopback, so no
+        proxy ever applies; connections are not kept alive, so an engine restart cannot leave a dead
+        one in the pool.
+        """
+        with self._lock:
+            if self._client is None:
+                self._client = httpx.Client(
+                    trust_env=False,
+                    timeout=REQUEST_TIMEOUT,
+                    limits=httpx.Limits(max_keepalive_connections=0),
+                )
+            return self._client
+
     def _probe(self) -> bool:
         try:
-            with httpx.Client(timeout=3.0) as client:
-                response = client.get(f"{self.base_url()}/api/scripts")
+            response = self._http().get(f"{self.base_url()}/api/scripts", timeout=3.0)
             return response.status_code == 200
         except Exception:  # noqa: BLE001
             return False
@@ -278,8 +296,7 @@ class EngineManager:
     ) -> Any:
         self.ensure()
         url = self.base_url() + path
-        with httpx.Client(timeout=timeout) as client:
-            response = client.request(method, url, params=params, json=json_body)
+        response = self._http().request(method, url, params=params, json=json_body, timeout=timeout)
         if response.status_code >= 400:
             detail = ""
             try:

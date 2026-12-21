@@ -50,6 +50,11 @@ SEND_API = "/api/auth/send_magic_link"
 CALLBACK_API = "/api/enterprise_auth/sso_callback"
 EMAIL_INPUT = "input[type=email]"
 IDP_SUBMIT = "button[type=submit]"
+# IdP 登录页的账号输入框：authentik 的是 input[name=uidField]（type=text，在 shadow DOM 里，locator 能穿进去），
+# 老的白名单 IdP 是 input[type=email]。只等 type=email 的话 authentik 的登录页永远「没到」（12-09 真跑：60 秒超时）
+IDP_INPUT = "input[name=uidField], input[type=email]"
+IDP_PASSWORD = "input[name=password], input[type=password]"
+IDP_PASSWORD_WAIT = 60      # 交了账号之后等密码那一屏出来最多多久
 CLAUDE_HOSTS = ("claude.ai", "api.workos.com", "sso.claude.com", "claude.com")
 NO_TEAM_MARK = "没进团队"           # 登录成功但不在团队里（席位满了 / JIT 没开）：流程脚本靠这几个字认
 ORG_BANNED_MARK = "团队组织被封"        # 登录结果里团队组织的 api_disabled_reason 不是空：流程脚本看到就退出
@@ -115,8 +120,11 @@ def start_sso(ctx, page, cap, email: str) -> None:
             if time.monotonic() > deadline:
                 methods = cap.find(lambda r: _is_claude(r) and METHODS_API in r["url"], max(0, cap.count - 200))
                 seen = _json(methods).get("methods") if methods else None
+                where = email.rsplit("@", 1)[-1]
+                why = (f"里面没有 sso：邮箱在子域名 {where} 下，平台的 SSO 只认团队验证过的那个域名" if where.count(".") >= 2
+                       else "里面没有 sso = 这个域名的团队还没配好 SSO")
                 raise RuntimeError(f"{BUTTON_WAIT} 秒了登录页上没有「Continue with SSO」"
-                                   + (f"；这个邮箱能用的登录方式是 {seen}（里面没有 sso = 这个域名的团队还没配好 SSO）" if seen is not None
+                                   + (f"；这个邮箱能用的登录方式是 {seen}（{why}）" if seen is not None
                                       else "（没看到查登录方式的请求）") + f"，当前 {page.url}")
             ctx.sleep(0.4, 0.5)
         gate = str(ctx.param("sso_gate") or "").strip()
@@ -151,29 +159,90 @@ def start_sso(ctx, page, cap, email: str) -> None:
         if rec["status"] != 200:
             raise RuntimeError(f"发起 SSO 登录失败：{rec['status']} {body[:200]}")
         if not _json(rec).get("sso_url"):
+            where = email.rsplit("@", 1)[-1]
+            if where.count(".") >= 2:
+                raise RuntimeError(f"发起登录的接口没给 SSO 地址：成员邮箱在子域名 {where} 下，平台没有把它算进这个团队的 SSO 域名"
+                                   f"（只认验证过的那个域名）。返回：{re.sub(r'[A-Za-z0-9_-]{40,}', '…', body)[:160]}")
             raise RuntimeError(f"发起登录的接口没给 SSO 地址（这个域名没配 SSO？）：{re.sub(r'[A-Za-z0-9_-]{40,}', '…', body)[:200]}")
         ctx.log(f"{SEND_API} -> 200，给了 SSO 地址，页面去 IdP 登录")
         return
 
 
+def _shown(locator) -> bool:
+    try:
+        return locator.count() > 0 and locator.is_visible()
+    except Exception:
+        return False
+
+
+def _on_screen(page, selector: str):
+    """页面里看得见、而且在窗口范围内的那一个输入框；没有返回 None。
+    authentik 账号那一屏给密码管理器留了一个密码框：算「可见」，但摆在窗口外面，点不到也不是真的
+    （12-10 真跑：把它当成密码那一屏，点它 30 秒超时，连着 4 个成员登录失败）"""
+    try:
+        size = page.viewport_size or {}
+        width, height = size.get("width") or 10 ** 6, size.get("height") or 10 ** 6
+        for one in page.locator(selector).all():
+            if not one.is_visible():
+                continue
+            box = one.bounding_box()
+            if box and box["width"] > 1 and box["height"] > 1 and box["x"] + box["width"] > 0 and box["y"] + box["height"] > 0 \
+                    and box["x"] < width and box["y"] < height:
+                return one
+    except Exception:
+        pass
+    return None
+
+
+def idp_fill(ctx, page, email: str, password: str) -> None:
+    """authentik 的登录页：填账号、回车 → 等账号框消失、真的密码框出来 → 填密码、回车。
+    上一次只交了账号就断了的（同一个浏览器再进来），authentik 记着这一步，直接是密码那一屏、没有账号框：从密码填起。
+    交了账号没要密码就跳回去了（IdP 留着登录状态）也算完成。填用 fill、提交用回车，不点（不受遮挡、滚动位置影响）"""
+    user = _on_screen(page, IDP_INPUT)
+    if user is not None:
+        user.fill(email)
+        ctx.log(f"authentik 登录页填了 {email}")
+        ctx.sleep(0.3, 0.5)
+        user.press("Enter")
+    else:
+        ctx.log("authentik 登录页直接是密码那一屏（上一次已经交过账号）")
+    deadline = time.monotonic() + IDP_PASSWORD_WAIT
+    while True:
+        if _host(page) in CLAUDE_HOSTS:
+            ctx.log("交了账号之后没要密码就跳回去了")
+            return
+        secret = _on_screen(page, IDP_PASSWORD) if _on_screen(page, IDP_INPUT) is None else None
+        if secret is not None:
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"在 IdP 登录页交了账号 {IDP_PASSWORD_WAIT} 秒，密码那一屏还没出来"
+                               f"（账号不在 IdP 上？当前 {page.url.split('?')[0]}）：{_text(page)[:160]!r}")
+        ctx.sleep(0.4, 0.5)
+    secret.fill(password)
+    ctx.log("authentik 登录页填了密码")
+    ctx.sleep(0.3, 0.5)
+    secret.press("Enter")
+
+
 def idp_login(ctx, page, email: str) -> str:
     """在 IdP 的登录页填邮箱、点登录。返回 IdP 的主机名"""
     box = page.locator(EMAIL_INPUT).first
+    field = page.locator(IDP_INPUT).first
     deadline = time.monotonic() + IDP_WAIT
     while True:
         host = _host(page)
-        try:
-            if host and host not in CLAUDE_HOSTS and box.is_visible():
-                break
-        except Exception:
-            pass
+        # 账号框，或者直接是密码那一屏（上一次交过账号、没交密码就断了）
+        if host and host not in CLAUDE_HOSTS and (_shown(field) or _on_screen(page, IDP_PASSWORD) is not None):
+            break
         if host == "claude.ai" and "/sso-callback" in page.url:
             return ""             # IdP 那边还留着登录状态，没让填邮箱就直接回来了
         if time.monotonic() > deadline:
             raise RuntimeError(f"{IDP_WAIT} 秒了没到 IdP 的登录页，当前 {page.url.split('?')[0]}：{_text(page)[:160]!r}")
         ctx.sleep(0.4, 0.5)
     domain = email.rsplit("@", 1)[-1].lower()
-    if not host.lower().endswith(domain):
+    # 成员邮箱可以在队伍域名的子域名下（amelia@ib.<域名>），IdP 在 auth.<域名>：按「同一个上级域名」比
+    parent = domain.split(".", 1)[-1] if domain.count(".") >= 2 else domain
+    if not (host.lower().endswith(domain) or host.lower().endswith(parent)):
         ctx.log(f"注意：IdP 登录页的地址 {host} 不在这个邮箱的域名 {domain} 下")
     human.pause(ctx, "read")
     try:
@@ -181,10 +250,16 @@ def idp_login(ctx, page, email: str) -> str:
 
         password = str(ctx.param("idp_password") or "") or str(load_account(ctx.name).get("idp_password") or "") \
             or authentik.cfg("default_password")
-        authentik.login(page, email, password, log=ctx.log, timeout=150)
+    except Exception as e:  # noqa: BLE001 - 读不到 authentik 的配置：当成没有密码
+        ctx.log(f"没读到 IdP 的默认密码（{str(e)[:120]}）")
+        password = ""
+    if password:
+        # 有密码 = authentik 的登录页。填不成就让这一步失败（带原因），不再退回「只填邮箱」那种老写法：
+        # 那种页面上没有它要的输入框，只会再干等 30 秒、报一个看不出原因的超时
+        idp_fill(ctx, page, email, password)
         ctx.log(f"IdP 登录页（{host}，authentik）填了 {email} + 密码")
-    except Exception as e:  # noqa: BLE001 - 老的白名单 IdP：只填邮箱
-        ctx.log(f"按 authentik 填登录页失败（{str(e)[:120]}），退回老写法：只填邮箱")
+    else:
+        # 老的白名单 IdP：只填邮箱
         human.paste(ctx, box, email)
         human.click(ctx, page.locator(IDP_SUBMIT).first)
         ctx.log(f"IdP 登录页（{host}）填了 {email}，点了登录")

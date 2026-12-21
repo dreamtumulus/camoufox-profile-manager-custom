@@ -1,6 +1,7 @@
-"""Generate Firefox device fingerprints with Scrapfly's Bayesian fpgen model."""
+"""Generate Firefox device fingerprints with Camoucat's native Bayesian fpgen model."""
 
 import asyncio
+import json
 import random
 from typing import Any
 
@@ -10,16 +11,43 @@ _FPGEN_OS = {"windows": "Windows", "macos": "MacOS", "linux": "Linux"}
 _FPGEN_TO_CAMOUFOX_OS = {value.lower(): key for key, value in _FPGEN_OS.items()}
 
 
-def generate_fpgen_fingerprint(os_name: str | list[str] | tuple[str, ...] | None = None) -> dict:
-    """Draw one complete Firefox fingerprint, optionally constrained by OS."""
-    import fpgen
+def _parse_screen_pair(value: Any) -> tuple[int, int] | None:
+    if not isinstance(value, str) or "x" not in value.lower():
+        return None
+    try:
+        w, h = (int(part) for part in value.lower().split("x", 1))
+    except ValueError:
+        return None
+    return (w, h) if w > 0 and h > 0 else None
 
-    conditions: dict[str, Any] = {"browser": "Firefox"}
-    if isinstance(os_name, str):
-        conditions["os"] = _FPGEN_OS.get(os_name, os_name)
+
+def generate_fpgen_fingerprint(
+    os_name: str | list[str] | tuple[str, ...] | None = None,
+    screen: str | None = None,
+) -> dict:
+    """Draw one complete Firefox fingerprint natively through Camoucat's fpgen model."""
+    from camoucore.fpgen_model import load_fpgen
+    from camoufox.fingerprints import Screen, generate_fingerprint
+
+    # Ensure the pinned model-2/2026 is verified before sampling.
+    load_fpgen()
+    requested_pair = _parse_screen_pair(screen)
+    screen_constraint = (
+        Screen(
+            min_width=requested_pair[0],
+            max_width=requested_pair[0],
+            min_height=requested_pair[1],
+            max_height=requested_pair[1],
+        )
+        if requested_pair is not None
+        else None
+    )
+    os_arg: Any = None
+    if isinstance(os_name, str) and os_name:
+        os_arg = os_name.lower()
     elif os_name:
-        conditions["os"] = tuple(_FPGEN_OS.get(name, name) for name in os_name)
-    return fpgen.generate(conditions)
+        os_arg = [str(name).lower() for name in os_name]
+    return generate_fingerprint(os=os_arg, screen=screen_constraint)
 
 
 def _integer(value: Any) -> int | None:
@@ -27,10 +55,12 @@ def _integer(value: Any) -> int | None:
 
 
 class FingerprintGenerator:
-    """Generate realistic, Camoufox-friendly browser constraints with fpgen."""
+    """Generate realistic, Camoufox-friendly browser constraints with Apify."""
 
     def __init__(self) -> None:
         self._last_gpu: str | None = None
+        self._samples: set[str] = set()
+        self._draw_lock = asyncio.Lock()
         self.language_sets = {
             "us": ["en-US", "en"],
             "uk": ["en-GB", "en"],
@@ -88,23 +118,45 @@ class FingerprintGenerator:
         constraints: dict[str, Any] | BrowserSettings | None = None,
         *,
         avoid_gpu: str | None = None,
+        any_gpu: bool = False,
     ) -> tuple[BrowserSettings, dict]:
-        """Return a new device sample, rejecting a consecutive or current GPU repeat."""
+        """Return a new device sample, rejecting a consecutive or current GPU repeat.
+
+        With `any_gpu` the first draw is taken whatever its card, and is not
+        remembered as the last one given: for a caller that keeps its machines
+        apart by the whole sample. Nearly every macOS sample has the one card,
+        so a different one cannot be asked for there time after time.
+        """
         if isinstance(constraints, BrowserSettings):
             constraints = constraints.model_dump()
 
         requested = constraints or {}
-        rejected_gpus = {self._last_gpu, avoid_gpu} - {None}
-        for attempt in range(12):
-            fingerprint = await asyncio.to_thread(generate_fpgen_fingerprint, requested.get("os"))
-            gpu = (fingerprint.get("gpu") or {}).get("renderer")
-            if gpu and gpu in rejected_gpus:
-                if attempt + 1 == 12:
-                    raise ValueError("Could not generate a different GPU; retry")
-                continue
-            if gpu:
-                self._last_gpu = gpu
-            break
+        explicit_screen = requested.get("screen") if isinstance(constraints, dict) else None
+        async with self._draw_lock:
+            rejected_gpus = set() if any_gpu else {self._last_gpu, avoid_gpu} - {None}
+            for attempt in range(12):
+                fingerprint = await asyncio.to_thread(
+                    generate_fpgen_fingerprint, requested.get("os"), explicit_screen
+                )
+                touch_points = _integer((fingerprint.get("navigator") or {}).get("maxTouchPoints"))
+                if fingerprint.get("os") == "Windows" and touch_points:
+                    if attempt + 1 == 12:
+                        raise ValueError("Could not generate a non-touch Windows fingerprint; retry")
+                    continue
+                encoded = json.dumps(fingerprint, sort_keys=True, separators=(",", ":"))
+                if encoded in self._samples:
+                    if attempt + 1 == 12:
+                        raise ValueError("Could not generate a different fingerprint; retry")
+                    continue
+                gpu = (fingerprint.get("gpu") or {}).get("renderer")
+                if gpu and gpu in rejected_gpus:
+                    if attempt + 1 == 12:
+                        raise ValueError("Could not generate a different GPU; retry")
+                    continue
+                if gpu and not any_gpu:
+                    self._last_gpu = gpu
+                self._samples.add(encoded)
+                break
         navigator = fingerprint.get("navigator") or {}
         screen = fingerprint.get("screen") or {}
         width, height = _integer(screen.get("width")), _integer(screen.get("height"))
@@ -112,13 +164,18 @@ class FingerprintGenerator:
         if os_name is None:
             os_name = requested.get("os") or "windows"
 
+        resolved_screen = f"{width}x{height}" if width and height else "1920x1080"
+        win_pair = _parse_screen_pair(resolved_screen) or (1920, 1080)
         settings = BrowserSettings(
             os=os_name,
-            screen=f"{width}x{height}" if width and height else "1920x1080",
+            screen=resolved_screen,
+            window_width=win_pair[0],
+            window_height=win_pair[1],
             hardware_concurrency=_integer(navigator.get("hardwareConcurrency")),
             device_memory=_integer(navigator.get("deviceMemory")),
             max_touch_points=_integer(navigator.get("maxTouchPoints")) or 0,
             fingerprint_source="fpgen",
+            stable_canvas=requested.get("stable_canvas", os_name == "windows"),
         )
         region = requested.get("region")
         if region:

@@ -10,7 +10,13 @@ from loguru import logger
 
 from camoufox_pm.config import get_settings
 
-from . import fingerprint_store, profile_archive, proxy_check
+from . import (
+    fingerprint_store,
+    host_device,
+    profile_archive,
+    profile_cache,
+    proxy_check,
+)
 from .browser_session import BrowserSessionManager
 from .database import EmailTaken, StaleWriteError, StorageManager
 from .extension_library import managed_default_exclusions, resolve_profile_addons
@@ -154,7 +160,10 @@ class ProfileManager:
         use_real_device: bool = False,
     ) -> None:
         if generate_fingerprint:
-            fingerprint, sample = await self.fingerprint_generator.generate_device(browser_settings)
+            previous_gpu = fingerprint_store.latest_gpu(self.storage.db._connection)
+            fingerprint, sample = await self.fingerprint_generator.generate_device(
+                browser_settings, avoid_gpu=previous_gpu
+            )
             profile.browser_settings = fingerprint
             profile.fpgen_sample = sample
 
@@ -1153,6 +1162,7 @@ class ProfileManager:
                 except ValueError:
                     logger.warning(f"Ignoring invalid window_size {window_size!r} (expected WxH)")
             options.update(kwargs)
+            profile_cache.limit_disk_cache(options, get_settings().browser_cache_mb)
 
             if profile.extensions:
                 options["addons"] = await run_file_operation(
@@ -1192,6 +1202,28 @@ class ProfileManager:
                     profile.fpgen_sample = None
             if pinned:
                 options["config"] = {**pinned, **options.get("config", {})}
+                if "screen" not in kwargs:
+                    options.pop("screen", None)
+                if not options.get("headless"):
+                    # Keep the profile's own screen (e.g. 1920x1080 @ DPR=1) and
+                    # open as a fitted normal window instead of maximizing to the
+                    # host monitor. Explicit per-launch window overrides still win.
+                    host_device.remember_gpu(self.data_dir)
+                    if window_size or "window" in kwargs:
+                        host_device.leave_to_this_computer(
+                            options,
+                            fingerprint_store.pinned_os(pinned),
+                            keep_window=True,
+                        )
+                    else:
+                        bs = profile.browser_settings
+                        if bs.window_width and bs.window_height:
+                            options["config"]["window.outerWidth"] = bs.window_width
+                            options["config"]["window.outerHeight"] = bs.window_height
+                        host_device.keep_its_screen(
+                            options,
+                            fingerprint_store.pinned_os(pinned),
+                        )
 
             # A targeted write of the two columns a launch owns, not a whole
             # Profile: writing the row back would revert anything edited while
@@ -1245,6 +1277,25 @@ class ProfileManager:
 
     async def _on_browser_stopped(self, profile_id: str) -> None:
         from .sync_queue import queue_closed_profile
+
+        # Runs after the browser's processes are gone and before its lease is
+        # handed back, so nothing else can be using the folder. A failure here
+        # must not keep the lease from being released.
+        try:
+            profile = await self.storage.get_profile(profile_id, include_deleted=True)
+            if profile is not None:
+                await run_file_operation(
+                    profile_cache.remove_startup_cache, profile_data_path(self, profile)
+                )
+            else:
+                # The browser of an account of the account library, which is no profile.
+                from . import account_browser
+
+                folder = account_browser.data_folder(self, profile_id)
+                if folder is not None:
+                    await run_file_operation(profile_cache.remove_startup_cache, folder)
+        except Exception as exc:  # noqa: BLE001 - housekeeping must never break teardown
+            logger.warning(f"Could not clear the startup cache of {profile_id}: {exc}")
 
         if await queue_closed_profile(self, profile_id):
             self.sync_queue_event.set()

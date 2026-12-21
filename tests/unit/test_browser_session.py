@@ -25,8 +25,12 @@ class FakeBrowser:
 
     def __init__(self, pid: int | None = None):
         self.handlers: dict[str, list] = {}
+        self.init_scripts: list[str] = []
         if pid is not None:
             self._browser_process = type("Proc", (), {"pid": pid})()
+
+    async def add_init_script(self, script: str) -> None:
+        self.init_scripts.append(script)
 
     def on(self, event: str, handler) -> None:
         self.handlers.setdefault(event, []).append(handler)
@@ -470,8 +474,7 @@ def test_a_process_id_is_found_through_the_nested_transport():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ending", ["close", "natural", "failure", "cancel"])
-@pytest.mark.parametrize("protocol", ["socks4", "socks5"])
-async def test_socks_relay_follows_session_lifetime(monkeypatch, ending, protocol):
+async def test_socks_relay_follows_session_lifetime(monkeypatch, ending):
     from camoufox_pm.core.socks_relay import SocksRelay
 
     relays = []
@@ -502,12 +505,7 @@ async def test_socks_relay_follows_session_lifetime(monkeypatch, ending, protoco
     monkeypatch.setattr(bs, "AsyncCamoufox", launch)
     monkeypatch.setattr(bs, "SocksRelay", RecordingRelay)
     manager = BrowserSessionManager()
-    original = {
-        "proxy": {
-            "server": f"{protocol}://127.0.0.1:1",
-            **({"username": "user", "password": "secret"} if protocol == "socks5" else {}),
-        }
-    }
+    original = {"proxy": {"server": "socks4://127.0.0.1:1"}}
     task = asyncio.create_task(manager.launch("p", original))
     await started.wait()
     if ending == "failure":
@@ -527,12 +525,43 @@ async def test_socks_relay_follows_session_lifetime(monkeypatch, ending, protoco
             assert await manager.close("p")
     assert set(options_seen[0]["proxy"]) == {"server"}
     assert options_seen[0]["firefox_user_prefs"]["network.proxy.socks_remote_dns"] is True
-    if protocol == "socks5":
-        assert original["proxy"]["password"] == "secret"
     assert not manager.is_live("p")
     assert relays[0]._closed and not relays[0]._tasks
     with pytest.raises(OSError):
         await asyncio.open_connection("127.0.0.1", relays[0].port)
+
+
+@pytest.mark.asyncio
+async def test_authenticated_socks5_uses_camoucat_native_transport(monkeypatch):
+    fake = FakeCamoufox()
+    options_seen = []
+    monkeypatch.setattr(bs, "CAMOUFOX_AVAILABLE", True)
+    monkeypatch.setattr(bs, "AsyncCamoufox", lambda **options: options_seen.append(options) or fake)
+    monkeypatch.setattr(
+        bs,
+        "SocksRelay",
+        lambda *_args, **_kwargs: pytest.fail("A direct SOCKS5 launch must keep native UDP support"),
+    )
+    manager = BrowserSessionManager()
+    original = {
+        "persistent_context": True,
+        "proxy": {
+            "server": "socks5://provider:1080",
+            "username": "user",
+            "password": "secret",
+        },
+    }
+
+    session = await manager.launch("p", original)
+
+    assert session.socks_relay is None
+    assert options_seen[0]["proxy"] == original["proxy"]
+    assert len(fake.browser.init_scripts) == 1
+    assert "camoufoxProxyAuth" in fake.browser.init_scripts[0]
+    assert "provider" in fake.browser.init_scripts[0]
+    assert options_seen[0]["firefox_user_prefs"]["network.proxy.socks_remote_dns"] is True
+    assert original["proxy"]["password"] == "secret"
+    await manager.close("p")
 
 
 @pytest.mark.asyncio
@@ -601,7 +630,7 @@ async def test_cancel_during_failed_launch_cleanup_keeps_starting_until_drained(
     manager = BrowserSessionManager()
     launch = asyncio.create_task(
         manager.launch(
-            "p", {"proxy": {"server": "socks5://provider:1080", "username": "u", "password": "p"}}
+            "p", {"proxy": {"server": "socks4://provider:1080"}}
         )
     )
     await entered.wait()
@@ -1341,7 +1370,6 @@ async def test_an_address_without_single_sign_on_is_entered_and_nothing_is_press
     "form",
     [
         SignInForm(held="someone@else.example"),  # the field is somebody's already
-        SignInForm(held=ADDRESS),
         SignInForm(form=False),  # signed in already: there is no form
         SignInForm("https://accounts.example/login"),  # the start page sent the tab elsewhere
     ],
@@ -1352,6 +1380,17 @@ async def test_a_page_that_is_not_an_empty_sign_in_form_is_left_as_it_is(short_w
     await sign_in(form)
 
     assert form.entries == [] and form.pressed == [] and form.value == held
+
+
+@pytest.mark.asyncio
+async def test_an_own_address_already_in_the_field_is_pressed(short_waits):
+    form = SignInForm(held=ADDRESS)
+
+    await sign_in(form)
+
+    # The form may need keys before it offers SSO; what matters is the address
+    # that ends up in the field and that the SSO button is pressed once.
+    assert form.value == ADDRESS and len(form.pressed) == 1
 
 
 @pytest.mark.asyncio
@@ -1417,6 +1456,49 @@ async def test_a_sign_in_form_that_fails_leaves_the_browser_running_and_the_addr
     said = "".join(messages)
     assert "Email not entered on the start page for profile p: RuntimeError" in said
     assert ADDRESS not in said and "sso.example" not in said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "gave_up"),
+    [
+        (bs._stuck("no Authentik sign-in form appeared"), True),
+        ("identity entered; password entered and submitted", False),
+    ],
+)
+async def test_the_session_says_whether_its_start_page_sign_in_gave_up(
+    monkeypatch, outcome, gave_up
+):
+    entered = asyncio.Event()
+    leave = asyncio.Event()
+
+    async def sign_in_on(page, url, email, profile_id, sso_password, human_level):
+        entered.set()
+        await leave.wait()
+        return outcome
+
+    monkeypatch.setattr(bs, "sign_in_on", sign_in_on)
+    manager, session = started(FakeContext(FakePage()))
+    assert manager.sign_in_gave_up("p") is False  # no start page yet
+
+    manager.open_start_page("p", START, email=ADDRESS, sso_password="shared-secret")
+    await entered.wait()
+    assert manager.sign_in_gave_up("p") is False  # still at it
+    leave.set()
+    await session.start_page_task
+
+    assert manager.sign_in_gave_up("p") is gave_up
+    assert manager.sign_in_gave_up("another") is False
+
+
+@pytest.mark.asyncio
+async def test_a_start_page_with_no_sign_in_to_do_has_not_given_up():
+    manager, session = started(FakeContext(FakePage()))
+
+    manager.open_start_page("p", START)
+    await session.start_page_task
+
+    assert manager.sign_in_gave_up("p") is False
 
 
 @pytest.mark.asyncio

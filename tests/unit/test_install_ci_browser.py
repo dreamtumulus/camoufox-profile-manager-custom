@@ -25,17 +25,17 @@ def setup(monkeypatch):
 
     installer = Mock()
     installer.status.return_value = browser_install.BrowserStatus(
-        installed=True, state="ready", version="158.0.1-beta.41"
+        installed=True, state="ready", version="159.0-beta.47"
     )
     monkeypatch.setattr(browser_install, "BrowserInstaller", lambda: installer)
-    monkeypatch.setattr(browser_pin, "load_pin", lambda: SimpleNamespace(spec="158.0.1-beta.41"))
+    monkeypatch.setattr(browser_pin, "load_pin", lambda: SimpleNamespace(spec="159.0-beta.47"))
     return installer
 
 
 def test_helper_checks_readiness_after_manager_install(setup, capsys):
     assert helper.main() == 0
     assert [call[0] for call in setup.mock_calls] == ["_run", "status"]
-    assert "158.0.1-beta.41" in capsys.readouterr().out
+    assert "159.0-beta.47" in capsys.readouterr().out
 
 
 def test_sensitive_exception_fails_ci_without_logging_token(setup, capsys):
@@ -84,10 +84,12 @@ class RecordingAdapter(BaseAdapter):
 
 @pytest.fixture
 def auth_transport(monkeypatch):
-    from camoufox import pkgman
-
     # The real CLI process reads this CI environment hook during module import.
     # Our test process imported Camoufox earlier through shared fixtures.
+    from camoucore.launcher import pkgman as core_pkgman
+    from camoufox import pkgman
+
+    monkeypatch.setattr(core_pkgman, "GITHUB_TOKEN", TOKEN)
     monkeypatch.setattr(pkgman, "GITHUB_TOKEN", TOKEN)
     session = requests.Session()
     session.trust_env = False

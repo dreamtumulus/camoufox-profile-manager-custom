@@ -69,6 +69,11 @@ def settings(storage) -> dict[str, str]:
         env = _env_file()
         keys["cf_token"] = keys["cf_token"] or env.get("CLOUDFLARE_MAILBOX_TOKEN") or env.get("CLOUDFLARE_API_TOKEN") or ""
         keys["cf_account"] = keys["cf_account"] or env.get("CLOUDFLARE_ACCOUNT_ID") or ""
+    if not keys["cf_token"]:
+        # One Cloudflare token is enough: the one the SSO step uses (engine secrets.ini) also configures mail.
+        from camoufox_pm.automation import config_files
+
+        keys["cf_token"] = (config_files.read_secrets().get("cloudflare") or {}).get("token", "").strip()
     return keys
 
 
@@ -147,7 +152,17 @@ async def _zone_id(token: str, name: str) -> str:
 
 
 async def _routing(token: str, zone_id: str) -> dict:
-    return await _cf("GET", f"/zones/{zone_id}/email/routing", token) or {}
+    """The zone's Email Routing switch. ``enabled`` is None when the token may not read it.
+
+    A token scoped to routing rules only gets ``10000: Authentication error`` here while it can
+    still read and write the catch-all rule, so an unreadable switch must not fail the whole call.
+    """
+    try:
+        return await _cf("GET", f"/zones/{zone_id}/email/routing", token) or {}
+    except CloudflareError as error:
+        if "10000" in str(error) or "Authentication" in str(error):
+            return {"enabled": None, "status": "unknown"}
+        raise
 
 
 async def _catch_all(token: str, zone_id: str) -> dict:
@@ -161,7 +176,7 @@ async def enable_domain(keys: dict, name: str) -> dict:
         raise CloudflareError("还没有 Cloudflare token：在设置里填，或写进 ~/.cloudflare/env")
     zone_id = await _zone_id(token, name)
     state = await _routing(token, zone_id)
-    if not state.get("enabled"):
+    if state.get("enabled") is False:
         try:
             await _cf("POST", f"/zones/{zone_id}/email/routing/enable", token, {})
         except CloudflareError:
@@ -185,7 +200,7 @@ async def enable_domain(keys: dict, name: str) -> dict:
     catch = await _catch_all(token, zone_id)
     actions = catch.get("actions") or []
     return {
-        "routing": bool(state.get("enabled")),
+        "routing": state.get("enabled") is not False,
         "catch_all": bool(catch.get("enabled")),
         "worker": (actions[0].get("value") or [""])[0] if actions and actions[0].get("type") == "worker" else "",
     }
@@ -215,9 +230,9 @@ async def domain_state(keys: dict, name: str) -> dict:
     actions = catch.get("actions") or []
     hooked = (actions[0].get("value") or [""])[0] if actions and actions[0].get("type") == "worker" else ""
     return {
-        "routing": bool(state.get("enabled")),
+        "routing": state.get("enabled") is not False,
         "routing_status": state.get("status") or "",
         "catch_all": bool(catch.get("enabled")),
         "worker": hooked,
-        "ok": bool(state.get("enabled") and catch.get("enabled") and hooked == worker),
+        "ok": bool(state.get("enabled") is not False and catch.get("enabled") and hooked == worker),
     }
