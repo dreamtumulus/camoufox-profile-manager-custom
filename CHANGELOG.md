@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.14] - 2026-12-21
+
+### Added
+
+- Autofill HTTP, HTTPS and SOCKS proxy settings from one pasted address in the new/edit profile forms, including standard URLs, host-first and user-first credential orders, protocol aliases, IPv6 and percent-encoded credentials; reject invalid or ambiguous input before saving.
+
 ## [0.8.13] - 2026-12-20
 
 ### Changed

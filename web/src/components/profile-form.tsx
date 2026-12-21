@@ -9,6 +9,7 @@ import type { Translator } from '@/lib/i18n'
 import { translateProxyDiagnostic } from '@/lib/diagnostics'
 import { Modal } from '@/components/modal'
 import { proxyAuthenticationError } from '@/lib/proxy-auth'
+import { parseProxyAddress } from '@/lib/proxy-address'
 import { ProxyProtocolHelp } from '@/components/proxy-protocol-help'
 import { useToast } from '@/components/toast'
 import {
@@ -179,6 +180,8 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
   const [batchDigits, setBatchDigits] = useState(3)
   const [proxyGroup, setProxyGroup] = useState('')
   const [proxies, setProxies] = useState<LibraryProxy[]>([])
+  const [proxyAddress, setProxyAddress] = useState('')
+  const [proxyAddressTouched, setProxyAddressTouched] = useState(false)
   // The version this form was filled from. Sent with the save so that an edit
   // somebody else made in the meantime is refused instead of being overwritten,
   // and moved on after a refused save so a deliberate second Save can proceed.
@@ -202,6 +205,8 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
       setBatchStart(1)
       setBatchDigits(3)
       setProxyGroup('')
+      setProxyAddress('')
+      setProxyAddressTouched(false)
     }
   }, [open, profile])
 
@@ -228,9 +233,33 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
   const batchProxies = proxyGroup
     ? proxies.filter(proxy => proxyGroup === UNGROUPED_PROXIES ? !proxy.group_name : proxy.group_name === proxyGroup)
     : []
+  const parsedProxyAddress = proxyAddress.trim() ? parseProxyAddress(proxyAddress) : null
+  const proxyAddressInvalid = !!proxyAddress.trim() && !parsedProxyAddress
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }))
+
+  function handleProxyAddress(value: string) {
+    setProxyAddress(value)
+    setProxyAddressTouched(false)
+    const parsed = parseProxyAddress(value)
+    if (!parsed) return
+    setForm(current => ({
+      ...current,
+      proxyType: parsed.type,
+      proxyServer: parsed.server,
+      proxyUsername: parsed.username,
+      proxyPassword: parsed.password,
+    }))
+    setProxyCheck(null)
+  }
+
+  function editProxyField<K extends 'proxyType' | 'proxyServer' | 'proxyUsername' | 'proxyPassword'>(key: K, value: FormState[K]) {
+    setProxyAddress('')
+    setProxyAddressTouched(false)
+    setProxyCheck(null)
+    set(key, value)
+  }
 
   /**
    * A key we send is authoritative and a null clears the value, so a blank
@@ -311,6 +340,11 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
     event.preventDefault()
     if (!form.name.trim()) {
       toast('error', t('Name is required'))
+      return
+    }
+    if (proxyAddressInvalid) {
+      setProxyAddressTouched(true)
+      toast('error', t('Enter a valid full proxy address or clear the field.'))
       return
     }
     if (form.geoMode === 'manual' && (!form.latitude || !form.longitude)) {
@@ -563,7 +597,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
           <button type="button" className="btn btn-default" onClick={onClose}>
             {t('Cancel')}
           </button>
-          <button type="submit" form="profile-form" className="btn btn-primary" disabled={saving || !!authenticationError || (isBatch && (!Number.isInteger(batchCount) || batchCount < 2 || batchCount > MAX_BATCH_PROFILES || (!!proxyGroup && batchProxies.length < batchCount)))}>
+          <button type="submit" form="profile-form" className="btn btn-primary" disabled={saving || !!authenticationError || proxyAddressInvalid || (isBatch && (!Number.isInteger(batchCount) || batchCount < 2 || batchCount > MAX_BATCH_PROFILES || (!!proxyGroup && batchProxies.length < batchCount)))}>
             {saving && <LoaderCircle size={13} className="animate-spin" />}
             {isEdit ? t('Save changes') : isBatch ? t('Create {count} profiles', { count: batchCount }) : t('Create profile')}
           </button>
@@ -836,6 +870,33 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
           title={t('Proxy')}
           hint={t('Leave the server empty for a direct connection.')}
         >
+          <div className="col-span-2">
+            <label className="field-label" htmlFor="pf-proxy-address">
+              {t('Full proxy address (auto-fill)')}
+            </label>
+            <input
+              id="pf-proxy-address"
+              className="field font-mono"
+              value={proxyAddress}
+              onChange={event => handleProxyAddress(event.target.value)}
+              onBlur={() => setProxyAddressTouched(true)}
+              placeholder="http://user:password@host:port"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={proxyAddressTouched && proxyAddressInvalid}
+              aria-describedby="pf-proxy-address-help"
+            />
+            <p id="pf-proxy-address-help" className="mt-1 text-ink-dim">
+              {t('Paste a full HTTP or SOCKS address. Supported orders: user:password@host:port, host:port:user:password and user:password:host:port. Without a protocol, HTTP is used.')}
+            </p>
+            {proxyAddressTouched && proxyAddressInvalid && (
+              <p role="alert" className="mt-1 text-danger">{t('Enter a valid full proxy address or clear the field.')}</p>
+            )}
+            {parsedProxyAddress && (
+              <p role="status" className="mt-1 text-ok">{t('Proxy fields filled automatically.')}</p>
+            )}
+          </div>
+
           <div>
             <label className="field-label" htmlFor="pf-proxy-type">
               {t('Type')}
@@ -844,7 +905,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               id="pf-proxy-type"
               className="field"
               value={form.proxyType}
-              onChange={(e) => set('proxyType', e.target.value)}
+              onChange={(e) => editProxyField('proxyType', e.target.value)}
               aria-describedby="pf-proxy-type-help"
             >
               <option value="http">HTTP</option>
@@ -862,7 +923,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               id="pf-proxy-server"
               className="field font-mono"
               value={form.proxyServer}
-              onChange={(e) => set('proxyServer', e.target.value)}
+              onChange={(e) => editProxyField('proxyServer', e.target.value)}
               placeholder={t('host:port')}
             />
           </div>
@@ -875,7 +936,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               id="pf-proxy-user"
               className="field"
               value={form.proxyUsername}
-              onChange={(e) => set('proxyUsername', e.target.value)}
+              onChange={(e) => editProxyField('proxyUsername', e.target.value)}
               autoComplete="off"
             />
           </div>
@@ -889,7 +950,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               type="password"
               className="field"
               value={form.proxyPassword}
-              onChange={(e) => set('proxyPassword', e.target.value)}
+              onChange={(e) => editProxyField('proxyPassword', e.target.value)}
               autoComplete="new-password"
             />
           </div>
@@ -905,7 +966,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               type="button"
               className="btn"
               onClick={handleCheckProxy}
-              disabled={checkingProxy}
+              disabled={checkingProxy || proxyAddressInvalid}
             >
               {checkingProxy ? (
                 <LoaderCircle size={13} className="animate-spin" />

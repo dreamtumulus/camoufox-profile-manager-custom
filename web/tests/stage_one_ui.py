@@ -113,6 +113,8 @@ class DesktopUI(unittest.TestCase):
             data = {"profiles": self.profiles, "total": len(self.profiles), "page": 1, "per_page": 100, "has_next": False, "has_prev": False}
         elif path == "/profiles" and request.method == "POST":
             data = {"id": "new-profile", **request.post_data_json}
+        elif path.startswith("/profiles/") and request.method == "PUT":
+            data = {"id": path.split("/")[2], "created_at": "2026-01-01T00:00:00Z", **request.post_data_json}
         elif path == "/groups":
             data = {"groups": [], "total": 0}
         elif path == "/saved-filters":

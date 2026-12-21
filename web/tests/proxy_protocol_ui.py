@@ -45,6 +45,44 @@ class ProxyProtocolUI(DesktopUI):
         writes=[json.loads(body) for method,path,body in self.calls if method=='POST' and path=='/profiles']
         self.assertEqual((writes[0]['proxy_config']['username'],writes[0]['proxy_config']['password']),(' user ',' password '))
 
+    def test_profile_full_proxy_address_autofills_on_create(self):
+        self.page.goto(self.origin+'/')
+        self.page.get_by_role('button',name='New profile',exact=True).click()
+        dialog=self.page.get_by_role('dialog',name='New profile')
+        dialog.get_by_label('Name',exact=True).fill('Pasted proxy')
+        address=dialog.get_by_label('Full proxy address (auto-fill)',exact=True)
+        address.fill('http://bad')
+        address.blur()
+        expect(dialog.get_by_role('alert')).to_contain_text('Enter a valid full proxy address')
+        expect(dialog.get_by_role('button',name='Create profile',exact=True)).to_be_disabled()
+        address.fill('socks5://proxy.example:1080:alpha:secret')
+        expect(dialog.get_by_label('Type',exact=True)).to_have_value('socks5')
+        expect(dialog.get_by_label('Server',exact=True)).to_have_value('proxy.example:1080')
+        expect(dialog.get_by_label('Username',exact=True)).to_have_value('alpha')
+        expect(dialog.get_by_label('Password',exact=True)).to_have_value('secret')
+        dialog.get_by_role('button',name='Create profile',exact=True).click()
+        expect(dialog).to_have_count(0)
+        import json
+        writes=[json.loads(body) for method,path,body in self.calls if method=='POST' and path=='/profiles']
+        self.assertEqual(writes[0]['proxy_config'],{'type':'socks5','server':'proxy.example:1080','username':'alpha','password':'secret'})
+
+    def test_profile_full_proxy_address_autofills_on_edit(self):
+        self.profiles=[{'id':'existing','name':'Existing','status':'active','browser_settings':{'os':'windows','screen':'1920x1080'},'proxy_config':{'type':'http','server':'old.example:8080','username':'old','password':'old'},'created_at':'2026-01-01T00:00:00Z','row_version':0}]
+        self.page.goto(self.origin+'/')
+        self.page.get_by_role('button',name='Actions for Existing',exact=True).click()
+        self.page.get_by_role('menuitem',name='Edit',exact=True).click()
+        dialog=self.page.get_by_role('dialog',name='Edit profile')
+        dialog.get_by_label('Full proxy address (auto-fill)',exact=True).fill('alpha:secret:new.example:3128')
+        expect(dialog.get_by_label('Type',exact=True)).to_have_value('http')
+        expect(dialog.get_by_label('Server',exact=True)).to_have_value('new.example:3128')
+        expect(dialog.get_by_label('Username',exact=True)).to_have_value('alpha')
+        expect(dialog.get_by_label('Password',exact=True)).to_have_value('secret')
+        dialog.get_by_role('button',name='Save changes',exact=True).click()
+        expect(dialog).to_have_count(0)
+        import json
+        writes=[json.loads(body) for method,path,body in self.calls if method=='PUT' and path=='/profiles/existing']
+        self.assertEqual(writes[0]['proxy_config'],{'type':'http','server':'new.example:3128','username':'alpha','password':'secret'})
+
     def test_chinese_socks4_guidance_explains_remote_dns_and_limits(self):
         self.page.set_viewport_size({'width':375,'height':812})
         self.open_proxy_library()
