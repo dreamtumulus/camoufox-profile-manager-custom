@@ -272,7 +272,7 @@ geoip = [
 
 [[package]]
 name = "camoufox-profile-manager"
-version = "0.8.14"
+version = "0.8.15"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },

@@ -38,7 +38,7 @@ async def test_draws_a_firefox_fingerprint_directly_from_fpgen(monkeypatch):
     assert settings.device_memory == 16
     assert settings.fingerprint_source == "fpgen"
     assert settings.fingerprint_preset_id is None
-    assert settings.stable_canvas is True
+    assert settings.stable_canvas is False
     assert settings.languages[0].startswith("en")
     assert settings.timezone == "America/New_York"
     assert settings.user_agent is None

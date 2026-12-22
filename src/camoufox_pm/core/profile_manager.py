@@ -17,6 +17,7 @@ from . import (
     profile_cache,
     proxy_check,
 )
+from .browser_defaults import apply_launch_defaults
 from .browser_session import BrowserSessionManager
 from .database import EmailTaken, StaleWriteError, StorageManager
 from .extension_library import managed_default_exclusions, resolve_profile_addons
@@ -1178,6 +1179,8 @@ class ProfileManager:
                     "extensions.update.enabled": False,
                     "extensions.update.autoUpdateDefault": False,
                 }
+
+            apply_launch_defaults(options)
 
             # Pin the machine on the first launch and replay it on every one after,
             # so the profile is the same computer each session instead of new

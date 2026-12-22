@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.15] - 2026-12-22
+
+### Fixed
+
+- Include the base-language fallback in automation identities so `navigator.languages` and `Accept-Language` expose a complete chain such as `en-US, en` on existing and new profiles.
+- Keep `stable_canvas` off by default for newly generated Windows profiles and the profile form so profiles on the same machine do not share one native CanvasId in Stripe device telemetry; existing profiles can still opt in explicitly.
+- Exclude the bundled uBlock Origin add-on and disable Firefox tracking/fingerprinting URL protections on profile and automation launches so Stripe.js telemetry (`r.stripe.com`, `m.stripe.network`) is not blocked during checkout.
 ## [0.8.14] - 2026-12-21
 
 ### Added

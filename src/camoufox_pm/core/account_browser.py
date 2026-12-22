@@ -124,6 +124,9 @@ def launch_options(row: sqlite3.Row, folder: Path) -> dict[str, Any]:
         storage_path=str(folder),
     )
     options = profile.to_camoufox_launch_options()
+    from .browser_defaults import apply_launch_defaults
+
+    apply_launch_defaults(options)
     options["headless"] = False
     profile_cache.limit_disk_cache(options, get_settings().browser_cache_mb)
     pinned = fingerprint_store.normalize_screen_origin(json.loads(row["fingerprint"]))

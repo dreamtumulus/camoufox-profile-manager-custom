@@ -272,9 +272,10 @@ the costume without the memory.
 
 These are properties of Camoufox and Firefox, not of this manager:
 
-- **Canvas image export is controlled by `stable_canvas`.** Generated Windows
-  profiles keep it stable; other profiles retain the privacy default. Current
-  browser tests cover repeated launches and cross-site behavior on the supported pair:
+- **Canvas image export is controlled by `stable_canvas`.** It is off by
+  default so profiles on the same host do not share one native canvas hash;
+  enabling it pins the native rendering per profile. Current browser tests cover
+  repeated launches and cross-site behavior on the supported pair:
 
   | Scope | Canvas hash |
   | ----- | ----------- |
@@ -291,7 +292,7 @@ These are properties of Camoufox and Firefox, not of this manager:
   | | Same site, relaunched | Different sites |
   | --- | --- | --- |
   | `stable_canvas` off | different every launch | different |
-  | `stable_canvas` on (generated Windows profiles) | identical in the tested renderer environment | identical |
+  | `stable_canvas` on (explicitly enabled) | identical in the tested renderer environment | identical |
 
   The right-hand column is the cost: a stable canvas is the same everywhere, so
   two sites can tell they are looking at one machine. That is exactly what real

@@ -175,7 +175,7 @@ class FingerprintGenerator:
             device_memory=_integer(navigator.get("deviceMemory")),
             max_touch_points=_integer(navigator.get("maxTouchPoints")) or 0,
             fingerprint_source="fpgen",
-            stable_canvas=requested.get("stable_canvas", os_name == "windows"),
+            stable_canvas=requested.get("stable_canvas", False),
         )
         region = requested.get("region")
         if region:

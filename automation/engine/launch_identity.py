@@ -40,7 +40,7 @@ from identity_store import (
     set_locale,
     set_window_size,
 )
-from network import lookup_exit, main_locale
+from network import locale_preferences, lookup_exit, main_locale
 from relay import hold, relay_proxy, relay_summaries, release
 from task_runner import TaskRunner, fail_queued_task, has_queued_job
 from task_runner import TaskCancelled, task_cancelled, task_stage
@@ -246,6 +246,15 @@ CANVAS_PREFS = {
     "privacy.fingerprintingProtection.overrides": (
         "-AllTargets,+EfficientCanvasRandomization,+ScreenAvailToResolution,+MaxTouchPointsCollapse"
     ),
+    # 支付页的 Stripe.js 需要 m.stripe.network / r.stripe.com；Firefox 的
+    # 跟踪保护/指纹保护 URL 分类器会把它们拦掉（NS_ERROR_FINGERPRINTING_URI / NS_ERROR_ABORT）。
+    "privacy.trackingprotection.enabled": False,
+    "privacy.trackingprotection.pbmode.enabled": False,
+    "privacy.trackingprotection.fingerprinting.enabled": False,
+    "privacy.trackingprotection.cryptomining.enabled": False,
+    "privacy.trackingprotection.socialtracking.enabled": False,
+    "privacy.trackingprotection.emailtracking.enabled": False,
+    "privacy.trackingprotection.emailtracking.pbmode.enabled": False,
 }
 # 带着任务启动、又有会话要恢复时，启动期间不放行这些域名（claude.ai 前端 JS，约 6MB）。
 # Playwright 要等恢复的页面加载完（readyState=complete）才返回，10-29 实测期间经代理下了 6.2MB，
@@ -651,8 +660,8 @@ def browser_options(name: str, headless: bool = False, exit_info: Optional[dict]
                 set_locale(name, locale, region)
         print(f"出口：{exit_info['ip']}  {region or '?'}  {exit_info['timezone'] or ''}", flush=True)
     if locale:
-        options["locale"] = locale
-    print(f"语言：{locale or '由 Camoufox 按出口随机选'}", flush=True)
+        options["locale"] = locale_preferences(locale)
+    print(f"语言：{', '.join(locale_preferences(locale)) if locale else '由 Camoufox 按出口随机选'}", flush=True)
     return options
 
 

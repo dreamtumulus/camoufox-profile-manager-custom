@@ -79,7 +79,7 @@ const EMPTY: FormState = {
   windowWidth: '1920',
   windowHeight: '1080',
   webrtcMode: 'replace',
-  stableCanvas: true,
+  stableCanvas: false,
   geoMode: 'auto',
   latitude: '',
   longitude: '',

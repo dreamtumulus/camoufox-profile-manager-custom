@@ -93,6 +93,12 @@ def _exit_info(ip: str, fallback_region: Optional[str] = None) -> dict:
     return {"ip": ip, "region": geo.locale.region, "timezone": geo.timezone}
 
 
+def locale_preferences(locale: str) -> list[str]:
+    """主语言后补基础语言，让 Camoufox 同步生成 navigator.languages 和 Accept-Language。"""
+    language = locale.split("-", 1)[0]
+    return [locale] if language == locale else [locale, language]
+
+
 def main_locale(region: str) -> Optional[str]:
     """出口国家的主流语言：官方语言里使用人口最多的，例如 US→en-US、DE→de-DE、BE→nl-BE。
 
