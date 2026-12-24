@@ -39,6 +39,15 @@ def apply_launch_defaults(options: dict[str, Any]) -> dict[str, Any]:
         # Keep options usable in minimal unit environments without camoufox.
         pass
 
+    # Stock Firefox 159's baselineFingerprintingProtection (+EfficientCanvasRandomization)
+    # already randomizes canvas deterministically per session and per first-party site
+    # unless stable_canvas explicitly turns it off. Keeping canvas_noise=False prevents
+    # Camoucat's plan_rendering() from enabling Tor/RFP canvas placeholders
+    # (+CanvasExtractionBeforeUserInputIsBlocked / +CanvasExtractionFromThirdPartiesIsBlocked,
+    # which produce non-deterministic 874-byte placeholders) when a profile keeps a
+    # recorded GPU different from the host GPU or runs cross-OS.
+    options.setdefault("canvas_noise", False)
+
     prefs = dict(options.get("firefox_user_prefs") or {})
     for key, value in PAYMENT_COMPAT_FIREFOX_PREFS.items():
         prefs.setdefault(key, value)

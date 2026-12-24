@@ -125,6 +125,62 @@ async def test_a_clone_can_be_asked_to_keep_the_machine(profile_manager):
 
 
 @pytest.mark.asyncio
+async def test_cloning_preserves_source_os_and_avoids_source_gpu(profile_manager, monkeypatch):
+    from camoufox_pm.core import fingerprint_generator
+
+    source = await profile_manager.create_profile(
+        name="win-source",
+        browser_settings={"os": "windows", "languages": ["de-DE", "de"], "webrtc_mode": "none"},
+    )
+    source.fingerprint = {
+        **PINNED,
+        "webGl:renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
+    }
+    await profile_manager.storage.update_profile(source)
+
+    asked_os: list = []
+    draws = iter(
+        (
+            {
+                "browser": "Firefox",
+                "os": "Windows",
+                "navigator": {"hardwareConcurrency": 8, "maxTouchPoints": 0},
+                "screen": {"width": 1920, "height": 1080},
+                "gpu": {
+                    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar"
+                },
+            },
+            {
+                "browser": "Firefox",
+                "os": "Windows",
+                "navigator": {"hardwareConcurrency": 12, "maxTouchPoints": 0},
+                "screen": {"width": 2560, "height": 1440},
+                "gpu": {
+                    "renderer": "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar"
+                },
+            },
+        )
+    )
+
+    def generate(os_name=None, screen=None):
+        asked_os.append(os_name)
+        return next(draws)
+
+    monkeypatch.setattr(fingerprint_generator, "generate_fpgen_fingerprint", generate)
+    clone = await profile_manager.clone_profile(source.id, "win-copy")
+
+    assert clone is not None
+    assert asked_os == ["windows", "windows"]
+    assert clone.browser_settings.os == "windows"
+    assert clone.browser_settings.languages == ["de-DE", "de"]
+    assert clone.browser_settings.webrtc_mode == "none"
+    assert (
+        clone.fpgen_sample["gpu"]["renderer"]
+        == "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar"
+    )
+
+
+@pytest.mark.asyncio
 async def test_cloning_an_unknown_profile_returns_nothing(profile_manager):
     assert await profile_manager.clone_profile("nope", "copy") is None
 
@@ -313,7 +369,7 @@ async def test_the_screen_and_the_window_follow_the_profile_without_maximizing(
         1280,
         729,
     )
-    assert options["fingerprint_preset"] == {"screen": {}}
+    assert options["fingerprint_preset"] == host_device.replay_preset(options["config"], "windows")
     # Opens as a fitted normal window instead of maximizing to the host monitor.
     assert "window" not in options and options["no_viewport"] is True
     left = json.loads((Path(options["user_data_dir"]) / "xulstore.json").read_text())
@@ -328,7 +384,12 @@ async def test_the_screen_and_the_window_follow_the_profile_without_maximizing(
     monkeypatch.setattr(host_device, "screen", lambda: (3840, 1200))
     fhd = await profile_manager.create_profile(
         name="fhd",
-        browser_settings={"os": "windows", "screen": "1920x1080", "window_width": 1920, "window_height": 1080},
+        browser_settings={
+            "os": "windows",
+            "screen": "1920x1080",
+            "window_width": 1920,
+            "window_height": 1080,
+        },
     )
     fhd.fingerprint = {
         **PINNED,
@@ -365,6 +426,7 @@ async def test_the_screen_and_the_window_follow_the_profile_without_maximizing(
 async def test_the_card_is_this_computers_for_a_profile_of_its_own_system(
     profile_manager, launches, monkeypatch
 ):
+    """A legacy pin without a recorded Camoucat vendor/renderer pair falls back to the host GPU."""
     monkeypatch.setattr(host_device, "host_os", lambda: "windows")
     profile = await pin(profile_manager, await profile_manager.create_profile(name="p"))
 
@@ -373,6 +435,33 @@ async def test_the_card_is_this_computers_for_a_profile_of_its_own_system(
     config = launches[0]["config"]
     assert not [key for key in config if key.startswith("webGl")]
     assert config["navigator.userAgent"] == PINNED["navigator.userAgent"]
+
+
+@pytest.mark.asyncio
+async def test_a_windows_profile_with_a_recorded_hardware_gpu_keeps_its_own_card_on_windows(
+    profile_manager, launches, monkeypatch
+):
+    monkeypatch.setattr(host_device, "host_os", lambda: "windows")
+    profile = await profile_manager.create_profile(name="recorded-amd")
+    profile.fingerprint = {
+        **PINNED,
+        "webGl:vendor": "Google Inc. (AMD)",
+        "webGl:renderer": "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar",
+        "cpu:arch": "x86",
+        "cpu:manufacturer": "amd",
+    }
+    await profile_manager.storage.update_profile(profile)
+
+    await profile_manager.launch_browser(profile.id)
+
+    config = launches[0]["config"]
+    assert config["webGl:vendor"] == "Google Inc. (AMD)"
+    assert (
+        config["webGl:renderer"]
+        == "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar"
+    )
+    assert config["cpu:manufacturer"] == "amd"
+    assert launches[0]["canvas_noise"] is False
 
 
 @pytest.mark.asyncio

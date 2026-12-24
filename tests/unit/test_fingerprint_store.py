@@ -617,3 +617,69 @@ def test_explicit_cpu_override_beats_the_fpgen_sample(monkeypatch):
     pinned = fingerprint_store.resolve({"config": original})
     assert pinned["navigator.hardwareConcurrency"] == 16
     assert original == {"navigator.hardwareConcurrency": 16}
+
+
+def test_resolve_preserves_plausible_scaled_dpr_from_fpgen_sample(monkeypatch):
+    import json
+
+    from camoufox import utils
+
+    sample = {
+        "browser": "Firefox",
+        "os": "Windows",
+        "navigator": {"hardwareConcurrency": 8},
+        "screen": {"width": 1536, "height": 864},
+        "window": {"devicePixelRatio": 1.25},
+    }
+
+    def resolve_options(**_options):
+        return {
+            "env": {
+                "CAMOU_CONFIG_1": json.dumps(
+                    {
+                        "navigator.platform": "Win32",
+                        "screen.width": 1536,
+                        "screen.height": 864,
+                    }
+                )
+            }
+        }
+
+    monkeypatch.setattr(utils, "launch_options", resolve_options)
+
+    pinned = fingerprint_store.resolve({"os": "windows"}, fpgen_fingerprint=sample)
+    assert pinned["window.devicePixelRatio"] == 1.25
+
+
+def test_windows_native_font_diversification_claims_only_installed_bundles():
+    installed = frozenset(
+        {
+            "Arial",
+            "Segoe UI",
+            "Cascadia Code",
+            "Cascadia Mono",
+            "HoloLens MDL2 Assets",
+            "Roboto",
+            "Open Sans",
+            # Partial bundle (only 1 of 41 LibreOffice fonts): must NEVER be claimed!
+            "Liberation Sans",
+        }
+    )
+    seen_sets = set()
+    for idx in range(25):
+        frozen = {"fonts": ["Arial", "Segoe UI"]}
+        fingerprint_store._diversify_windows_native_fonts(
+            frozen,
+            {"profile": idx, "ua": "Firefox/159.0"},
+            installed_families=installed,
+            locale="en-US",
+        )
+        fonts = tuple(frozen["fonts"])
+        assert "Liberation Sans" not in fonts
+        assert "Liberation Serif" not in fonts
+        # Co-shipped Cascadia bundle is atomic: either both or neither.
+        assert ("Cascadia Code" in fonts) == ("Cascadia Mono" in fonts)
+        assert set(fonts).issubset(installed)
+        seen_sets.add(fonts)
+
+    assert len(seen_sets) >= 3

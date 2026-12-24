@@ -18,8 +18,13 @@ that is trivial to detect and worse than no spoofing at all.
 
 import hashlib
 import json
+import os
+import random
 import re
+import struct
+import sys
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -184,6 +189,171 @@ def _use_recorded_fpgen_gpu(constraints: dict[str, Any], sample: dict[str, Any])
         constraints.setdefault("webgl_config", (vendor, renderer))
 
 
+def _read_sfnt_families(path: Path) -> set[str]:
+    """Read OpenType/TrueType font family names (nameID 1 & 16) from headers only."""
+    families: set[str] = set()
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(12)
+            if len(head) < 12:
+                return families
+            offsets: list[int] = []
+            if head[:4] == b"ttcf":
+                _, _, num_fonts = struct.unpack(">4sII", head)
+                count = min(num_fonts, 64)
+                raw_offs = fh.read(count * 4)
+                if len(raw_offs) == count * 4:
+                    offsets.extend(struct.unpack(f">{count}I", raw_offs))
+            else:
+                offsets.append(0)
+
+            for sfnt_off in offsets:
+                fh.seek(sfnt_off)
+                sfnt_head = fh.read(12)
+                if len(sfnt_head) < 12:
+                    continue
+                _, num_tables = struct.unpack(">IH", sfnt_head[:6])
+                table_dir = fh.read(min(num_tables, 128) * 16)
+                name_off = name_len = 0
+                for idx in range(0, len(table_dir) - 15, 16):
+                    tag, _, t_off, t_len = struct.unpack_from(">4sIII", table_dir, idx)
+                    if tag == b"name":
+                        name_off, name_len = t_off, min(t_len, 262_144)
+                        break
+                if not name_off or name_len < 6:
+                    continue
+                fh.seek(name_off)
+                name_buf = fh.read(name_len)
+                if len(name_buf) < 6:
+                    continue
+                _, rec_count, str_off = struct.unpack_from(">HHH", name_buf, 0)
+                rec_pos = 6
+                for _ in range(min(rec_count, 512)):
+                    if rec_pos + 12 > len(name_buf):
+                        break
+                    pid, eid, lid, nid, length, s_off = struct.unpack_from(
+                        ">HHHHHH", name_buf, rec_pos
+                    )
+                    rec_pos += 12
+                    if nid not in (1, 16) or str_off + s_off + length > len(name_buf):
+                        continue
+                    raw = name_buf[str_off + s_off : str_off + s_off + length]
+                    if pid in (0, 3):
+                        if pid == 3 and lid not in (0x0409, 0):
+                            continue
+                        text = raw.decode("utf-16-be", "ignore").strip("\x00").strip()
+                    elif pid == 1 and eid == 0 and lid == 0:
+                        text = raw.decode("mac_roman", "ignore").strip("\x00").strip()
+                    else:
+                        continue
+                    if text:
+                        families.add(text)
+    except OSError:
+        return families
+    return families
+
+
+@lru_cache(maxsize=1)
+def _installed_windows_font_families() -> frozenset[str]:
+    """Return font families physically installed in system/user Windows Fonts directories."""
+    if sys.platform != "win32":
+        return frozenset()
+    dirs: list[Path] = []
+    windir = os.environ.get("WINDIR") or r"C:\Windows"
+    dirs.append(Path(windir) / "Fonts")
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        dirs.append(Path(local_app) / "Microsoft" / "Windows" / "Fonts")
+    families: set[str] = set()
+    for folder in dirs:
+        if not folder.is_dir():
+            continue
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.suffix.lower() in {".ttf", ".otf", ".ttc"}:
+                families.update(_read_sfnt_families(entry))
+    return frozenset(families)
+
+
+def _diversify_windows_native_fonts(
+    frozen: dict[str, Any],
+    seed_material: Any,
+    installed_families: frozenset[str] | None = None,
+    locale: str | None = None,
+) -> None:
+    """Add a seeded per-profile subset of optional font units genuinely installed on this Windows host.
+
+    Camoucat's native Windows mode claims only the 125-font OS base so an uninstalled
+    font is never advertised, which makes every Windows profile expose the exact same
+    font list. Filtering Camoucat's own `font-groups.json` units against the host's
+    installed font files gives each profile a distinct, realistic font list while
+    keeping 100% native DirectWrite rendering with zero glyph fallback mismatches.
+    """
+    base_fonts = frozen.get("fonts")
+    if not isinstance(base_fonts, list) or not base_fonts:
+        return
+    available = (
+        _installed_windows_font_families() if installed_families is None else installed_families
+    )
+    if not available:
+        return
+    try:
+        from camoufox.fingerprints import _load_font_groups
+
+        units = _load_font_groups().get("win") or []
+    except Exception:  # noqa: BLE001
+        return
+    if not units:
+        return
+
+    blob = json.dumps(seed_material, sort_keys=True, separators=(",", ":"), default=str)
+    seed = int.from_bytes(hashlib.sha256(blob.encode("utf-8")).digest()[:8], "big")
+    rng = random.Random(seed)
+    result = list(base_fonts)
+    chosen = set(result)
+
+    for unit in units:
+        required_locale = unit.get("requiresLocale")
+        if required_locale and not (locale or "").lower().startswith(str(required_locale).lower()):
+            continue
+        unit_fonts = [f for f in (unit.get("fonts") or []) if isinstance(f, str)]
+        if not unit_fonts:
+            continue
+        kind = unit.get("kind")
+        if kind == "bundle":
+            # Never split co-shipped bundles: claim a bundle only if all its faces exist locally.
+            if not all(f in available for f in unit_fonts):
+                continue
+            if rng.random() >= float(unit.get("prob") or 0.0):
+                continue
+            for font in unit_fonts:
+                if font not in chosen:
+                    result.append(font)
+                    chosen.add(font)
+        elif kind == "alacarte":
+            candidates = [f for f in unit_fonts if f in available and f not in chosen]
+            if not candidates or rng.random() >= float(unit.get("prob") or 0.0):
+                continue
+            sizes = unit.get("sizes") or [{"n": len(candidates), "w": 1.0}]
+            roll = rng.random() * sum(float(s.get("w") or 0.0) for s in sizes)
+            cumulative = 0.0
+            count = int(sizes[-1].get("n") or 1)
+            for size in sizes:
+                cumulative += float(size.get("w") or 0.0)
+                if roll < cumulative:
+                    count = int(size.get("n") or 1)
+                    break
+            count = max(1, min(count, len(candidates)))
+            for font in rng.sample(candidates, count):
+                result.append(font)
+                chosen.add(font)
+
+    frozen["fonts"] = result
+
+
 def resolve(
     launch_options: dict[str, Any],
     preset: dict[str, Any] | None = None,
@@ -254,9 +424,11 @@ def resolve(
                     f"{screen_opt.min_width}x{screen_opt.min_height}"
                     if screen_opt is not None
                     and getattr(screen_opt, "min_width", None)
-                    and getattr(screen_opt, "min_width", None) == getattr(screen_opt, "max_width", None)
+                    and getattr(screen_opt, "min_width", None)
+                    == getattr(screen_opt, "max_width", None)
                     and getattr(screen_opt, "min_height", None)
-                    and getattr(screen_opt, "min_height", None) == getattr(screen_opt, "max_height", None)
+                    and getattr(screen_opt, "min_height", None)
+                    == getattr(screen_opt, "max_height", None)
                     else None
                 )
                 constraints["fingerprint"] = generate_fpgen_fingerprint(
@@ -285,20 +457,64 @@ def resolve(
 
     frozen = freeze(config)
     _fill_app_version(frozen)
+    resolved_os = pinned_os(frozen)
     if (
         preset is None
         and (has_explicit_screen or fpgen_fingerprint is not None)
         and "window.devicePixelRatio" not in frozen
     ):
-        sw, sh = frozen.get("screen.width"), frozen.get("screen.height")
-        if isinstance(sw, int) and isinstance(sh, int) and sw > 0 and sh > 0:
-            is_mac_retina = pinned_os(frozen) == "macos" and (sw, sh) in {
-                (1440, 900),
-                (1680, 1050),
-                (1512, 982),
-                (1728, 1117),
-            }
-            frozen["window.devicePixelRatio"] = 2 if is_mac_retina else 1
+        drawn_dpr = (
+            ((fpgen_fingerprint or {}).get("window") or {}).get("devicePixelRatio")
+            if isinstance(fpgen_fingerprint, dict)
+            else None
+        )
+        plausible_dprs: tuple[float, ...] = ()
+        try:
+            import camoufox.coherence as coherence  # type: ignore[import-untyped]
+
+            target_key = {"windows": "win", "macos": "mac", "linux": "lin"}.get(
+                resolved_os or "", ""
+            )
+            plausible_dprs = tuple(float(v) for v in coherence.PLAUSIBLE_DPR.get(target_key, ()))
+        except Exception:  # noqa: BLE001
+            plausible_dprs = (1.0, 1.25, 1.5, 2.0)
+
+        if (
+            not has_explicit_screen
+            and isinstance(drawn_dpr, int | float)
+            and not isinstance(drawn_dpr, bool)
+            and float(drawn_dpr) in plausible_dprs
+        ):
+            frozen["window.devicePixelRatio"] = (
+                int(drawn_dpr) if float(drawn_dpr).is_integer() else float(drawn_dpr)
+            )
+        else:
+            sw, sh = frozen.get("screen.width"), frozen.get("screen.height")
+            if isinstance(sw, int) and isinstance(sh, int) and sw > 0 and sh > 0:
+                is_mac_retina = resolved_os == "macos" and (sw, sh) in {
+                    (1440, 900),
+                    (1680, 1050),
+                    (1512, 982),
+                    (1728, 1117),
+                }
+                frozen["window.devicePixelRatio"] = 2 if is_mac_retina else 1
+    if (
+        sys.platform == "win32"
+        and resolved_os == "windows"
+        and "fonts" not in launch_options
+        and "fonts" not in (launch_options.get("config") or {})
+    ):
+        locale_opt = launch_options.get("locale")
+        primary_locale = (
+            locale_opt[0]
+            if isinstance(locale_opt, list) and locale_opt
+            else str(locale_opt or "").split(",", 1)[0].strip() or None
+        )
+        _diversify_windows_native_fonts(
+            frozen,
+            fpgen_fingerprint or preset or frozen,
+            locale=primary_locale,
+        )
     source = "real-device preset" if preset is not None else "fpgen"
     logger.info(f"Pinned a {source} fingerprint with {len(frozen)} properties")
     return frozen
@@ -385,18 +601,26 @@ def backfill_identity_allocations(connection: Any) -> None:
 
 
 def latest_gpu(connection: Any) -> str | None:
-    """Return the most recently created profile's GPU for cross-restart variation."""
-    rows = connection.execute(
-        "SELECT fpgen_sample,fingerprint FROM profiles "
-        "ORDER BY created_at DESC,rowid DESC LIMIT 20"
-    )
-    for sample_text, pin_text in rows:
-        sample = json.loads(sample_text) if sample_text else None
-        pin = json.loads(pin_text) if pin_text else None
-        gpu = (sample or {}).get("gpu") or {}
-        renderer = gpu.get("renderer") or (pin or {}).get("webGl:renderer")
-        if isinstance(renderer, str) and renderer:
-            return renderer
+    """Return the most recently created profile's or account's GPU for cross-restart variation."""
+    queries = [
+        "SELECT fpgen_sample,fingerprint FROM profiles ORDER BY created_at DESC,rowid DESC LIMIT 20",
+    ]
+    if connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_library'"
+    ).fetchone():
+        queries.insert(
+            0,
+            "SELECT fpgen_sample,fingerprint FROM account_library ORDER BY seq DESC LIMIT 20",
+        )
+    for query in queries:
+        rows = connection.execute(query)
+        for sample_text, pin_text in rows:
+            sample = json.loads(sample_text) if sample_text else None
+            pin = json.loads(pin_text) if pin_text else None
+            gpu = (sample or {}).get("gpu") or {}
+            renderer = gpu.get("renderer") or (pin or {}).get("webGl:renderer")
+            if isinstance(renderer, str) and renderer:
+                return renderer
     return None
 
 

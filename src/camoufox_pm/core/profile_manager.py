@@ -173,7 +173,19 @@ class ProfileManager:
                 profile.browser_settings = browser_settings
             elif isinstance(browser_settings, dict):
                 merged = profile.browser_settings.model_dump()
-                merged.update(browser_settings)
+                overrides = (
+                    {
+                        key: value
+                        for key, value in browser_settings.items()
+                        if not (
+                            key in ("screen", "window_width", "window_height")
+                            and (value is None or value == "")
+                        )
+                    }
+                    if generate_fingerprint
+                    else browser_settings
+                )
+                merged.update(overrides)
                 profile.browser_settings = BrowserSettings(**merged)
 
         if use_real_device or fingerprint_preset:
@@ -570,10 +582,32 @@ class ProfileManager:
 
         new_profile = Profile(**profile_data)
 
-        # Generate a new fingerprint if requested
+        # Generate a new fingerprint if requested, keeping the source profile's OS
+        # and non-hardware settings so cloned cookies/sessions never jump OSes.
         if regenerate_fingerprint:
+            source_bs = source_profile.browser_settings
+            source_os = (
+                fingerprint_store.pinned_os(source_profile.fingerprint)
+                if source_profile.fingerprint
+                else None
+            ) or source_bs.os
+            source_gpu = (source_profile.fingerprint or {}).get("webGl:renderer")
+            if source_gpu is None and source_profile.fpgen_sample:
+                source_gpu = (source_profile.fpgen_sample.get("gpu") or {}).get("renderer")
             for attempt in range(12):
-                fingerprint, sample = await self.fingerprint_generator.generate_device()
+                fingerprint, sample = await self.fingerprint_generator.generate_device(
+                    {"os": source_os, "stable_canvas": source_bs.stable_canvas},
+                    avoid_gpu=source_gpu,
+                )
+                fingerprint.browser_ui = source_bs.browser_ui
+                fingerprint.languages = list(source_bs.languages)
+                fingerprint.locale = source_bs.locale
+                fingerprint.timezone = source_bs.timezone
+                fingerprint.geolocation = (
+                    dict(source_bs.geolocation) if source_bs.geolocation else None
+                )
+                fingerprint.webrtc_mode = source_bs.webrtc_mode
+                fingerprint.stable_canvas = source_bs.stable_canvas
                 new_profile.browser_settings = fingerprint
                 new_profile.fpgen_sample = sample
                 # And drop the pinned machine, which the copy above brought along.
@@ -1212,20 +1246,30 @@ class ProfileManager:
                     # open as a fitted normal window instead of maximizing to the
                     # host monitor. Explicit per-launch window overrides still win.
                     host_device.remember_gpu(self.data_dir)
+                    pinned_os = fingerprint_store.pinned_os(pinned)
+                    keep_gpu = host_device.has_supported_hardware_gpu(pinned, pinned_os)
                     if window_size or "window" in kwargs:
                         host_device.leave_to_this_computer(
                             options,
-                            fingerprint_store.pinned_os(pinned),
+                            pinned_os,
                             keep_window=True,
+                            keep_gpu=keep_gpu,
                         )
                     else:
                         bs = profile.browser_settings
                         if bs.window_width and bs.window_height:
-                            options["config"]["window.outerWidth"] = bs.window_width
-                            options["config"]["window.outerHeight"] = bs.window_height
+                            screen_pair = f"{bs.window_width}x{bs.window_height}"
+                            if (
+                                "window.outerWidth" not in options["config"]
+                                or "window.outerHeight" not in options["config"]
+                                or screen_pair != (bs.screen or "").lower()
+                            ):
+                                options["config"]["window.outerWidth"] = bs.window_width
+                                options["config"]["window.outerHeight"] = bs.window_height
                         host_device.keep_its_screen(
                             options,
-                            fingerprint_store.pinned_os(pinned),
+                            pinned_os,
+                            keep_gpu=keep_gpu,
                         )
 
             # A targeted write of the two columns a launch owns, not a whole

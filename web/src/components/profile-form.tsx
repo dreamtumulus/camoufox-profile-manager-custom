@@ -58,6 +58,8 @@ const UNGROUPED_PROXIES = '__ungrouped__'
 const SCREEN_OPTIONS = [
   '1920x1080',
   '2560x1440',
+  '1536x864',
+  '2048x1152',
   '1600x900',
   '1440x900',
   '1366x768',
@@ -71,13 +73,13 @@ const EMPTY: FormState = {
   status: 'active',
   notes: '',
   os: 'windows',
-  screen: '1920x1080',
+  screen: '',
   browserUi: 'desktop',
   timezone: '',
   languages: '',
   hardwareConcurrency: '',
-  windowWidth: '1920',
-  windowHeight: '1080',
+  windowWidth: '',
+  windowHeight: '',
   webrtcMode: 'replace',
   stableCanvas: false,
   geoMode: 'auto',
@@ -277,10 +279,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
 
     const settings: Record<string, unknown> = {
       os: form.os,
-      screen: form.screen || '1920x1080',
       browser_ui: form.browserUi,
-      window_width: Number(form.windowWidth) || 1920,
-      window_height: Number(form.windowHeight) || 1080,
       webrtc_mode: form.webrtcMode,
       stable_canvas: form.stableCanvas,
       // Always explicit: "from the proxy IP" must clear any stored coordinates,
@@ -289,6 +288,20 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
         form.geoMode === 'manual' && form.latitude && form.longitude
           ? { lat: Number(form.latitude), lon: Number(form.longitude) }
           : null,
+    }
+    if (form.screen) {
+      settings.screen = form.screen
+    } else if (isEdit) {
+      settings.screen = '1920x1080'
+    }
+    const winW = Number(form.windowWidth)
+    const winH = Number(form.windowHeight)
+    if (winW > 0 && winH > 0) {
+      settings.window_width = winW
+      settings.window_height = winH
+    } else if (isEdit) {
+      settings.window_width = 1920
+      settings.window_height = 1080
     }
 
     const optional: [string, unknown][] = [
@@ -560,9 +573,21 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               value={form.screen}
               onChange={(e) => {
                 const next = e.target.value
+                if (!next) {
+                  setForm((current) => {
+                    const wasSynced = !current.screen || `${current.windowWidth}x${current.windowHeight}` === current.screen
+                    return {
+                      ...current,
+                      screen: '',
+                      windowWidth: wasSynced ? '' : current.windowWidth,
+                      windowHeight: wasSynced ? '' : current.windowHeight,
+                    }
+                  })
+                  return
+                }
                 const [nextW, nextH] = next.split('x')
                 setForm((current) => {
-                  const wasSynced = `${current.windowWidth}x${current.windowHeight}` === current.screen
+                  const wasSynced = !current.screen || (!current.windowWidth && !current.windowHeight) || `${current.windowWidth}x${current.windowHeight}` === current.screen
                   return {
                     ...current,
                     screen: next,
@@ -572,7 +597,10 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
                 })
               }}
             >
-              {(SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
+              {(!isEdit || !form.screen) && (
+                <option value="">{t('Auto')}</option>
+              )}
+              {( !form.screen || SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
                 ? SCREEN_OPTIONS
                 : [form.screen, ...SCREEN_OPTIONS]
               ).map((option) => (
@@ -683,9 +711,21 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               value={form.screen}
               onChange={(e) => {
                 const next = e.target.value
+                if (!next) {
+                  setForm((current) => {
+                    const wasSynced = !current.screen || `${current.windowWidth}x${current.windowHeight}` === current.screen
+                    return {
+                      ...current,
+                      screen: '',
+                      windowWidth: wasSynced ? '' : current.windowWidth,
+                      windowHeight: wasSynced ? '' : current.windowHeight,
+                    }
+                  })
+                  return
+                }
                 const [nextW, nextH] = next.split('x')
                 setForm((current) => {
-                  const wasSynced = `${current.windowWidth}x${current.windowHeight}` === current.screen
+                  const wasSynced = !current.screen || (!current.windowWidth && !current.windowHeight) || `${current.windowWidth}x${current.windowHeight}` === current.screen
                   return {
                     ...current,
                     screen: next,
@@ -695,7 +735,10 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
                 })
               }}
             >
-              {(SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
+              {(!isEdit || !form.screen) && (
+                <option value="">{t('Auto')}</option>
+              )}
+              {( !form.screen || SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
                 ? SCREEN_OPTIONS
                 : [form.screen, ...SCREEN_OPTIONS]
               ).map((option) => (
@@ -792,9 +835,21 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               value={form.screen}
               onChange={(e) => {
                 const next = e.target.value
+                if (!next) {
+                  setForm((current) => {
+                    const wasSynced = !current.screen || `${current.windowWidth}x${current.windowHeight}` === current.screen
+                    return {
+                      ...current,
+                      screen: '',
+                      windowWidth: wasSynced ? '' : current.windowWidth,
+                      windowHeight: wasSynced ? '' : current.windowHeight,
+                    }
+                  })
+                  return
+                }
                 const [nextW, nextH] = next.split('x')
                 setForm((current) => {
-                  const wasSynced = `${current.windowWidth}x${current.windowHeight}` === current.screen
+                  const wasSynced = !current.screen || (!current.windowWidth && !current.windowHeight) || `${current.windowWidth}x${current.windowHeight}` === current.screen
                   return {
                     ...current,
                     screen: next,
@@ -804,7 +859,10 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
                 })
               }}
             >
-              {(SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
+              {(!isEdit || !form.screen) && (
+                <option value="">{t('Auto')}</option>
+              )}
+              {( !form.screen || SCREEN_OPTIONS.includes(form.screen as (typeof SCREEN_OPTIONS)[number])
                 ? SCREEN_OPTIONS
                 : [form.screen, ...SCREEN_OPTIONS]
               ).map((option) => (
@@ -1084,6 +1142,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               className="field"
               value={form.windowWidth}
               onChange={(e) => set('windowWidth', e.target.value)}
+              placeholder={t('Auto')}
             />
           </div>
 
@@ -1097,6 +1156,7 @@ export function ProfileForm({ open, profile, groups, onClose, onSaved }: Props) 
               className="field"
               value={form.windowHeight}
               onChange={(e) => set('windowHeight', e.target.value)}
+              placeholder={t('Auto')}
             />
           </div>
 

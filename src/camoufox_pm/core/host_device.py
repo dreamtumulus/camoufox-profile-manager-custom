@@ -51,6 +51,75 @@ _GPU = ("webGl:", "webGl2:", "webGl.", "webGl2.", "cpu:")
 # Session state, never pinned, and nothing to do with the size of anything.
 _KEPT = frozenset({"window.history.length"})
 _HOST_OS = {"darwin": "macos", "win32": "windows", "linux": "linux"}
+_TARGET_OS = {"windows": "win", "macos": "mac", "linux": "lin"}
+_PLATFORM_FOR_OS = {"windows": "Win32", "macos": "MacIntel", "linux": "Linux x86_64"}
+_PIN_SALT_KEYS = (
+    "navigator.userAgent",
+    "navigator.platform",
+    "navigator.hardwareConcurrency",
+    "screen.width",
+    "screen.height",
+    "webGl:vendor",
+    "webGl:renderer",
+    "canvas:seed",
+)
+
+
+def has_supported_hardware_gpu(config: dict[str, Any] | None, pinned_os: str | None) -> bool:
+    """Whether `config` names a recorded hardware GPU that Camoucat can replay directly.
+
+    Windows and Linux have multiple sanitized hardware GPU buckets in fpgen, so
+    keeping each profile's recorded GPU prevents every profile on one host from
+    collapsing onto the host's single GPU. macOS machines stay governed by
+    `fits_this_computer` (nearly all modern Macs share the Apple Silicon bucket).
+    """
+    if not config or pinned_os not in ("windows", "linux"):
+        return False
+    vendor = config.get("webGl:vendor")
+    renderer = config.get("webGl:renderer")
+    target = _TARGET_OS.get(pinned_os)
+    if (
+        not isinstance(vendor, str)
+        or not vendor
+        or not isinstance(renderer, str)
+        or not renderer
+        or not target
+    ):
+        return False
+    try:
+        import camoufox.coherence as coherence  # type: ignore[import-untyped]
+        from camoufox.fingerprints import is_software_renderer
+        from camoufox.webgl import firefox_gpus
+
+        return (
+            not is_software_renderer(renderer)
+            and renderer != "Mozilla"
+            and coherence.gpu_fits_os(renderer, target)
+            and (vendor, renderer) in firefox_gpus(target)
+        )
+    except Exception:  # noqa: BLE001 - fall back cleanly if camoufox internals are absent
+        return False
+
+
+def replay_preset(
+    config: dict[str, Any] | None = None, pinned_os: str | None = None
+) -> dict[str, Any]:
+    """Build a minimal replay preset that suppresses fresh fpgen screen draws
+    while giving each pinned profile its own deterministic identity salt and OS.
+
+    Passing a bare ``{"screen": {}}`` caused Camoucat to hash the same empty dict
+    for every profile (`_identity_salt`) and made `from_preset` default an empty
+    platform to macOS when filling missing fields.
+    """
+    cfg = config or {}
+    preset: dict[str, Any] = {"screen": {}}
+    platform = cfg.get("navigator.platform") or _PLATFORM_FOR_OS.get(pinned_os or "", "")
+    if isinstance(platform, str) and platform:
+        preset["navigator"] = {"platform": platform}
+    pin_identity = {key: cfg[key] for key in _PIN_SALT_KEYS if key in cfg}
+    if pin_identity:
+        preset["_pin"] = pin_identity
+    return preset
 
 
 def host_os() -> str | None:
@@ -133,9 +202,7 @@ def without_host_values(
     graphics card when the pin is of this computer's operating system.
     """
     left_out = (() if own_screen else _SCREEN) + (
-        _GPU
-        if not keep_gpu and pinned_os is not None and pinned_os == host_os()
-        else ()
+        _GPU if not keep_gpu and pinned_os is not None and pinned_os == host_os() else ()
     )
     return {
         key: value for key, value in config.items() if key in _KEPT or not key.startswith(left_out)
@@ -143,7 +210,10 @@ def without_host_values(
 
 
 def leave_to_this_computer(
-    options: dict[str, Any], pinned_os: str | None, keep_window: bool = False, keep_gpu: bool = False
+    options: dict[str, Any],
+    pinned_os: str | None,
+    keep_window: bool = False,
+    keep_gpu: bool = False,
 ) -> None:
     """Have a profile's browser, about to be started with a window, follow this computer.
 
@@ -155,9 +225,10 @@ def leave_to_this_computer(
     options["config"] = without_host_values(
         options.get("config") or {}, pinned_os, keep_gpu=keep_gpu
     )
-    # Nothing is drawn afresh in place of what was left out: an empty preset
-    # leaves the screen and the window to the browser and the window manager.
-    options.setdefault("fingerprint_preset", {"screen": {}})
+    # Nothing is drawn afresh in place of what was left out: a minimal replay
+    # preset leaves the screen and the window to the browser and the window
+    # manager while keeping a per-profile identity salt.
+    options.setdefault("fingerprint_preset", replay_preset(options["config"], pinned_os))
     if keep_window:
         return
     options.pop("window", None)
@@ -200,9 +271,21 @@ def fitted_window(config: dict[str, Any], display: tuple[int, int] | None) -> di
     the pointer, and a corner that says otherwise contradicts it.
     """
     fitted = {key: value for key, value in config.items() if key not in _CORNER}
+    dpr = config.get("window.devicePixelRatio")
+    linux_scale = (
+        float(dpr)
+        if sys.platform.startswith("linux")
+        and isinstance(dpr, int | float)
+        and not isinstance(dpr, bool)
+        and float(dpr) > 1.0
+        else 1.0
+    )
     for index, (axis, side) in enumerate((("Width", "width"), ("Height", "height"))):
         free = _size(config.get(f"screen.avail{axis}")) or _size(config.get(f"screen.{side}"))
-        have = _size(display[index]) if display is not None else None
+        raw_have = _size(display[index]) if display is not None else None
+        have = (
+            int(raw_have / linux_scale) if raw_have is not None and linux_scale > 1.0 else raw_have
+        )
         bounds = [
             max(most - margin, most // 2)
             for most, margin in ((free, OWN_SCREEN_MARGIN[index]), (have, NORMAL_MARGIN[index]))
@@ -243,9 +326,7 @@ def window_in_the_middle(
     return left
 
 
-def keep_its_screen(
-    options: dict[str, Any], pinned_os: str | None, keep_gpu: bool = False
-) -> None:
+def keep_its_screen(options: dict[str, Any], pinned_os: str | None, keep_gpu: bool = False) -> None:
     """Have a browser, about to be started with a window, show the screen of its own machine.
 
     `options` are the launch options with the pin already in `config`. Two
@@ -260,8 +341,9 @@ def keep_its_screen(
         options.get("config") or {}, pinned_os, own_screen=True, keep_gpu=keep_gpu
     )
     options["config"] = fitted_window(config, display)
-    # Nothing is drawn afresh in place of the card that was left out.
-    options.setdefault("fingerprint_preset", {"screen": {}})
+    # Nothing is drawn afresh in place of any card that was left out, while
+    # preserving a per-profile identity salt.
+    options.setdefault("fingerprint_preset", replay_preset(options["config"], pinned_os))
     # The size is the configuration's, and pages are laid out in the window as it is.
     options.pop("window", None)
     options["no_viewport"] = True

@@ -245,9 +245,11 @@ async def open(manager: Any, account_id: str) -> dict[str, Any]:  # noqa: A001 -
         # it. On its own system the graphics card is this computer's: see
         # host_device.
         host_device.remember_gpu(manager.data_dir)
+        pinned_os = fingerprint_store.pinned_os(options["config"])
         host_device.keep_its_screen(
             options,
-            fingerprint_store.pinned_os(options["config"]),
+            pinned_os,
+            keep_gpu=host_device.has_supported_hardware_gpu(options["config"], pinned_os),
         )
         proxy = _proxy(row)
         await place(row, proxy, options)

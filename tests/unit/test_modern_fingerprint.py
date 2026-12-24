@@ -103,3 +103,89 @@ def test_native_camoucat_1920x1080_identity_is_coherent_and_has_no_chrome_webgl(
                     "KHR_parallel_shader_compile",
                 }
             )
+
+
+def test_windows_profiles_keep_distinct_recorded_gpus_without_rfp_canvas_placeholder():
+    from camoufox import fingerprints as cf_fingerprints
+
+    from camoufox_pm.core.browser_defaults import apply_launch_defaults
+
+    real_host_gpu = (
+        "Google Inc. (NVIDIA)",
+        "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
+    )
+    amd_gpu = {
+        "vendor": "Google Inc. (AMD)",
+        "renderer": "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar",
+    }
+    intel_gpu = {
+        "vendor": "Google Inc. (Intel)",
+        "renderer": "ANGLE (Intel, Intel(R) Arc(TM) A750 Graphics Direct3D11 vs_5_0 ps_5_0), or similar",
+    }
+
+    base_a = generate_fpgen_fingerprint("windows", "1920x1080")
+    base_b = generate_fpgen_fingerprint("windows", "2560x1440")
+    sample_a = {**base_a, "gpu": amd_gpu}
+    sample_b = {**base_b, "gpu": intel_gpu}
+
+    with (
+        patch.object(utils, "launch_path", return_value="/fake/camoucat-bin"),
+        patch.object(utils, "selected_launch_path", return_value="/fake/camoucat-bin"),
+        patch.object(utils, "get_path", return_value="/fake"),
+        patch.object(utils, "ensure_browser_profile_dir", return_value=None),
+        patch.object(utils, "warn_if_package_outdated", return_value=None),
+        patch.object(utils, "add_default_addons", return_value=None),
+        patch.object(utils, "resolve_verstr", return_value="159.0-beta.48"),
+        patch.object(utils, "warn_if_executable_predates_playwright", return_value=None),
+        patch.object(utils, "validate_config", return_value=None),
+        patch.object(utils, "_host_os_key", return_value="win"),
+        patch.object(utils, "host_gpu", return_value=real_host_gpu),
+        patch.object(
+            utils,
+            "get_env_vars",
+            side_effect=lambda cfg, *a, **k: {"CAMOU_CONFIG_1": json.dumps(cfg)},
+        ),
+        patch.object(
+            utils,
+            "get_pref_env_vars",
+            side_effect=lambda prefs: {"PREFS_JSON": json.dumps(prefs)},
+        ),
+        patch.object(host_device, "host_os", return_value="windows"),
+        patch.object(host_device, "screen", return_value=(3840, 1440)),
+    ):
+        resolved_configs = []
+        salts = []
+        for idx, (scr, sample) in enumerate((("1920x1080", sample_a), ("2560x1440", sample_b))):
+            profile = Profile(name=f"win-{idx}")
+            profile.browser_settings.screen = scr
+            opts = apply_launch_defaults(profile.to_camoufox_launch_options())
+            pinned = fingerprint_store.resolve(opts, fpgen_fingerprint=sample)
+            assert host_device.has_supported_hardware_gpu(pinned, "windows") is True
+
+            replay = {**opts, "config": dict(pinned)}
+            replay.pop("screen", None)
+            host_device.keep_its_screen(replay, "windows", keep_gpu=True)
+            salts.append(cf_fingerprints.identity_salt(replay["fingerprint_preset"]))
+
+            launched = utils.launch_options(
+                os="windows",
+                config=replay["config"],
+                fingerprint_preset=replay["fingerprint_preset"],
+                canvas_noise=replay["canvas_noise"],
+                firefox_user_prefs=dict(replay["firefox_user_prefs"]),
+                headless=False,
+                geoip=False,
+                i_know_what_im_doing=True,
+            )
+            cfg = json.loads(launched["env"]["CAMOU_CONFIG_1"])
+            prefs = json.loads(launched["env"]["PREFS_JSON"])
+            assert coherence.validate(cfg, "win") == []
+            # Does NOT inject Tor/RFP canvas placeholder; blocks host WebGPU adapter leak.
+            assert "privacy.baselineFingerprintingProtection.overrides" not in prefs
+            assert prefs.get("gfx.blacklist.webgpu") == 4
+            resolved_configs.append(cfg)
+
+        assert resolved_configs[0]["webGl:renderer"] == amd_gpu["renderer"]
+        assert resolved_configs[1]["webGl:renderer"] == intel_gpu["renderer"]
+        assert resolved_configs[0]["webGl:renderer"] != real_host_gpu[1]
+        assert salts[0] != salts[1]

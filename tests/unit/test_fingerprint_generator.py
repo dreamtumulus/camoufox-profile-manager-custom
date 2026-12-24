@@ -207,3 +207,36 @@ async def test_windows_canvas_privacy_choice_is_explicitly_preserved(monkeypatch
     )
 
     assert settings.stable_canvas is False
+
+
+@pytest.mark.asyncio
+async def test_windows_generation_rejects_software_gpus_and_fractional_zoom_screens(monkeypatch):
+    bad_software = {
+        **SAMPLE,
+        "gpu": {
+            "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0), or similar"
+        },
+    }
+    bad_fractional = {
+        **SAMPLE,
+        "screen": {"width": 1707, "height": 960},
+        "window": {"devicePixelRatio": 1.5, "outerWidth": 1707, "outerHeight": 960},
+    }
+    good_scaled = {
+        **SAMPLE,
+        "screen": {"width": 1536, "height": 864},
+        "window": {"devicePixelRatio": 1.25, "outerWidth": 1440, "outerHeight": 816},
+        "gpu": {
+            "renderer": "ANGLE (Intel, Intel(R) Arc(TM) A750 Graphics Direct3D11 vs_5_0 ps_5_0), or similar"
+        },
+    }
+    draws = iter((bad_software, bad_fractional, good_scaled))
+    monkeypatch.setattr(
+        fingerprint_generator, "generate_fpgen_fingerprint", lambda *_args, **_kw: next(draws)
+    )
+
+    settings, sample = await FingerprintGenerator().generate_device({"os": "windows"})
+
+    assert sample == good_scaled
+    assert settings.screen == "1536x864"
+    assert (settings.window_width, settings.window_height) == (1440, 816)

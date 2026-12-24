@@ -588,6 +588,9 @@ def browser_options(name: str, headless: bool = False, exit_info: Optional[dict]
         "user_data_dir": str(profile_dir(name)),
         "fingerprint": fingerprint,
         "os": OS,
+        # CANVAS_PREFS 已启用 Firefox 原生按会话随机化（+EfficientCanvasRandomization），
+        # 设为 False 避免身份自带独立 GPU 与宿主机显卡不同时触发非确定性的 RFP 占位图。
+        "canvas_noise": False,
         # 不加载 Camoufox 自带的 uBlock Origin（11-27 用户要求默认关闭）。要恢复就删掉这一行
         "exclude_addons": [DefaultAddons.UBO],
         # 按出口 IP 对齐时区/地理位置/WebRTC：有代理按代理出口，没有就按本机实际出口
@@ -632,6 +635,20 @@ def browser_options(name: str, headless: bool = False, exit_info: Optional[dict]
     if dpr is not None:
         # 按身份的缩放渲染（1 也写，否则本机 Windows 缩放会漏给网页），Camoufox 用 setdefault，不会再盖掉
         options["firefox_user_prefs"]["layout.css.devPixelsPerPx"] = f"{dpr:g}"
+    gpu_info = fingerprint.get("gpu") or {}
+    gpu_vendor, gpu_renderer = gpu_info.get("vendor"), gpu_info.get("renderer")
+    if isinstance(gpu_vendor, str) and gpu_vendor and isinstance(gpu_renderer, str) and gpu_renderer:
+        try:
+            from camoufox.webgl import firefox_gpus, is_software_renderer
+
+            if (
+                gpu_renderer != "Mozilla"
+                and not is_software_renderer(gpu_renderer)
+                and (gpu_vendor, gpu_renderer) in firefox_gpus("win")
+            ):
+                options["webgl_config"] = (gpu_vendor, gpu_renderer)
+        except Exception:
+            pass
     write_window_label(name)
     if proxy:
         parts = urlsplit(proxy)

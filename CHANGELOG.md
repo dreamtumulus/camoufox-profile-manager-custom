@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.16] - 2026-12-24
+
+### Fixed
+
+- Retain each Windows and Linux profile's recorded hardware GPU, WebGL parameters, CPU vendor, and per-profile identity salt across launches instead of stripping them and collapsing every profile onto the host's GPU and a shared empty-preset salt.
+- Keep `canvas_noise=False` on profile, account-library, and automation launches so non-host GPUs and cross-OS profiles use stock Firefox's deterministic per-session Canvas randomization (`+EfficientCanvasRandomization`) instead of triggering non-deterministic RFP Canvas placeholders while still blocking host WebGPU adapter leaks (`gfx.blacklist.webgpu=4`).
+- Diversify Windows native font subsets using only optional `font-groups.json` bundles physically installed on the Windows host, default new profile screens/windows to automatic per-profile `fpgen` draws (preserving scaled `devicePixelRatio` such as `1536x864 @ 1.25` and rejecting software/fractional artefacts), and preserve the source OS and non-hardware settings when cloning profiles.
+
 ## [0.8.15] - 2026-12-22
 
 ### Fixed

@@ -97,8 +97,9 @@ def test_a_launch_is_made_to_follow_this_computer(on, tmp_path, monkeypatch):
     host_device.leave_to_this_computer(options, "macos")
 
     assert options["config"] == {**NOT_HARDWARE, "window.history.length": 3}
-    # Nothing is drawn afresh in place of what was left out, and no size is asked for.
-    assert options["fingerprint_preset"] == {"screen": {}}
+    # Nothing is drawn afresh in place of what was left out, and each profile gets its own salt.
+    assert options["fingerprint_preset"] == host_device.replay_preset(options["config"], "macos")
+    assert options["fingerprint_preset"]["screen"] == {}
     assert "window" not in options and "screen" not in options
     assert options["no_viewport"] is True
     assert json.loads((tmp_path / "data" / "xulstore.json").read_text()) == {
@@ -297,7 +298,8 @@ def test_a_launch_is_made_to_show_its_own_screen(on, tmp_path, monkeypatch):
     assert "window.screenX" not in config
     # The card follows this computer all the same, and nothing is drawn in its place.
     assert not [key for key in config if key.startswith("webGl")]
-    assert options["fingerprint_preset"] == {"screen": {}}
+    assert options["fingerprint_preset"] == host_device.replay_preset(config, "macos")
+    assert options["fingerprint_preset"]["screen"] == {}
     assert "window" not in options and options["no_viewport"] is True
     # Its window is said to have been left in the middle of the display, not maximized.
     assert json.loads((tmp_path / "data" / "xulstore.json").read_text()) == {
