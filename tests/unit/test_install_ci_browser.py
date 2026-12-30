@@ -19,7 +19,7 @@ TOKEN = "synthetic-ci-token"
 
 @pytest.fixture
 def setup(monkeypatch):
-    from camoufox import browser_pin
+    from camoucat import browser_pin
 
     from camoufox_pm.core import browser_install
 
@@ -84,10 +84,11 @@ class RecordingAdapter(BaseAdapter):
 
 @pytest.fixture
 def auth_transport(monkeypatch):
-    from camoufox import pkgman
+    from camoucat import pkgman
 
     # The real CLI process reads this CI environment hook during module import.
-    # Our test process imported Camoufox earlier through shared fixtures.
+    # Our test process imported Camoucat earlier through shared fixtures.
+    monkeypatch.setattr(pkgman._core, "GITHUB_TOKEN", TOKEN)
     monkeypatch.setattr(pkgman, "GITHUB_TOKEN", TOKEN)
     session = requests.Session()
     session.trust_env = False

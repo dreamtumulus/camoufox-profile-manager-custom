@@ -115,8 +115,8 @@ def _set_firefox_permission(profile_dir: Path, marker: Path, hostname: str | Non
 
 def prepare_ublock(options: dict[str, Any], hostname: str, directory: Path) -> None:
     """Add one session-only filter to a private copy of the active uBlock Origin."""
-    from camoufox.addons import DefaultAddons, get_addon_path
-    from camoufox.pkgman import launch_path
+    from camoucat.addons import DefaultAddons, get_addon_path
+    from camoucat.pkgman import launch_path
 
     if options.get("browser") or options.get("from_options"):
         raise ValueError("Stripe checkout requires a browser managed by the profile launcher")

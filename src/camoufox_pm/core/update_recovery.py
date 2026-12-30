@@ -22,8 +22,8 @@ from .update_service import UpdateService
 def configured_layout(
     *, require_existing: bool = True, configuration_directory: Path | None = None
 ):
-    from camoufox.multiversion import CONFIG_FILE
-    from camoufox.pkgman import INSTALL_DIR
+    from camoucat.multiversion import MULTIVERSION
+    from camoucat.pkgman import PKGMAN
 
     settings = get_settings()
     configuration_directory = (
@@ -33,12 +33,12 @@ def configured_layout(
     key = database.parent / "secret.key"
     paths = {
         "profiles": database.parent / "profiles",
-        "browser": Path(INSTALL_DIR),
+        "browser": Path(PKGMAN.install_dir),
         "secret_key": key,
         "environment": configuration_directory / ".env",
     }
     required = ["profiles", "browser"]
-    if require_existing and not CONFIG_FILE.exists():
+    if require_existing and not MULTIVERSION.config_file.exists():
         raise ValueError("A configured versioned browser installation is required")
     if key.exists():
         required.append("secret_key")
@@ -134,6 +134,7 @@ def _legacy_processes_stopped() -> bool:
             name = process.name().lower()
             candidate = (
                 "camoufox" in name
+                or "camoucat" in name
                 or "firefox" in name
                 or name.startswith("python")
                 or name
@@ -163,6 +164,9 @@ def _legacy_processes_stopped() -> bool:
                 "camoufox",
                 "camoufox.exe",
                 "camoufox-bin",
+                "camoucat",
+                "camoucat.exe",
+                "camoucat-bin",
                 "firefox",
                 "firefox.exe",
                 "firefox-bin",
@@ -215,7 +219,7 @@ def offline_checkpoint() -> str:
                         "secret_key_sha256": key_reference,
                         "local_key": paths["secret_key"].exists(),
                         "manager_version": __version__,
-                        "wrapper_version": version("camoufox"),
+                        "wrapper_version": version("camoucat"),
                         "browser_active": json.loads(
                             (paths["browser"] / "config.json").read_text()
                         ).get("active_version"),

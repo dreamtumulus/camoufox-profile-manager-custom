@@ -32,8 +32,11 @@ _BROWSER_NAMES = {
     "firefox-bin",
     "camoufox",
     "camoufox-bin",
+    "camoucat",
+    "camoucat-bin",
     "firefox.exe",
     "camoufox.exe",
+    "camoucat.exe",
 }
 
 

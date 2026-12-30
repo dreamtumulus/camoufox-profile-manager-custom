@@ -224,7 +224,7 @@ async def test_bound_profile_requires_the_managed_browser(synchronized, tmp_path
     executable = tmp_path / "custom.exe"
     executable.touch(mode=0o755)
     (tmp_path / "application.ini").write_text("[App]\nVersion=158.0\n")
-    monkeypatch.setattr("camoufox.multiversion.get_active_path", lambda: None)
+    monkeypatch.setattr("camoucat.multiversion.get_active_path", lambda: None)
     with pytest.raises(SyncBlocked, match="managed browser"):
         await manager.update_profile(
             profile.id, {"browser_settings": {"executable_path": str(executable)}}

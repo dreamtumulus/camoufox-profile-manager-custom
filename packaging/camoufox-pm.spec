@@ -4,38 +4,35 @@
 #   pyinstaller packaging/camoufox-pm.spec --noconfirm --clean
 #
 # Produces dist/camoufox-pm/ (a standalone bundle) and, on macOS, a .app.
-# The Camoufox browser binary is NOT bundled — it is fetched at first run.
+# The Camoucat browser binary is NOT bundled — it is fetched at first run.
 import os
 import sys
 from importlib.metadata import version
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
-from camoucore.fpgen_model import PIN, PINNED_MTIME, STAMP, ensure_fpgen_model, fpgen_data_dir, is_pinned
+from browserforge import Dataset
+from camoucore.browserforge_model import ensure_browserforge_data
 
-# Install and verify the upstream-pinned model before collect_all imports fpgen.
-# A frozen app must carry this data rather than writing into its installed bundle.
-ensure_fpgen_model()
+# Verify the packaged BrowserForge dataset before PyInstaller collects its data.
+ensure_browserforge_data()
+
+BROWSERFORGE_DATA_FILES = (
+    "fingerprint.json.gz",
+    "headers.json.gz",
+    "headers-order.json",
+    "manifest.json",
+)
 
 
-def finalize_fpgen_model(directory):
-    """Seal collected model metadata so read-only installs never need to stamp it.
-
-    COLLECT and macOS BUNDLE copy bytes without preserving source timestamps.
-    fpgen refreshes models older than five weeks; Camoufox avoids this with the
-    pinned future mtime. Restore it on the final outputs, before installers
-    and release signing. Their tar/deb/DMG/NSIS packaging preserves file times.
-    """
+def verify_packaged_browserforge_model(directory):
+    """Verify the packaged BrowserForge dataset loads cleanly from a read-only bundle."""
     directory = Path(directory)
-    if not is_pinned(directory):
-        raise RuntimeError(f"The packaged fingerprint model is incomplete: {directory}")
-    if (directory / STAMP).read_text(encoding="utf-8").strip() != PIN["sha256"]:
-        raise RuntimeError(f"The packaged fingerprint model stamp is invalid: {directory}")
-    for name in PIN["file_sha256"]:
+    for name in BROWSERFORGE_DATA_FILES:
         path = directory / name
-        os.utime(path, (PINNED_MTIME, PINNED_MTIME))
-        if int(path.stat().st_mtime) != PINNED_MTIME:
-            raise RuntimeError(f"The packaged model timestamp was not preserved: {path}")
+        if not path.is_file() or path.stat().st_size == 0:
+            raise RuntimeError(f"The packaged fingerprint dataset is incomplete: {path}")
+    Dataset.load(directory)
 
 
 # SPECPATH is this file's directory (packaging/); ROOT is the repository root.
@@ -55,17 +52,16 @@ datas += [(os.path.join(SPECPATH, "camoufox-pm.svg"), ".")]
 datas += copy_metadata("camoufox-profile-manager")
 datas += copy_metadata("playwright")
 datas += copy_metadata("camoucore")
+datas += copy_metadata("camoucat")
+datas += copy_metadata("browserforge")
 # The wrapper redirects imports to the shared launcher. Its version, defaults,
 # model pins and UI automation libraries look up files at runtime.
 datas += collect_data_files("camoucore", excludes=["camouwolf/**"])
 datas += collect_data_files("myuri")
 datas += collect_data_files("cursory")
-# Explicitly retain the verified stamp, including when data collectors omit
-# hidden files. Its bytes must be present before macOS signs the bundle.
-datas += [(str(fpgen_data_dir() / STAMP), "fpgen/data")]
 binaries = []
 hiddenimports = collect_submodules("uvicorn")
-hiddenimports += collect_submodules("camoucore.camoufox")
+hiddenimports += collect_submodules("camoucore.camoucat")
 hiddenimports += collect_submodules("keyring.backends")
 datas += copy_metadata("keyring")
 if sys.platform.startswith("linux"):
@@ -74,9 +70,9 @@ if sys.platform.startswith("linux"):
 # These packages ship data files (fingerprint datapoints, language tags, …) that
 # PyInstaller does not pick up automatically.
 for _pkg in (
-    "camoufox",
-    "camoufox_pin",  # Wrapper release pin selected via importlib.resources.
-    "fpgen",
+    "camoucat",
+    "camoucat_pin",  # Wrapper release pin selected via importlib.resources.
+    "browserforge",
     "language_tags",
     "ua_parser",
 ):
@@ -151,8 +147,8 @@ app = BUNDLE(
     },
 )
 
-# BUNDLE also resets metadata, so seal both final layouts after construction.
-# Only timestamps change here; no resource bytes are added after ad-hoc signing.
-finalize_fpgen_model(Path(coll.name) / "_internal" / "fpgen" / "data")
+verify_packaged_browserforge_model(Path(coll.name) / "_internal" / "browserforge" / "data")
 if sys.platform == "darwin":
-    finalize_fpgen_model(Path(app.name) / "Contents" / "Resources" / "fpgen" / "data")
+    verify_packaged_browserforge_model(
+        Path(app.name) / "Contents" / "Resources" / "browserforge" / "data"
+    )

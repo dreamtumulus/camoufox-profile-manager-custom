@@ -824,7 +824,7 @@ def test_ambiguous_browser_observer_exports_only_closed_categories(monkeypatch, 
 
 @pytest.mark.parametrize("vanished", [True, False])
 def test_ambiguous_browser_observer_retains_racing_candidate(monkeypatch, vanished):
-    from camoufox import multiversion
+    from camoucat import multiversion
 
     monkeypatch.setattr(multiversion, "get_active_path", lambda: None)
 
@@ -895,7 +895,7 @@ def test_ambiguous_browser_observer_caps_candidates_and_does_not_signal(monkeypa
     ["native_control", "paired_browser", "system_browser", "other", "inspection_unavailable"],
 )
 def test_browser_engine_probe_exports_only_fixed_labels(monkeypatch, engine):
-    from camoufox import multiversion, pkgman
+    from camoucat import multiversion, pkgman
 
     native = "/private/native/firefox.exe"
     paired = "/private/paired/firefox.exe"
@@ -968,7 +968,7 @@ def test_installed_observation_rejects_missing_driver_identity_without_replay(
     "changed", [None, "manager", "version", "state", "installed", "executable_path"]
 )
 def test_installed_sync_checks_the_paired_build_without_reporting_paths(changed, monkeypatch):
-    from camoufox import browser_pin
+    from camoucat import browser_pin
 
     from camoufox_pm import __version__
 

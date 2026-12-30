@@ -151,7 +151,7 @@ class CaptureLaunch:
         self._host_image = host_image
 
     async def options(self, normal: dict[str, Any]) -> dict[str, Any]:
-        from camoufox.utils import launch_options
+        from camoucat.utils import launch_options
 
         # Playwright wire logging can print the whole launch request including
         # the native environment. Fail before handing out a key in that mode.

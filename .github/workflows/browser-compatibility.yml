@@ -92,7 +92,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python scripts/install_ci_browser.py
       - name: Record the tested pair
-        run: uv run --no-sync camoufox version
+        run: uv run --no-sync camoucat version
       - name: Install packaged native Firefox for Windows renderer diagnostics
         if: runner.os == 'Windows' && inputs.suite != 'recovery' && (inputs.raster_mode == 'native-firefox' || inputs.raster_mode == 'default' || inputs.raster_mode == '')
         run: uv run --no-sync playwright install firefox

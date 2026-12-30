@@ -1,7 +1,7 @@
 """Switching upstream browser chrome must preserve the profile's identity/data."""
 
 import pytest
-from camoufox.async_api import AsyncCamoufox
+from camoucat.async_api import AsyncCamoufox
 
 from camoufox_pm.core.fingerprint_store import resolve
 from camoufox_pm.core.models import Profile

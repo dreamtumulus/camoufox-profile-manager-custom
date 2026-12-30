@@ -17,9 +17,9 @@ from .update_permissions import create_private_file, verify_private_path
 
 
 def _activate_paired_browser(record: dict):
-    from camoufox.browser_pin import load_pin
-    from camoufox.multiversion import get_active_path, list_installed, load_config, save_config
-    from camoufox.pkgman import RepoConfig
+    from camoucat.browser_pin import load_pin
+    from camoucat.multiversion import get_active_path, list_installed, load_config, save_config
+    from camoucat.pkgman import RepoConfig
     from packaging.version import Version
 
     manifest = record["manifest"]
@@ -76,8 +76,8 @@ def _activate_paired_browser(record: dict):
 
 
 async def _validate(record: dict):
-    from camoufox.async_api import AsyncCamoufox
-    from camoufox.pkgman import launch_path
+    from camoucat.async_api import AsyncCamoufox
+    from camoucat.pkgman import launch_path
 
     manifest = record["manifest"]
     if manifest["version"] != __version__ or manifest["schema_result"] != CURRENT_SCHEMA:

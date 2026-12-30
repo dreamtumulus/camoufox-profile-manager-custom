@@ -35,7 +35,7 @@ def test_background_does_not_accept_page_frame_or_stale_input():
 def test_native_host_preparation_failure_does_not_leave_a_broker(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
-    from camoufox import multiversion, pkgman
+    from camoucat import multiversion, pkgman
     from scripts import action_sync_probe
 
     monkeypatch.setattr(multiversion, "get_active_path", lambda: tmp_path)

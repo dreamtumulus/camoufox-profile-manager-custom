@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from .database import StorageManager
 
 try:
-    from camoufox.async_api import AsyncCamoufox
+    from camoucat.async_api import AsyncCamoufox
 
     CAMOUFOX_AVAILABLE = True
 except ImportError:  # pragma: no cover - exercised only without camoufox installed
@@ -206,7 +206,7 @@ def _browser_launch_options(launch_options: dict[str, Any]) -> dict[str, Any]:
             for key in ("screen.width", "screen.height")
         )
     ):
-        from camoufox.fingerprints import Screen
+        from camoucat.fingerprints import Screen
 
         # This profile already declares its screen. Do not add unrelated host
         # monitor bounds to fpgen's intermediate sample: some display/model
@@ -265,9 +265,9 @@ def _has_native_socks_handler(omni: Path) -> bool:
 
 def _native_socks_executable(options: dict[str, Any]) -> str | None:
     """Check the selected build's Juggler before sending a credential script."""
-    from camoufox.exceptions import UnsupportedVersion
-    from camoufox.pkgman import build_file, camoufox_path, launch_path
-    from camoufox.utils import resolve_verstr
+    from camoucat.exceptions import UnsupportedVersion
+    from camoucat.pkgman import build_file, camoufox_path, launch_path
+    from camoucat.utils import resolve_verstr
 
     # Wire debug can print the entire script. Action capture uses a separate
     # executable, and from_options or an SDK browser selector can also replace it.
@@ -725,7 +725,7 @@ class BrowserSessionManager:
                 if auth_socks5 and proxy_auth == "native" and capture_launch is None:
                     executable = await asyncio.to_thread(_native_socks_executable, options)
                     if executable is not None:
-                        from camoufox.ip import proxy_auth_init_script, socks5_auth
+                        from camoucat.ip import proxy_auth_init_script, socks5_auth
 
                         bare_proxy, credentials = socks5_auth(proxy)
                         if credentials is not None:

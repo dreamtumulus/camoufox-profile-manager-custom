@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
-from camoufox.addons import DefaultAddons
-from camoufox.async_api import AsyncCamoufox
+from camoucat.addons import DefaultAddons
+from camoucat.async_api import AsyncCamoufox
 from playwright.async_api import BrowserContext
 
 from .browser_install import ensure_browser_ready, selected_browser

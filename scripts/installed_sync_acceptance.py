@@ -168,8 +168,8 @@ def record_ambiguous_browser_checks(report, *, native_control=None):
                     )
                 )
             try:
-                from camoufox.multiversion import get_active_path
-                from camoufox.pkgman import launch_path
+                from camoucat.multiversion import get_active_path
+                from camoucat.pkgman import launch_path
 
                 active = get_active_path()
                 if active is not None:
@@ -555,7 +555,7 @@ def delete_native_slot(owner_id, slot):
 
 def verified_build_pair(device):
     """Compare the installed runtime with the build inputs, never emit raw API fields."""
-    from camoufox.browser_pin import load_pin
+    from camoucat.browser_pin import load_pin
 
     from camoufox_pm import __version__
 

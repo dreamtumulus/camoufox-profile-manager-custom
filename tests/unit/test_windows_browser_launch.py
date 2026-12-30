@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from camoufox.async_api import AsyncCamoufox
+from camoucat.async_api import AsyncCamoufox
 from playwright.async_api import BrowserType, Error
 
 from camoufox_pm.core import browser_session as bs

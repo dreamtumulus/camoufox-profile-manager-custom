@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from camoufox import AsyncCamoufox
+from camoucat import AsyncCamoufox
 
 from camoufox_pm.core.action_sync import Click
 from camoufox_pm.core.action_sync_tabs import ReviewedTab, ReviewedTabRejected

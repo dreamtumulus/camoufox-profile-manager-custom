@@ -19,7 +19,7 @@ import httpx
 from pydantic import BaseModel, SecretStr
 
 if TYPE_CHECKING:
-    from camoufox.pkgman import CamoufoxFetcher
+    from camoucat.pkgman import CamoufoxFetcher
 
 GITHUB_RATE_LIMIT = (
     "GitHub's download request limit was reached. Wait and retry, or use a GitHub token below."
@@ -30,7 +30,7 @@ GITHUB_UNAVAILABLE = "Could not read browser releases from GitHub. Check your co
 SETUP_FAILED = "Could not finish installing the browser. Check your connection and retry."
 EXPLICIT_BROWSER_SETUP = (
     "The explicitly selected browser is missing or incompatible. Repair that selection "
-    "with the Camoufox CLI, or select the paired build with camoufox set --release and retry."
+    "with the Camoucat CLI, or select the paired build with camoucat set --release and retry."
 )
 
 
@@ -44,9 +44,9 @@ class GitHubDownloadError(RuntimeError):
 
 def github_releases(repository: str, token: SecretStr | None = None) -> list[dict]:
     """Authenticate release discovery only, without modifying upstream global state."""
-    from camoufox.pkgman import GITHUB_TOKEN
+    from camoucat import pkgman
 
-    credential = token.get_secret_value() if token is not None else GITHUB_TOKEN
+    credential = token.get_secret_value() if token is not None else pkgman.GITHUB_TOKEN
     headers = {"Accept": "application/vnd.github+json"}
     if credential:
         headers["Authorization"] = f"Bearer {credential}"
@@ -117,7 +117,7 @@ def selected_browser() -> str | None:
 
 
 def _selected_version(path: str) -> str:
-    from camoufox.pkgman import build_file
+    from camoucat.pkgman import build_file
 
     version = custom_browser_version(path)
 
@@ -157,7 +157,7 @@ def default_browser() -> tuple[bool, str | None]:
 def installed_browser() -> tuple[bool, str | None]:
     """Inspect the active browser bundle without fetching or clearing old caches."""
     try:
-        from camoufox.multiversion import get_active_path
+        from camoucat.multiversion import get_active_path
 
         active = get_active_path()
         if active is None:
@@ -170,7 +170,7 @@ def installed_browser() -> tuple[bool, str | None]:
 
 
 def _compatible_version(build: Path) -> str | None:
-    from camoufox.pkgman import Version, installed_interface, interface_supported
+    from camoucat.pkgman import Version, installed_interface, interface_supported
 
     try:
         version_file = build / "version.json"
@@ -186,8 +186,8 @@ def _compatible_version(build: Path) -> str | None:
 
 def _complete_bundle(build: Path) -> bool:
     """Check the executable and add-ons from this version's own archive."""
-    from camoufox.addons import DefaultAddons, get_addon_path
-    from camoufox.pkgman import launch_path
+    from camoucat.addons import DefaultAddons, get_addon_path
+    from camoucat.pkgman import launch_path
 
     try:
         root = build.resolve(strict=True)
@@ -206,14 +206,37 @@ def _complete_bundle(build: Path) -> bool:
         return False
 
 
+_BROWSERFORGE_DATA_FILES = (
+    "fingerprint.json.gz",
+    "headers.json.gz",
+    "headers-order.json",
+    "manifest.json",
+)
+
+
+def browserforge_data_ready() -> bool:
+    """Check that BrowserForge's packaged fingerprint dataset files exist on disk."""
+    try:
+        import browserforge
+
+        configured = os.environ.get("BROWSERFORGE_DATA")
+        directory = (
+            Path(configured)
+            if configured
+            else Path(browserforge.__file__).resolve().parent / "data"
+        )
+        return all((directory / name).is_file() for name in _BROWSERFORGE_DATA_FILES)
+    except (ImportError, OSError, TypeError):
+        return False
+
+
 def browser_resources_ready() -> bool:
     """The files a normal launch otherwise downloads without a progress UI."""
     try:
-        from camoucore.fpgen_model import is_pinned
         from camoucore.geolocation import MMDB_DIR, load_geoip_config
 
         config = load_geoip_config()
-        return is_pinned() and all(
+        return browserforge_data_ready() and all(
             (MMDB_DIR / f"{config['name'].lower()}-{kind}.mmdb").is_file()
             for kind in config["urls"]
         )
@@ -223,8 +246,8 @@ def browser_resources_ready() -> bool:
 
 def managed_executable() -> Path | None:
     """Locate the currently selected managed browser without triggering a download."""
-    from camoufox.multiversion import get_active_path
-    from camoufox.pkgman import launch_path
+    from camoucat.multiversion import get_active_path
+    from camoucat.pkgman import launch_path
 
     try:
         active = get_active_path()
@@ -235,8 +258,8 @@ def managed_executable() -> Path | None:
 
 def custom_browser_version(executable_path: str) -> str:
     """Read build metadata without executing the administrator-selected program."""
-    from camoufox.pkgman import build_file
-    from camoufox.utils import resolve_verstr
+    from camoucat.pkgman import build_file
+    from camoucat.utils import resolve_verstr
 
     executable = Path(executable_path)
     try:
@@ -284,9 +307,9 @@ def ensure_browser_ready(executable_path: str | None = None) -> None:
 @contextmanager
 def installation_lock():
     """Serialize downloads across manager processes, released on process exit."""
-    from camoufox.pkgman import INSTALL_DIR
+    from camoucat.pkgman import PKGMAN
 
-    lock_path = INSTALL_DIR.parent / ".camoufox-pm-install.lock"
+    lock_path = PKGMAN.install_dir.parent / ".camoufox-pm-install.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:
         if sys.platform == "win32":
@@ -337,7 +360,16 @@ class BrowserInstaller:
             else:
                 path = Path(value.strip().strip('"'))
                 if path.suffix.lower() == ".app":
-                    path = path / "Contents/MacOS/camoufox"
+                    camoucat_bin = path / "Contents/MacOS/camoucat"
+                    path = (
+                        camoucat_bin
+                        if camoucat_bin.exists()
+                        else (
+                            path / "Contents/MacOS/camoufox"
+                            if (path / "Contents/MacOS/camoufox").exists()
+                            else camoucat_bin
+                        )
+                    )
                 _selected_version(str(path))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with TemporaryDirectory(dir=target.parent) as directory:
@@ -432,9 +464,9 @@ class BrowserInstaller:
             )
 
     def _install(self, github_token: SecretStr | None = None) -> None:
-        from camoucore.fpgen_model import ensure_fpgen_model
+        from camoucat.pkgman import CamoufoxFetcher
+        from camoucore.browserforge_model import ensure_browserforge_data
         from camoucore.geolocation import download_mmdb
-        from camoufox.pkgman import CamoufoxFetcher
 
         owner = self
 
@@ -467,14 +499,14 @@ class BrowserInstaller:
         if path:
             _selected_version(path)
         elif not installed_browser()[0]:
-            from camoufox.browser_pin import is_explicit_choice
-            from camoufox.multiversion import load_config
+            from camoucat.browser_pin import is_explicit_choice
+            from camoucat.multiversion import load_config
 
             if is_explicit_choice(load_config()):
                 raise BrowserSelectionError(EXPLICIT_BROWSER_SETUP)
             _install_paired_bundle(ProgressFetcher())
         self._update(progress=97, message="Preparing location data and the fingerprint model…")
-        ensure_fpgen_model()
+        ensure_browserforge_data()
         if not browser_resources_ready():
             download_mmdb()
         if not browser_resources_ready():
@@ -484,15 +516,16 @@ class BrowserInstaller:
 
 
 def _install_paired_bundle(fetcher: "CamoufoxFetcher") -> None:
-    from camoufox.multiversion import BROWSERS_DIR, get_repo_name, version_folder_name
+    from camoucat.multiversion import MULTIVERSION, version_folder_name
 
     from .update_permissions import reject_reparse_paths
 
     # Resolve system aliases above the SDK cache, never the SDK cache itself:
     # quarantine must not delete through a substituted cache root.
-    cache = BROWSERS_DIR.parent
-    browsers = cache.parent.resolve() / cache.name / BROWSERS_DIR.name
-    repo = browsers / get_repo_name(fetcher.github_repo)
+    browsers_dir = MULTIVERSION.browsers_dir
+    cache = browsers_dir.parent
+    browsers = cache.parent.resolve() / cache.name / browsers_dir.name
+    repo = browsers / MULTIVERSION.get_repo_name(fetcher.github_repo)
     version = version_folder_name(fetcher.version, fetcher.build)
     target = repo / version_folder_name(fetcher.version, fetcher.build, fetcher.installed_sha8)
     reject_reparse_paths(target)

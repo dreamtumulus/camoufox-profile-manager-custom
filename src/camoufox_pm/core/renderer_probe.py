@@ -1,4 +1,4 @@
-"""Camoufox host renderer watchdog for Windows and Intel macOS."""
+"""Camoucat host renderer watchdog for Windows and Intel macOS."""
 
 import platform
 import sys
@@ -6,7 +6,7 @@ import sys
 
 def configure_renderer_probe() -> None:
     if sys.platform == "win32" or (sys.platform == "darwin" and platform.machine() == "x86_64"):
-        from camoucore.camoufox import host_rendering
+        from camoucore.launcher import host_rendering
 
         # The SDK's 30 s covers a cold helper, Playwright, Firefox, WebGL and
         # teardown. Allow half of a 180 s launch request for the auxiliary

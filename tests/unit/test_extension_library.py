@@ -158,7 +158,7 @@ async def test_cancel_assignment_twice_keeps_lease_until_worker_rollback(
 
 @pytest.mark.asyncio
 async def test_explicit_ublock_snapshot_overrides_only_bundled_ublock(profile_manager):
-    from camoufox.addons import DefaultAddons
+    from camoucat.addons import DefaultAddons
 
     from camoufox_pm.core.extension_library import managed_default_exclusions
 

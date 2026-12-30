@@ -13,7 +13,7 @@ Each profile is **one long-lived machine**. It keeps the same fingerprint every
 session, along with its own cookies, storage and history, so an account opened
 from it in January still looks like the same computer in June.
 
-> **Desktop release:** [download the latest stable release](https://github.com/polyackiy/camoufox-profile-manager/releases/latest) from **Assets**. macOS
+> **Desktop release:** [download the latest release](https://github.com/dreamtumulus/camoufox-profile-manager-custom/releases/latest) from **Assets**. macOS
 > Apple Silicon and Intel, Windows x64, and Ubuntu/Debian x64 builds are produced
 > by CI. Releases remain unsigned; certificates and macOS notarization are not planned
 > and are not release requirements. OS security warnings can appear.
@@ -118,7 +118,7 @@ of plausible parts.
 
 ### Desktop app — recommended
 
-1. Open [Releases](https://github.com/polyackiy/camoufox-profile-manager/releases)
+1. Open [Releases](https://github.com/dreamtumulus/camoufox-profile-manager-custom/releases)
    and choose the installer in **Assets** for your computer:
 
    | Computer | Download |
@@ -144,8 +144,8 @@ backups, Trash, updates, and where your data lives.
 Install [uv](https://docs.astral.sh/uv/) and Node.js 20.9+; uv manages Python.
 
 ```bash
-git clone https://github.com/polyackiy/camoufox-profile-manager.git
-cd camoufox-profile-manager
+git clone https://github.com/dreamtumulus/camoufox-profile-manager-custom.git
+cd camoufox-profile-manager-custom
 uv sync --extra desktop
 uv run python scripts/build_webui.py
 uv run python -m camoufox_pm.desktop
@@ -180,7 +180,7 @@ From your computer, open an SSH tunnel with
 `ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 user@vps` and visit
 [localhost:8000](http://localhost:8000). In **Settings**, click **Install browser**.
 The manager installs the build paired with the locked wrapper
-(Camoufox 0.5.10b3 and browser 159.0-beta.44). Use **Run** and **Stop** to manage
+(Camoucat 0.5.13 and browser 159.0-beta.54). Use **Run** and **Stop** to manage
 profiles. Browser windows run on the container's Xvfb display.
 
 The same Compose project keeps profiles and the installed browser in the

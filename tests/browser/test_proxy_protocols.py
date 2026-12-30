@@ -189,7 +189,7 @@ async def test_real_browser_rejects_untrusted_destination_or_proxy(tmp_path, pro
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["native", "fallback"])
 async def test_persistent_socks5_auth_on_the_wire(tmp_path, monkeypatch, route):
-    from camoufox.addons import DefaultAddons
+    from camoucat.addons import DefaultAddons
 
     from camoufox_pm.core import browser_session
 
@@ -251,7 +251,7 @@ async def test_persistent_socks5_auth_on_the_wire(tmp_path, monkeypatch, route):
 @pytest.mark.browser
 async def test_committed_proxy_status_uses_native_navigation_only(local_sites):
     """A page cannot manufacture success when the second response event is missing."""
-    from camoufox.async_api import AsyncCamoufox
+    from camoucat.async_api import AsyncCamoufox
 
     from camoufox_pm.core.workflows import _COMMITTED_OK
 

@@ -102,7 +102,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python scripts/install_ci_browser.py
       - name: Record the wrapper/browser pair
-        run: uv run --no-sync camoufox version
+        run: uv run --no-sync camoucat version
       - name: Verify Intel workflows when opening a new tab times out
         if: matrix.os == 'macos-15-intel'
         run: uv run --no-sync pytest -q -m browser --no-network tests/browser/test_automation_workflow.py -k navigation_after_authenticated_launch_readiness

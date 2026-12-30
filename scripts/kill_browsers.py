@@ -20,7 +20,7 @@ def _find_camoufox_processes() -> list[psutil.Process]:
         try:
             name = (proc.info["name"] or "").lower()
             cmdline = " ".join(proc.info["cmdline"] or []).lower()
-            if "camoufox" in name or "camoufox" in cmdline:
+            if "camoufox" in name or "camoufox" in cmdline or "camoucat" in name or "camoucat" in cmdline:
                 processes.append(proc)
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue

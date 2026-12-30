@@ -53,7 +53,7 @@ def _public(state):
 
 
 def installed_compatibility() -> Compatibility:
-    from camoufox.pkgman import installed_verstr
+    from camoucat.pkgman import installed_verstr
 
     operating_system = {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}.get(
         platform.system()

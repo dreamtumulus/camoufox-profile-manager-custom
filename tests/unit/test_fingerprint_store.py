@@ -89,8 +89,8 @@ def test_freeze_is_stable_and_lossless_for_hardware():
 
 def test_zero_available_origin_remains_pinned_when_later_generated_screen_moves():
     """Real upstream zero omission must not adopt a later monitor's origin."""
-    from camoufox.fingerprints import from_fpgen
-    from camoufox.utils import merge_into
+    from camoucat.fingerprints import from_fpgen
+    from camoucat.utils import merge_into
 
     source = {
         "screen": {
@@ -410,7 +410,7 @@ def test_resolve_marks_selected_preset_cpu_explicit_before_host_correction(
 ):
     import json
 
-    from camoufox import utils
+    from camoucat import utils
 
     original = {"screen.width": 1920}
     preset = {"navigator": {"hardwareConcurrency": selected_cores}}
@@ -432,7 +432,7 @@ def test_resolve_marks_selected_preset_cpu_explicit_before_host_correction(
 def test_resolve_preserves_explicit_profile_cpu_override_over_selected_preset(monkeypatch):
     import json
 
-    from camoufox import utils
+    from camoucat import utils
 
     original = {"navigator.hardwareConcurrency": 16}
 
@@ -453,7 +453,7 @@ def test_resolve_preserves_explicit_profile_cpu_override_over_selected_preset(mo
 def test_resolve_reassembles_all_browser_config_chunks_in_numeric_order(monkeypatch, chunk_size):
     import json
 
-    from camoufox import utils
+    from camoucat import utils
 
     # This identity spans at least ten Windows chunks; sorting string keys would
     # move chunk10 before chunk2. Unicode bytes/escaped strings can cross chunks.
@@ -480,7 +480,7 @@ def test_resolve_reassembles_all_browser_config_chunks_in_numeric_order(monkeypa
     [{}, {"CAMOU_CONFIG_2": "{}"}, {"CAMOU_CONFIG_1": "{", "CAMOU_CONFIG_3": "}"}],
 )
 def test_resolve_never_pins_an_incomplete_chunked_identity(monkeypatch, env):
-    from camoufox import utils
+    from camoucat import utils
 
     monkeypatch.setattr(utils, "launch_options", lambda **options: {"env": env})
     assert fingerprint_store.resolve({}) == {}

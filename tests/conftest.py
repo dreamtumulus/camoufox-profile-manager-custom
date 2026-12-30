@@ -96,9 +96,10 @@ def _is_loopback(host: str) -> bool:
 def synthetic_browser_ipv6(request, monkeypatch):
     """Use a synthetic IPv4-only host for browser tests; keep the network guard."""
     if request.node.get_closest_marker("browser") is not None:
-        from camoufox import utils
+        from camoucat import utils
 
         # Raw SDK launches in these tests also stay local.
+        monkeypatch.setenv("CAMOUCAT_TELEMETRY", "0")
         monkeypatch.setenv("CAMOUFOX_TELEMETRY", "0")
         # The SDK checks public IPv6 even with an explicit synthetic IPv4.
         # Keep the real GeoIP database and browser policy, with no public probe.

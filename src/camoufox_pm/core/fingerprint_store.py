@@ -36,6 +36,9 @@ _FROZEN_PREFIXES = (
     "webGl2:",
     "webGl.",
     "webGl2.",
+    "cpu:",
+    "media:",
+    "input:",
     "canvas:",
     "audio:",
     "fonts",
@@ -176,8 +179,8 @@ def resolve(launch_options: dict[str, Any], preset: dict[str, Any] | None = None
     the browser still launches, it just keeps generating a fingerprint per run.
     """
     try:
-        from camoufox.utils import launch_options as camoufox_launch_options
-    except ImportError:  # pragma: no cover - exercised only without camoufox
+        from camoucat.utils import launch_options as camoufox_launch_options
+    except ImportError:  # pragma: no cover - exercised only without camoucat
         logger.warning("Camoufox is not installed; cannot pin a fingerprint")
         return {}
 
@@ -242,7 +245,7 @@ def resolve(launch_options: dict[str, Any], preset: dict[str, Any] | None = None
 
 
 def _browser_version() -> str:
-    from camoufox.pkgman import installed_verstr
+    from camoucat.pkgman import installed_verstr
 
     from .browser_install import custom_browser_version, selected_browser
 
@@ -258,7 +261,7 @@ def _catalogue_version() -> Any:
     — but the presets themselves ship inside the Python package, so the catalogue
     must not disappear just because the browser has not been fetched yet.
     """
-    from camoufox.fingerprints import PRESETS_V150_MIN_FF
+    from camoucat.fingerprints import PRESETS_V150_MIN_FF
 
     try:
         return _browser_version()
@@ -270,7 +273,7 @@ def _catalogue_version() -> Any:
 def _presets_for(version: Any) -> dict[str, list[dict[str, Any]]]:
     """Load the bundled presets for a Firefox version, keyed by operating system."""
     try:
-        from camoufox.fingerprints import load_presets
+        from camoucat.fingerprints import load_presets
 
         data = load_presets(version)
     except Exception as exc:  # noqa: BLE001 - presets are optional

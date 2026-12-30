@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from camoufox import AsyncCamoufox
+from camoucat import AsyncCamoufox
 
 from camoufox_pm.core import fingerprint_store
 from camoufox_pm.core.models import BrowserSettings, Profile, ProxyConfig, ProxyType

@@ -252,7 +252,7 @@ def resolve_profile_addons(profile, profile_dir: Path) -> list[str]:
 
 def managed_default_exclusions(addon_paths: list[str]):
     """An explicitly assigned uBlock version replaces Camoufox's bundled one."""
-    from camoufox.addons import DefaultAddons
+    from camoucat.addons import DefaultAddons
 
     for directory in addon_paths:
         manifest = json.loads((Path(directory) / "manifest.json").read_text(encoding="utf-8"))

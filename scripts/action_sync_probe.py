@@ -218,8 +218,8 @@ def source_host(root: Path) -> Path:
 
 @contextmanager
 def capture_probe(origin: str, *, frozen_host: Path | None = None):
-    from camoufox.multiversion import get_active_path
-    from camoufox.pkgman import launch_path
+    from camoucat.multiversion import get_active_path
+    from camoucat.pkgman import launch_path
 
     active = get_active_path()
     if active is None:

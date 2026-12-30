@@ -14,7 +14,9 @@ from camoufox_pm.core.update_permissions import create_private_directory
 from camoufox_pm.sync.crypto import decrypt_file, encrypt_file
 from camoufox_pm.sync.protocol import SUITE, RecipientEnvelope, SnapshotContext, SnapshotManifest
 
-assert "camoufox" not in sys.modules, "Crypto helpers initialized the browser stack"
+assert "camoufox" not in sys.modules and "camoucat" not in sys.modules, (
+    "Crypto helpers initialized the browser stack"
+)
 
 
 def fixture():

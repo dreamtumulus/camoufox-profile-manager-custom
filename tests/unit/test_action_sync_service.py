@@ -249,7 +249,7 @@ async def test_private_capture_configuration_never_enters_launch_receipt(
         public.append(dict(options.get("env") or {}))
         return {"env": public[-1].copy()}
 
-    monkeypatch.setattr("camoufox.utils.launch_options", sdk_options)
+    monkeypatch.setattr("camoucat.utils.launch_options", sdk_options)
     monkeypatch.setattr("camoufox_pm.core.browser_session.AsyncCamoufox", Camoufox)
     monkeypatch.setattr("camoufox_pm.core.fingerprint_store.resolve", lambda _options: None)
     channel = SimpleNamespace(

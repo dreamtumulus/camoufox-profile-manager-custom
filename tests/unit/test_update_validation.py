@@ -9,11 +9,12 @@ from camoufox_pm.core.update_validation import _activate_paired_browser
 
 @pytest.fixture
 def upstream(tmp_path, monkeypatch):
-    import camoufox.browser_pin as pin
-    import camoufox.multiversion as multi
+    import camoucat.browser_pin as pin
+    import camoucat.multiversion as multi
 
     root = tmp_path / "browser"
     root.mkdir()
+    monkeypatch.setattr(multi.PKGMAN, "install_dir", root)
     monkeypatch.setattr(multi, "INSTALL_DIR", root)
     monkeypatch.setattr(multi, "BROWSERS_DIR", root / "browsers")
     monkeypatch.setattr(multi, "CONFIG_FILE", root / "config.json")
@@ -41,7 +42,7 @@ def upstream(tmp_path, monkeypatch):
 
 
 def test_exact_verified_cache_selection_uses_upstream_pin_protocol(upstream):
-    from camoucore.camoufox.__main__ import _pin_target
+    from camoucore.launcher.cli import _pin_target
 
     multi, pin, release, digest = upstream
     paired = _activate_paired_browser(
@@ -75,6 +76,7 @@ def test_unstamped_wrapper_clears_stale_digest_and_uses_real_default_origin(upst
     # unambiguous. It cannot retain another version's stale upstream digest.
     candidates = [item for item in multi.list_installed() if item.repo_name == "cpm-verified"]
     monkeypatch.setattr(multi, "list_installed", lambda: [candidates[0]])
+    monkeypatch.setattr(multi.MULTIVERSION, "list_installed", lambda: [candidates[0]])
     paired = _activate_paired_browser({"manifest": {"browser_version": release.spec}})
     assert multi.load_config()["pinned"] == release.spec
     assert multi.load_config()["channel"] == "official/prerelease"

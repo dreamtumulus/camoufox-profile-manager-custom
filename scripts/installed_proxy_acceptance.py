@@ -700,7 +700,7 @@ def main():
     device = None
     try:
         result["package"] = package_identity()
-        result["build_wrapper"] = public_version(version("camoufox"))
+        result["build_wrapper"] = public_version(version("camoucat"))
         result["build_playwright"] = public_version(version("playwright"))
         with tempfile.TemporaryDirectory(prefix="installed-proxy-") as temporary:
             work = Path(temporary).resolve()

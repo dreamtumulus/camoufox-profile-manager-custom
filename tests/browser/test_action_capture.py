@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from camoufox import AsyncCamoufox
+from camoucat import AsyncCamoufox
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from scripts.action_sync_probe import capture_probe
 

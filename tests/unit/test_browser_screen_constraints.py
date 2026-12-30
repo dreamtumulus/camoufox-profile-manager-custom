@@ -1,7 +1,7 @@
 """Declared profile geometry must be independent of the current host display."""
 
 import pytest
-from camoufox.fingerprints import Screen
+from camoucat.fingerprints import Screen
 
 from camoufox_pm.core.browser_session import _browser_launch_options
 

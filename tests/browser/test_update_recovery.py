@@ -138,7 +138,7 @@ async def test_installed_validation_command_with_real_paired_browser(tmp_path):
     import sys
     from contextlib import closing
 
-    from camoufox.multiversion import CONFIG_FILE, get_active_path, list_installed
+    from camoucat.multiversion import CONFIG_FILE, get_active_path, list_installed
 
     from camoufox_pm import __version__
     from camoufox_pm.core.schema_migrations import CURRENT_SCHEMA

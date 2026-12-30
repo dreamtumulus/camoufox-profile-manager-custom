@@ -9,7 +9,7 @@ Run explicitly (downloads the Camoufox binary the first time):
 import asyncio
 
 import pytest
-from camoufox import AsyncCamoufox
+from camoucat import AsyncCamoufox
 
 from camoufox_pm.core.browser_session import BrowserSessionManager
 from camoufox_pm.core.models import BrowserSettings, Profile, WebRTCMode
@@ -21,7 +21,10 @@ from tests.browser.support import offline_launch, timezone_a_page_sees
 async def test_config_reaches_the_browser():
     """The anti-detect config must actually apply in a running browser."""
     async with AsyncCamoufox(
-        headless=True, os="windows", config={"navigator.hardwareConcurrency": 8}
+        headless=True,
+        os="windows",
+        config={"navigator.hardwareConcurrency": 8},
+        i_know_what_im_doing=True,
     ) as browser:
         page = await browser.new_page()
         await page.goto("about:blank")

@@ -9,7 +9,7 @@ import sys
 
 
 def install_browser() -> str:
-    from camoufox.browser_pin import load_pin
+    from camoucat.browser_pin import load_pin
 
     from camoufox_pm.core.browser_install import BrowserInstaller
 

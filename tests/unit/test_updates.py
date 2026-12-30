@@ -77,8 +77,7 @@ async def test_new_stable_release_uses_official_page_and_filters_foreign_assets(
     assert [(asset.name, asset.url) for asset in result.assets] == [("desktop.zip", official)]
     assert len(requests) == 1
     assert (
-        str(requests[0].url)
-        == "https://api.github.com/repos/polyackiy/camoufox-profile-manager/releases/latest"
+        str(requests[0].url) == f"https://api.github.com/repos/{updates.REPOSITORY}/releases/latest"
     )
     assert requests[0].headers["Accept"] == "application/vnd.github+json"
 

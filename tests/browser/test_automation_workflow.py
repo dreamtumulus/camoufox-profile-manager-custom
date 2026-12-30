@@ -210,8 +210,8 @@ async def test_workflow_navigation_after_authenticated_launch_readiness(
 async def test_declared_desktop_screen_does_not_inherit_restrictive_host_bounds(
     profile_manager, monkeypatch
 ):
-    from camoufox import utils
-    from camoufox.fingerprints import Screen
+    from camoucat import utils
+    from camoucat.fingerprints import Screen
     from fpgen.exceptions import RestrictiveConstraints
 
     generate = utils.generate_fingerprint

@@ -190,8 +190,8 @@ async def test_action_capture_rejects_different_build_before_host_registration(
     monkeypatch.setattr(ActionSyncAuthority, "authenticate", AsyncMock(return_value=object()))
     trusted = executable.parent / "managed"
     trusted.touch()
-    monkeypatch.setattr("camoufox.multiversion.get_active_path", lambda: trusted.parent)
-    monkeypatch.setattr("camoufox.pkgman.launch_path", lambda _: str(trusted))
+    monkeypatch.setattr("camoucat.multiversion.get_active_path", lambda: trusted.parent)
+    monkeypatch.setattr("camoucat.pkgman.launch_path", lambda _: str(trusted))
     with pytest.raises(ActionSyncUnavailable, match="managed browser"):
         async with profile_manager.prepare_action_capture(
             None, None, profile_id=selected.id, origin="http://localhost"

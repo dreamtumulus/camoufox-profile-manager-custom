@@ -1,12 +1,12 @@
 # Camoufox compatibility and upstream changes
 
 Reviewed against the official
-[browser releases](https://github.com/daijro/camoufox/releases) and
-[Python package](https://pypi.org/project/camoufox/0.5.10b3/).
+[browser releases](https://github.com/daijro/camoucat/releases) and
+[Python package](https://pypi.org/project/camoucat/0.5.13/).
 
-The project lockfile uses **Camoufox 0.5.10b3**, **camoucore 0.6.3**, **Playwright 1.62.0** and the
-wrapper's paired [**159.0-beta.44** browser](https://github.com/daijro/camoufox/releases/tag/v159.0-beta.44).
-Upstream now ships uBlock Origin inside each browser archive. The manager checks
+The project lockfile uses **Camoucat 0.5.13**, **camoucore 0.10.0**, **BrowserForge 2.0.1**, **Playwright 1.62.0** and the
+wrapper's paired [**159.0-beta.54** browser](https://github.com/daijro/camoucat/releases/tag/v159.0-beta.54).
+Upstream ships uBlock Origin inside each browser archive. The manager checks
 the executable and bundled add-on manifest together before reporting readiness.
 
 ## What changed since our 0.5.4 / beta.29 integration
@@ -38,8 +38,8 @@ Firefox preferences and does not patch the browser.
 ## Installation and upgrades
 
 Source installs require Python 3.11 or later. After updating a checkout, run `uv sync --extra dev`, then use **Settings →
-Install browser** or `uv run camoufox fetch`. The first launch remains gated on
-setup readiness. The new SDK stores GeoIP databases in its shared camoucore cache,
+Install browser** or `uv run camoucat fetch`. The first launch remains gated on
+setup readiness. The SDK stores GeoIP databases in its shared camoucore cache,
 so an existing installation may need to run browser setup again.
 
 If you previously selected a browser explicitly, upstream preserves that choice.
@@ -47,8 +47,8 @@ An older build without bundled add-ons needs a compatible selection before launc
 To use the browser paired with the current wrapper, run:
 
 ```bash
-uv run camoufox set --release
-uv run camoufox fetch
+uv run camoucat set --release
+uv run camoucat fetch
 ```
 
 Close browsers and back up profiles before opening existing data in a newer

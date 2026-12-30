@@ -6,7 +6,8 @@ import sys
 from unittest.mock import Mock
 
 import pytest
-from camoucore.camoufox import host_rendering
+from camoucore.camoucat.product import PRODUCT
+from camoucore.launcher import host_rendering
 
 from camoufox_pm.core import browser_session, fingerprint_store
 
@@ -25,6 +26,8 @@ from camoufox_pm.core import browser_session, fingerprint_store
 def test_renderer_child_finishes_or_is_terminated_within_platform_budget(
     monkeypatch, system, machine, required, success
 ):
+    from camoufox_pm.core.renderer_probe import configure_renderer_probe
+
     # Isolate a cold manager process with the SDK's original watchdog.
     monkeypatch.setattr(host_rendering, "HOST_GPU_PROBE_TIMEOUT_S", 30.0)
     monkeypatch.setattr(sys, "platform", system)
@@ -39,12 +42,24 @@ def test_renderer_child_finishes_or_is_terminated_within_platform_budget(
     child.communicate.side_effect = communicate
     monkeypatch.setattr(host_rendering.subprocess, "Popen", lambda *args, **kwargs: child)
     browser_session._browser_launch_options({"headless": True})
+    configure_renderer_probe()
+    request = {"executable_path": "synthetic", "headless": True, "env": {}, "prefs": {}}
     if success:
-        assert host_rendering._probe_host_gpu("synthetic", True, (), ()) == ("vendor", "renderer")
+        assert host_rendering.probe_host_gpu(
+            PRODUCT,
+            "camoucore.camoucat.host_rendering",
+            request,
+            host_rendering.HOST_GPU_PROBE_TIMEOUT_S,
+        ) == ("vendor", "renderer")
         child.terminate.assert_not_called()
     else:
         with pytest.raises(TimeoutError):
-            host_rendering._probe_host_gpu("synthetic", True, (), ())
+            host_rendering.probe_host_gpu(
+                PRODUCT,
+                "camoucore.camoucat.host_rendering",
+                request,
+                host_rendering.HOST_GPU_PROBE_TIMEOUT_S,
+            )
         child.terminate.assert_called_once_with()
 
 
@@ -53,7 +68,7 @@ def test_renderer_child_finishes_or_is_terminated_within_platform_budget(
 def test_pin_resolution_configures_the_probe_before_reading_the_renderer(
     monkeypatch, prior, expected, system, machine
 ):
-    from camoufox import utils
+    from camoucat import utils
 
     monkeypatch.setattr(sys, "platform", system)
     monkeypatch.setattr(platform, "machine", lambda: machine)
