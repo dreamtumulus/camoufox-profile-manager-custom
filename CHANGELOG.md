@@ -6,6 +6,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
+### Added
+
+- Closed-loop 10-rule hardware/OS fingerprint coherence gatekeeper (`validate_pin`)
+  with automatic rejection resampling (`resolve`) and cross-profile hardware
+  signature deduplication (`pin_signature` / `avoid_signatures`).
+- Opt-in `enable_ublock` browser setting (off by default so payment and
+  client-side verification scripts are not blocked unless explicitly enabled).
+- Multi-profile main-realm, hidden-iframe, and sandboxed-iframe browser
+  consistency test suite (`tests/browser/test_multi_profile_consistency.py`)
+  and 50-profile gatekeeper regression tests (`tests/unit/test_risk_control_gatekeeper.py`).
+
+### Changed
+
+- Rebased cleanly onto upstream Camoufox Profile Manager with `camoucat[geoip]==0.5.13`
+  (`camoucore==0.10.0`, `browserforge==2.0.1`, paired Firefox `159.0-beta.54`),
+  retaining only core profile-management features and removing legacy automated
+  account-onboarding modules.
+- Delegated CPU core count selection to Camoucat's OS/GPU-coherent generator
+  instead of overriding with random uncorrelated counts, and removed hardcoded
+  `1280x720` default window dimensions so profiles draw natural display-matched
+  window geometries.
+- Enabled full WebGL GPU + CPU hardware identity generation on Linux profiles
+  alongside Windows and macOS, and aligned headed window focus preferences
+  (`focusmanager.testmode = false`) across platforms.
+
 ## [0.7.3] - 2026-12-25
 
 Back up the manager's data directory before upgrading. Version 0.7.3 upgrades
