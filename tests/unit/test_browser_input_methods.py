@@ -30,13 +30,20 @@ def test_explicit_focus_preference_is_preserved(linux):
     assert options["firefox_user_prefs"]["focusmanager.testmode"] is True
 
 
-@pytest.mark.parametrize(
-    "platform,headless", [("linux", True), ("win32", False), ("darwin", False)]
-)
-def test_headless_and_other_platforms_keep_their_preferences(monkeypatch, platform, headless):
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_headless_launches_keep_their_preferences(monkeypatch, platform):
     monkeypatch.setattr(bs.sys, "platform", platform)
-    original = {"headless": headless, "firefox_user_prefs": {"custom.pref": True}}
+    original = {"headless": True, "firefox_user_prefs": {"custom.pref": True}}
     assert bs._browser_launch_options(original) == original
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_headed_launches_disable_focus_test_mode_across_platforms(monkeypatch, platform):
+    monkeypatch.setattr(bs.sys, "platform", platform)
+    monkeypatch.setattr(bs.sys, "frozen", False, raising=False)
+    original = {"headless": False, "firefox_user_prefs": {"custom.pref": True}}
+    prepared = bs._browser_launch_options(original)
+    assert prepared["firefox_user_prefs"] == {"custom.pref": True, "focusmanager.testmode": False}
 
 
 @pytest.mark.parametrize("original_path", [None, "", "/usr/local/lib:/opt/custom/lib"])

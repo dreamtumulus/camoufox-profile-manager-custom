@@ -61,11 +61,14 @@ def test_stable_canvas_sets_the_pref_and_is_off_by_default():
     prefs = default["firefox_user_prefs"]
     assert prefs["privacy.fingerprintingProtection"] is True
     assert "privacy.baselineFingerprintingProtection" not in prefs
+    assert prefs["privacy.trackingprotection.enabled"] is False
+    assert prefs["privacy.trackingprotection.fingerprinting.enabled"] is False
 
     stable = Profile(
         name="s", browser_settings=BrowserSettings(stable_canvas=True)
     ).to_camoufox_launch_options()
-    assert stable["firefox_user_prefs"] == {"privacy.baselineFingerprintingProtection": False}
+    assert stable["firefox_user_prefs"]["privacy.baselineFingerprintingProtection"] is False
+    assert stable["firefox_user_prefs"]["privacy.trackingprotection.enabled"] is False
 
 
 @pytest.mark.parametrize(
@@ -105,7 +108,7 @@ def test_window_tuple_from_width_height():
 
 def test_default_config_uses_desktop_browser_chrome():
     bs = BrowserSettings(os="macos")
-    assert bs.to_camoufox_config() == {"disableTheming": True, "showcursor": False}
+    assert bs.to_camoufox_config() == {"showcursor": False, "navigator.maxTouchPoints": 0}
 
 
 def test_launch_options_pass_high_level_params_and_config():
@@ -176,7 +179,22 @@ def test_launch_options_include_proxy():
 
 
 def test_camoufox_browser_chrome_is_an_explicit_choice():
-    assert BrowserSettings(browser_ui="camoufox").to_camoufox_config() == {"disableTheming": False}
+    assert BrowserSettings(browser_ui="camoufox").to_camoufox_config() == {
+        "navigator.maxTouchPoints": 0
+    }
+
+
+def test_default_excludes_ublock_unless_opted_in():
+    from camoucat.addons import DefaultAddons
+
+    default_opts = Profile(name="no-ubo").to_camoufox_launch_options()
+    assert default_opts["exclude_addons"] == [DefaultAddons.UBO]
+    assert "window" not in default_opts
+
+    opted_in = Profile(
+        name="with-ubo", browser_settings=BrowserSettings(enable_ublock=True)
+    ).to_camoufox_launch_options()
+    assert "exclude_addons" not in opted_in
 
 
 def test_invalid_browser_chrome_choice_is_rejected():

@@ -706,6 +706,21 @@ class ProfileManager:
 
         return success
 
+    async def _existing_pin_signatures(self, exclude_profile_id: str | None = None) -> set[str]:
+        """Collect hardware signatures of existing active profiles to prevent duplicate draws."""
+        signatures: set[str] = set()
+        try:
+            profiles = await self.storage.list_profiles()
+        except Exception:  # noqa: BLE001
+            return signatures
+        for item in profiles:
+            if exclude_profile_id and item.id == exclude_profile_id:
+                continue
+            sig = fingerprint_store.pin_signature(item.fingerprint)
+            if sig:
+                signatures.add(sig)
+        return signatures
+
     @staticmethod
     def _fingerprint_launch_options(profile: Profile, synchronized: bool) -> dict[str, Any]:
         from .browser_install import managed_executable
@@ -808,7 +823,9 @@ class ProfileManager:
                 profile.browser_settings.os = pinned_os
             else:
                 options = self._fingerprint_launch_options(profile, synchronized)
-                resolved = fingerprint_store.resolve(options)
+                existing_sigs = await self._existing_pin_signatures(exclude_profile_id=profile_id)
+                with fingerprint_store.avoid_signatures(existing_sigs):
+                    resolved = fingerprint_store.resolve(options)
                 if not resolved:
                     raise ValueError(
                         "Could not resolve a machine for this operating system. "
@@ -1098,16 +1115,14 @@ class ProfileManager:
                 pinned = fingerprint_store.normalize_screen_origin(pinned)
                 profile.fingerprint = pinned
             if not pinned:
-                # resolve() can do network I/O (it fetches the uBlock addon on a
-                # fresh install). It used to have to stay synchronous, because
-                # the whole Profile was written back afterwards and an await here
-                # would let a concurrent rename be reverted. The write below now
-                # names only the columns a launch owns, so there is nothing left
-                # for an await to clobber; moving this off the event loop is a
-                # separate change, and this comment is the note that it is safe.
-                pinned = fingerprint_store.resolve(options)
+                existing_sigs = await self._existing_pin_signatures(exclude_profile_id=profile_id)
+                with fingerprint_store.avoid_signatures(existing_sigs):
+                    pinned = fingerprint_store.resolve(options)
                 if pinned:
                     profile.fingerprint = pinned
+                    sw, sh = pinned.get("screen.width"), pinned.get("screen.height")
+                    if type(sw) is int and type(sh) is int and sw > 0 and sh > 0:
+                        profile.browser_settings.screen = f"{sw}x{sh}"
             if pinned:
                 options["config"] = {**pinned, **options.get("config", {})}
 

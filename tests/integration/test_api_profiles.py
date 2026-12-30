@@ -109,7 +109,12 @@ async def test_create_keeps_generated_values_for_omitted_fields(client):
 
     assert settings["os"] == "windows"
     assert settings["screen"], "screen should have been generated"
-    assert settings["hardware_concurrency"], "hardware_concurrency should have been generated"
+    assert settings["languages"] == ["en-US", "en"], "languages should have been generated"
+    assert settings["window_width"] == 1280
+    assert settings["window_height"] == 720
+    assert settings["hardware_concurrency"] is None, (
+        "CPU cores remain unset until Camoucat pins an OS/GPU-coherent count"
+    )
     assert settings["timezone"] is None, "a generated profile takes its timezone from the proxy"
     assert settings["geolocation"] is None, "coordinates would turn the IP lookup off"
 

@@ -214,13 +214,13 @@ def _browser_launch_options(launch_options: dict[str, Any]) -> dict[str, Any]:
         # applied. The public empty Screen disables only that implicit bound;
         # it preserves the pin and any explicitly supplied Screen constraint.
         options["screen"] = Screen()
-    if sys.platform != "linux":
-        return options
-
     if not options.get("headless", False):
         prefs = dict(options.get("firefox_user_prefs") or {})
         prefs.setdefault("focusmanager.testmode", False)
         options["firefox_user_prefs"] = prefs
+
+    if sys.platform != "linux":
+        return options
 
     if getattr(sys, "frozen", False) and options.get("env") is None:
         env = os.environ.copy()

@@ -51,9 +51,12 @@ async def test_a_profile_with_no_region_has_no_geography():
     assert bs.timezone is None
     assert bs.geolocation is None
     assert bs.languages == ["en-US", "en"]
-    # The machine is still generated.
+    # High-level screen hint is chosen; CPU cores & window size are left to
+    # Camoucat's BrowserForge + Coherence engine unless explicitly requested.
     assert bs.screen in gen.os_screen_combinations["windows"]
-    assert bs.hardware_concurrency
+    assert bs.hardware_concurrency is None
+    assert bs.max_touch_points == 0
+    assert bs.window_width is None and bs.window_height is None
 
 
 @pytest.mark.asyncio

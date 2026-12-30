@@ -111,10 +111,11 @@ def test_native_text_probes_are_explicit_isolated_and_keep_default_acceptance(mo
     probe = canvas_probe_options(profile, mode)
     assert probe["config"] == default["config"]
     assert probe["firefox_user_prefs"] == {
-        "privacy.baselineFingerprintingProtection": False,
+        **default["firefox_user_prefs"],
         "gfx.font_rendering.cleartype_params.rendering_mode": value,
     }
-    assert default["firefox_user_prefs"] == {"privacy.baselineFingerprintingProtection": False}
+    assert default["firefox_user_prefs"]["privacy.baselineFingerprintingProtection"] is False
+    assert "gfx.font_rendering.cleartype_params.rendering_mode" not in default["firefox_user_prefs"]
     assert canvas_probe_options(profile, "default") == default
 
 
@@ -131,16 +132,16 @@ def test_gdi_family_probe_uses_required_native_preconditions_without_changing_pi
         fingerprint={"fonts": ["Arial"]},
     )
     probe = canvas_probe_options(profile, "gdi-family")
+    default_prefs = pinned_options(profile)["firefox_user_prefs"]
     assert probe["firefox_user_prefs"] == {
-        "privacy.baselineFingerprintingProtection": False,
+        **default_prefs,
         "gfx.font_rendering.cleartype_params.rendering_mode": -1,
         "gfx.font_rendering.cleartype_params.force_gdi_classic_for_families": "Arial",
         "gfx.font_rendering.cleartype_params.force_gdi_classic_max_size": 32,
     }
     assert probe["config"] == pinned_options(profile)["config"]
-    assert pinned_options(profile)["firefox_user_prefs"] == {
-        "privacy.baselineFingerprintingProtection": False
-    }
+    assert default_prefs["privacy.baselineFingerprintingProtection"] is False
+    assert "gfx.font_rendering.cleartype_params.rendering_mode" not in default_prefs
 
 
 def test_cache_probe_removes_only_named_synthetic_caches_and_keeps_data(tmp_path):

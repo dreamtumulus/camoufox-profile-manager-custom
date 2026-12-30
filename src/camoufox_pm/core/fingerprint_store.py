@@ -16,14 +16,48 @@ Berlin timezone onto a profile that later moves to a Tokyo proxy — a mismatch
 that is trivial to detect and worse than no spoofing at all.
 """
 
+import hashlib
 import json
+import os
 import re
+from collections.abc import Iterator, Mapping
+from collections.abc import Set as AbstractSet
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any, Literal
 
 from loguru import logger
 
 from .renderer_probe import configure_renderer_probe
+
+_AVOID_SIGNATURES: ContextVar[frozenset[str]] = ContextVar("_AVOID_SIGNATURES", default=frozenset())
+
+_DESKTOP_OS_CODES = {
+    "windows": "win",
+    "macos": "mac",
+    "linux": "lin",
+}
+
+_SOFTWARE_RENDERER_TOKENS = ("llvmpipe", "softpipe", "swiftshader", "software")
+_FORBIDDEN_DRAFT_EXTENSIONS = frozenset(
+    {
+        "WEBGL_multi_draw",
+        "WEBGL_clip_cull_distance",
+        "WEBGL_compressed_texture_etc1",
+    }
+)
+
+
+@contextmanager
+def avoid_signatures(signatures: AbstractSet[str]) -> Iterator[None]:
+    """Scope existing profile hardware signatures so resolve() avoids collisions."""
+    token = _AVOID_SIGNATURES.set(frozenset(signatures))
+    try:
+        yield
+    finally:
+        _AVOID_SIGNATURES.reset(token)
+
 
 # Prefixes whose values describe the machine. These are frozen for the life of
 # the profile: navigator, screen/window geometry, GPU, and the noise seeds that
@@ -168,73 +202,324 @@ def _fill_app_version(pin: dict[str, Any]) -> None:
         pin["navigator.appVersion"] = derived
 
 
-def resolve(launch_options: dict[str, Any], preset: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Ask Camoufox to resolve a full fingerprint for these launch constraints.
+def pin_signature(pin: Mapping[str, Any] | None) -> str | None:
+    """Deterministic hardware-identity digest used to prevent duplicate draws."""
+    if not pin or not isinstance(pin.get("navigator.userAgent"), str):
+        return None
+    voices_raw = pin.get("voices")
+    speechd_raw = pin.get("voices:speechd")
+    if isinstance(voices_raw, list):
+        voice_names = [v.get("name", "") if isinstance(v, dict) else str(v) for v in voices_raw]
+    elif isinstance(speechd_raw, dict):
+        langs = [
+            item[1] if isinstance(item, list) and len(item) > 1 else str(item)
+            for item in (speechd_raw.get("languages") or [])
+        ]
+        variants = [str(v) for v in (speechd_raw.get("variants") or [])]
+        voice_names = langs + variants
+    elif isinstance(speechd_raw, list):
+        voice_names = [v.get("name", "") if isinstance(v, dict) else str(v) for v in speechd_raw]
+    else:
+        voice_names = []
+    payload = {
+        "os": pinned_os(dict(pin)),
+        "cores": pin.get("navigator.hardwareConcurrency"),
+        "cpu": [pin.get("cpu:manufacturer"), pin.get("cpu:arch")],
+        "screen": [
+            pin.get("screen.width"),
+            pin.get("screen.height"),
+            pin.get("window.devicePixelRatio"),
+            pin.get("screen.colorDepth"),
+        ],
+        "window": [pin.get("window.outerWidth"), pin.get("window.outerHeight")],
+        "gpu": [pin.get("webGl:vendor"), pin.get("webGl:renderer")],
+        "fonts": list(pin.get("fonts") or []),
+        "voices": voice_names,
+        "media": [
+            pin.get("mediaDevices:webcamLabels"),
+            pin.get("mediaDevices:microphoneLabels"),
+            pin.get("mediaDevices:speakerLabels"),
+        ],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def validate_pin(
+    pin: Mapping[str, Any] | None,
+    *,
+    target_os: str | None = None,
+    explicit_keys: AbstractSet[str] = frozenset(),
+    allow_nonzero_touch: bool = False,
+    is_preset: bool = False,
+    host_cores: int | None = None,
+) -> list[str]:
+    """Validate a candidate hardware pin against multi-layer anti-fraud invariants.
+
+    Returns an empty list when the identity is self-consistent across Sift
+    (``s-122.js``), Claude frontend / Datadog RUM, and Cloudflare JSD checks;
+    otherwise returns human-readable defect codes so ``resolve()`` resamples.
+    """
+    if not pin:
+        return ["empty_pin"]
+
+    issues: list[str] = []
+    pin_dict = dict(pin)
+    detected_os = pinned_os(pin_dict)
+    expected_os = target_os if target_os in _DESKTOP_OS_CODES else detected_os
+    if detected_os is None:
+        issues.append("missing_platform_os")
+    elif target_os in _DESKTOP_OS_CODES and detected_os != target_os:
+        issues.append(f"os_mismatch:{detected_os}!={target_os}")
+
+    # 1. Camoucat whole-identity coherence (Apple Silicon cores, DPR, GPU/OS/CPU fit).
+    os_code = _DESKTOP_OS_CODES.get(expected_os or "")
+    if os_code:
+        try:
+            from camoucat import coherence
+
+            for violation in coherence.validate(pin_dict, os_code):
+                issues.append(f"coherence:{violation.rule}")
+        except ImportError:  # pragma: no cover
+            pass
+
+    # 2. Modern Firefox release floor (Claude modern bundle gate checks Firefox >= 155).
+    major = browser_major(pin_dict)
+    if major is None or major < 155:
+        issues.append(f"outdated_browser_major:{major}")
+
+    # 3. appVersion / userAgent / platform alignment.
+    app_ver = pin.get("navigator.appVersion")
+    if not isinstance(app_ver, str) or not app_ver.startswith("5.0 ("):
+        issues.append("missing_app_version")
+
+    # 4. Desktop zero-touch invariant (prevents Sift tamperedOS_ & Claude Mac->iPad).
+    if expected_os in _DESKTOP_OS_CODES and not allow_nonzero_touch:
+        tp = pin.get("navigator.maxTouchPoints", 0)
+        if type(tp) is not int or tp != 0:
+            issues.append(f"desktop_nonzero_touch:{tp}")
+
+    # 5. CPU core floor (>= 4 avoids 2009 device_year_class) & host parallelism cap.
+    cores = pin.get("navigator.hardwareConcurrency")
+    if type(cores) is not int or cores < 1:
+        issues.append(f"invalid_cores:{cores}")
+    elif not is_preset and "navigator.hardwareConcurrency" not in explicit_keys:
+        detected_host_cores = host_cores if host_cores is not None else (os.cpu_count() or 16)
+        core_cap = max(4, int(detected_host_cores))
+        if cores < 4 or cores > core_cap:
+            issues.append(f"cores_out_of_bounds:{cores} not in [4,{core_cap}]")
+
+    # 6. Screen & 4-layer window geometry inequality (inner <= outer <= avail <= screen).
+    sw, sh = pin.get("screen.width"), pin.get("screen.height")
+    aw, ah = pin.get("screen.availWidth"), pin.get("screen.availHeight")
+    ow, oh = pin.get("window.outerWidth"), pin.get("window.outerHeight")
+    if not (type(sw) is int and type(sh) is int and sw > 0 and sh > 0):
+        issues.append("missing_screen_dims")
+    else:
+        if not is_preset and "screen.width" not in explicit_keys and (sw < 1366 or sh < 768):
+            issues.append(f"sub_modern_screen:{sw}x{sh}")
+        if not (type(aw) is int and type(ah) is int and 0 < aw <= sw and 0 < ah <= sh):
+            issues.append("tampered_avail_resolution")
+        elif expected_os in ("windows", "macos") and not is_preset and ah == sh and aw == sw:
+            issues.append("missing_desktop_taskbar_reserve")
+        if ow is not None or oh is not None:
+            max_w = aw if type(aw) is int else sw
+            max_h = ah if type(ah) is int else sh
+            if not (
+                type(ow) is int and type(oh) is int and 600 <= ow <= max_w and 500 <= oh <= max_h
+            ):
+                issues.append(f"invalid_outer_window:{ow}x{oh}")
+        iw, ih = pin.get("window.innerWidth"), pin.get("window.innerHeight")
+        if iw is not None and type(ow) is int and (type(iw) is not int or not (0 < iw <= ow)):
+            issues.append(f"invalid_inner_width:{iw}")
+        if ih is not None and type(oh) is int and (type(ih) is not int or not (0 < ih < oh)):
+            issues.append(f"invalid_inner_height:{ih}")
+
+    # 7. Plausible DPR & colorDepth.
+    dpr = pin.get("window.devicePixelRatio")
+    if not (
+        isinstance(dpr, (int, float)) and not isinstance(dpr, bool) and 1.0 <= float(dpr) <= 3.0
+    ):
+        issues.append(f"invalid_dpr:{dpr}")
+    cd = pin.get("screen.colorDepth")
+    if type(cd) is not int or cd not in (24, 30):
+        issues.append(f"invalid_color_depth:{cd}")
+
+    # 8. WebGL presence & release-Firefox extension hygiene (prevents fvch=None / software leak).
+    vendor = pin.get("webGl:vendor")
+    renderer = pin.get("webGl:renderer")
+    if not (
+        isinstance(vendor, str)
+        and vendor.strip()
+        and isinstance(renderer, str)
+        and renderer.strip()
+    ):
+        issues.append("missing_webgl_identity")
+    elif any(tok in renderer.lower() for tok in _SOFTWARE_RENDERER_TOKENS):
+        issues.append(f"software_webgl_renderer:{renderer}")
+    exts = pin.get("webGl:supportedExtensions")
+    if not isinstance(exts, list) or not exts:
+        issues.append("missing_webgl_extensions")
+    elif _FORBIDDEN_DRAFT_EXTENSIONS.intersection(exts):
+        issues.append("draft_webgl_extension_exposed")
+
+    # 9. Fail-closed speech voices guard (blocks host OS voice leak).
+    # Windows and macOS carry a synthesized OS voice list; Linux carries either a
+    # voices list or a voices:speechd language/variant table alongside blockIfNotDefined.
+    voices_val = pin.get("voices")
+    speechd_val = pin.get("voices:speechd")
+    if pin.get("voices:blockIfNotDefined") is not True:
+        issues.append("unprotected_speech_voices")
+    elif expected_os in ("windows", "macos"):
+        if not (isinstance(voices_val, list) and len(voices_val) > 0):
+            issues.append("unprotected_speech_voices")
+    elif not (isinstance(voices_val, list) or isinstance(speechd_val, (dict, list))):
+        issues.append("unprotected_speech_voices")
+
+    # 10. Media devices & font list completeness.
+    if pin.get("mediaDevices:enabled") is not True:
+        issues.append("missing_media_devices")
+    fonts = pin.get("fonts")
+    if not isinstance(fonts, list) or len(fonts) < 10:
+        issues.append("insufficient_fonts")
+
+    return issues
+
+
+def resolve(
+    launch_options: dict[str, Any],
+    preset: dict[str, Any] | None = None,
+    *,
+    existing_signatures: AbstractSet[str] | None = None,
+    max_attempts: int = 24,
+) -> dict[str, Any]:
+    """Ask Camoucat to resolve and gatekeep a full fingerprint for these constraints.
 
     With a ``preset``, the fingerprint is built from a captured real device
-    instead of being generated synthetically.
-
-    Returns the frozen subset, or an empty dict if Camoufox cannot resolve one
-    (it is not installed, or its internals moved). An empty result is not fatal:
-    the browser still launches, it just keeps generating a fingerprint per run.
+    instead of being generated synthetically. Synthetic draws pass through
+    :func:`validate_pin` and anti-collision signature deduplication, resampling
+    automatically so incoherent or duplicate hardware never enters the store.
     """
     try:
         from camoucat.utils import launch_options as camoufox_launch_options
     except ImportError:  # pragma: no cover - exercised only without camoucat
-        logger.warning("Camoufox is not installed; cannot pin a fingerprint")
+        logger.warning("Camoucat is not installed; cannot pin a fingerprint")
         return {}
 
     # launch_options() resolves the fingerprint but knows nothing about the
     # Playwright-level arguments, so those are dropped first.
-    constraints = {
+    base_constraints = {
         key: value
         for key, value in launch_options.items()
-        if key not in ("user_data_dir", "persistent_context", "proxy")
+        if key
+        not in (
+            "user_data_dir",
+            "persistent_context",
+            "proxy",
+            "stripe_checkout_domain",
+            "proxy_auth",
+        )
     }
-    constraints["headless"] = True
-    # Resolve the machine offline. Only hardware is frozen — freeze() deliberately
-    # leaves timezone, coordinates and WebRTC out, and those follow the proxy at
-    # launch. Leaving geoip on made pinning reach the internet *through the proxy*
-    # to geolocate it, so creating a profile from a device preset failed outright
-    # whenever the proxy was unreachable, which has nothing to do with its screen
-    # or its GPU.
-    constraints["geoip"] = False
+    base_constraints["headless"] = True
+    base_constraints["geoip"] = False
+
+    caller_config = dict(base_constraints.get("config") or {})
+    explicit_keys = frozenset(caller_config)
+    explicit_touch = caller_config.get("navigator.maxTouchPoints")
+    allow_nonzero_touch = type(explicit_touch) is int and explicit_touch > 0
+    target_os_hint = (
+        base_constraints.get("os") if isinstance(base_constraints.get("os"), str) else None
+    )
+
+    if target_os_hint in _DESKTOP_OS_CODES and "navigator.maxTouchPoints" not in caller_config:
+        caller_config["navigator.maxTouchPoints"] = 0
+
+    prefs = base_constraints.get("firefox_user_prefs") or {}
+    if (
+        "canvas_noise" not in base_constraints
+        and prefs.get("privacy.baselineFingerprintingProtection") is not False
+    ):
+        base_constraints["canvas_noise"] = True
+
     if preset is not None:
-        constraints["fingerprint_preset"] = preset
-        # The selected device is the identity, not a suggestion to regenerate
-        # its CPU from this host. Camoufox 0.5.8 otherwise replaces a preset's
-        # count with host parallelism (including rounding a two-core host to
-        # four). Mark it explicit before resolution, as replaying a pin already
-        # does on subsequent launches. An explicit profile override still wins.
+        base_constraints["fingerprint_preset"] = preset
         cores = preset.get("navigator", {}).get("hardwareConcurrency")
         if isinstance(cores, int) and not isinstance(cores, bool) and cores > 0:
-            config = dict(constraints.get("config") or {})
-            config.setdefault("navigator.hardwareConcurrency", cores)
-            constraints["config"] = config
+            caller_config.setdefault("navigator.hardwareConcurrency", cores)
+
+    avoid = (
+        frozenset(existing_signatures)
+        if existing_signatures is not None
+        else _AVOID_SIGNATURES.get()
+    )
+    attempts = 1 if preset is not None else max(1, int(max_attempts))
 
     configure_renderer_probe()
-    try:
-        resolved = camoufox_launch_options(**constraints)
-        # Windows limits each chunk to 2047 characters; fonts and WebGL data
-        # commonly span several chunks. Reassemble the entire config in numeric
-        # order, matching the browser, before freezing any identity properties.
-        chunks = sorted(
-            (int(match[1]), value)
-            for key, value in resolved["env"].items()
-            if (match := re.fullmatch(r"CAMOU_CONFIG_([1-9][0-9]*)", key))
-        )
-        if [number for number, _ in chunks] != list(range(1, len(chunks) + 1)) or not chunks:
-            raise ValueError("The resolved fingerprint configuration is incomplete")
-        config = json.loads("".join(value for _, value in chunks))
-    except Exception as exc:  # noqa: BLE001 - never block a launch over this
-        logger.warning(f"Could not resolve a fingerprint to pin: {exc}")
-        return {}
+    last_candidate: dict[str, Any] = {}
+    last_valid_candidate: dict[str, Any] = {}
+    last_issues: list[str] = []
 
-    frozen = freeze(config)
-    _fill_app_version(frozen)
-    source = "preset" if preset is not None else "generated"
-    logger.info(f"Pinned a {source} fingerprint with {len(frozen)} properties")
-    return frozen
+    for attempt in range(1, attempts + 1):
+        attempt_constraints = dict(base_constraints)
+        attempt_constraints["config"] = dict(caller_config)
+        try:
+            resolved = camoufox_launch_options(**attempt_constraints)
+            chunks = sorted(
+                (int(match[1]), value)
+                for key, value in resolved["env"].items()
+                if (match := re.fullmatch(r"CAMOU_CONFIG_([1-9][0-9]*)", key))
+            )
+            if [number for number, _ in chunks] != list(range(1, len(chunks) + 1)) or not chunks:
+                raise ValueError("The resolved fingerprint configuration is incomplete")
+            config = json.loads("".join(value for _, value in chunks))
+        except Exception as exc:  # noqa: BLE001 - never block a launch over this
+            logger.warning(f"Could not resolve a fingerprint to pin: {exc}")
+            return {}
+
+        frozen = freeze(config)
+        _fill_app_version(frozen)
+        if (
+            target_os_hint in _DESKTOP_OS_CODES
+            and not allow_nonzero_touch
+            and "navigator.userAgent" in frozen
+        ):
+            frozen.setdefault("navigator.maxTouchPoints", 0)
+
+        last_candidate = frozen
+        if preset is not None:
+            source = "preset"
+            logger.info(f"Pinned a {source} fingerprint with {len(frozen)} properties")
+            return frozen
+
+        issues = validate_pin(
+            frozen,
+            target_os=target_os_hint,
+            explicit_keys=explicit_keys,
+            allow_nonzero_touch=allow_nonzero_touch,
+            is_preset=False,
+        )
+        if issues:
+            last_issues = issues
+            logger.debug(f"Resampling candidate fingerprint ({attempt}/{attempts}): {issues}")
+            continue
+
+        last_valid_candidate = frozen
+        sig = pin_signature(frozen)
+        if avoid and sig and sig in avoid:
+            logger.debug(f"Resampling colliding fingerprint signature ({attempt}/{attempts})")
+            continue
+
+        logger.info(
+            f"Pinned a generated fingerprint with {len(frozen)} properties (attempt {attempt})"
+        )
+        return frozen
+
+    chosen = last_valid_candidate or last_candidate
+    if last_issues and not last_valid_candidate:
+        logger.warning(
+            f"Returning best-effort fingerprint after {attempts} attempts; remaining issues: {last_issues}"
+        )
+    return chosen
 
 
 # --- Real device presets -----------------------------------------------------

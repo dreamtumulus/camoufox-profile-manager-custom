@@ -86,29 +86,36 @@ class FingerprintGenerator:
     async def generate_fingerprint(
         self, constraints: dict[str, Any] | BrowserSettings | None = None
     ) -> BrowserSettings:
-        """Generate a set of high-level browser constraints."""
+        """Generate a set of high-level browser constraints.
+
+        Hardware details (CPU core count, GPU, screen, DPI scale, window geometry)
+        are deliberately left unset unless explicitly requested in ``constraints``,
+        so Camoucat's BrowserForge + Coherence engine samples a whole, internally
+        consistent machine instead of forcing incoherent core/GPU chimeras.
+        """
         if isinstance(constraints, BrowserSettings):
             constraints = constraints.model_dump()
 
-        os_choice = (constraints or {}).get("os") or random.choice(["windows", "macos", "linux"])
-        region = (constraints or {}).get("region")
+        raw = constraints or {}
+        os_choice = raw.get("os") or "windows"
+        if os_choice not in self.os_screen_combinations:
+            os_choice = "windows"
+        region = raw.get("region")
 
-        screen = random.choice(self.os_screen_combinations[os_choice])
-        hardware = random.choice(self.hardware_specs)
+        screen = raw.get("screen") or random.choice(self.os_screen_combinations[os_choice])
 
         # A new profile is a machine, not a place. Where it appears to be comes
-        # from its proxy: Camoufox derives the timezone, the coordinates and the
+        # from its proxy: Camoucat derives the timezone, the coordinates and the
         # WebRTC address from the exit address, but only for the values a profile
-        # leaves unset. Picking a random country here — as this used to — gave
-        # every new profile a timezone and coordinates that contradicted whatever
-        # proxy it was later given, and coordinates additionally turn the whole
-        # IP lookup off. Geography is pinned only when a region is asked for.
+        # leaves unset. Geography is pinned only when a region is asked for.
         settings = BrowserSettings(
             os=os_choice,
             screen=screen,
-            hardware_concurrency=hardware["cores"],
-            device_memory=hardware["memory"],
-            max_touch_points=0,  # desktop operating systems only
+            hardware_concurrency=raw.get("hardware_concurrency"),
+            device_memory=raw.get("device_memory"),
+            max_touch_points=0 if raw.get("max_touch_points") is None else raw["max_touch_points"],
+            window_width=raw.get("window_width"),
+            window_height=raw.get("window_height"),
         )
         if region:
             settings.languages = self.language_sets.get(region, ["en-US", "en"])

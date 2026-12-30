@@ -158,6 +158,11 @@ class BrowserSettings(BaseModel):
     # An empty setting keeps the browser's normal protections on every site.
     stripe_checkout_domain: Annotated[str, BeforeValidator(_checkout_domain)] | None = None
 
+    # Bundled uBlock Origin is off by default so anti-fraud / payment telemetry
+    # (Sift s-cdn.anthropic.com, Datadog RUM, Stripe Radar r.stripe.com) is never
+    # silently blocked by EasyPrivacy rules. Users can opt in per profile.
+    enable_ublock: bool = False
+
     # An administrator selects this binary on the local host.
     executable_path: str | None = None
 
@@ -169,9 +174,10 @@ class BrowserSettings(BaseModel):
     timezone: str | None = None
     locale: str | None = None
 
-    # Browser window size
-    window_width: int | None = 1280
-    window_height: int | None = 720
+    # Browser window size (None lets Camoucat/BrowserForge draw natural per-profile
+    # desktop window dimensions matched to the profile's screen & DPI scale).
+    window_width: int | None = None
+    window_height: int | None = None
 
     # Geolocation
     geolocation: dict[str, float] | None = None
@@ -226,7 +232,7 @@ class BrowserSettings(BaseModel):
         own generator owns user-agent, WebGL, canvas and audio to keep the
         fingerprint internally consistent.
         """
-        config: dict[str, Any] = {"disableTheming": self.browser_ui == "desktop"}
+        config: dict[str, Any] = {}
         if self.browser_ui == "desktop":
             config["showcursor"] = False
         if self.geolocation:
@@ -238,7 +244,7 @@ class BrowserSettings(BaseModel):
             config["timezone"] = self.timezone
         if self.hardware_concurrency:
             config["navigator.hardwareConcurrency"] = self.hardware_concurrency
-        if self.max_touch_points:
+        if self.max_touch_points is not None:
             config["navigator.maxTouchPoints"] = self.max_touch_points
         # webrtc_local_ips is intentionally not emitted. The webrtc:localipv4 key
         # does exist, but setting it replaces the mDNS candidate a real Firefox
@@ -381,9 +387,17 @@ class Profile(BaseModel):
             "persistent_context": True,
             "humanize": True,
             "i_know_what_im_doing": True,
+            "canvas_noise": bool(bs.canvas_noise and not bs.stable_canvas),
             # Let Camoufox derive geo/timezone from the proxy IP unless we set coordinates.
             "geoip": not bool(bs.geolocation),
         }
+        if not bs.enable_ublock and not bs.stripe_checkout_domain:
+            try:
+                from camoucat.addons import DefaultAddons
+
+                options["exclude_addons"] = [DefaultAddons.UBO]
+            except ImportError:  # pragma: no cover - exercised only without camoucat
+                pass
         from .browser_install import selected_browser
 
         executable = bs.executable_path or (selected_browser() if use_default_browser else None)
@@ -393,18 +407,28 @@ class Profile(BaseModel):
         # (which reports the proxy's public IP when a proxy is set).
         if bs.webrtc_mode == WebRTCMode.NONE:
             options["block_webrtc"] = True
+        # Disable Firefox Enhanced Tracking Protection network blocking so
+        # cross-origin payment/risk iframes (e.g. m.stripe.network) are not blocked.
+        etp_prefs: dict[str, Any] = {
+            "privacy.trackingprotection.enabled": False,
+            "privacy.trackingprotection.pbmode.enabled": False,
+            "privacy.trackingprotection.fingerprinting.enabled": False,
+            "privacy.trackingprotection.cryptomining.enabled": False,
+            "privacy.trackingprotection.socialtracking.enabled": False,
+        }
         if bs.stable_canvas:
             # Reproducible canvas is an explicit profile choice. Turning off
             # the baseline randomization makes draws linkable between sites.
             options["firefox_user_prefs"] = {
+                **etp_prefs,
                 "privacy.baselineFingerprintingProtection": False,
             }
         else:
-            # Firefox 158's baseline mode can produce a fresh canvas value
-            # for each read. Use its keyed protection path with the same
-            # desktop targets as baseline mode, so each site's output stays
-            # stable within the session without linking different sites.
+            # Use Firefox's keyed canvas randomization path with desktop targets
+            # so each profile/session gets a distinct canvas hash while repeated
+            # reads within the same page & sandboxed child frames match.
             options["firefox_user_prefs"] = {
+                **etp_prefs,
                 "privacy.fingerprintingProtection": True,
                 "privacy.fingerprintingProtection.overrides": (
                     "-AllTargets,+EfficientCanvasRandomization,"

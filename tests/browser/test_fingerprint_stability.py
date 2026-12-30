@@ -408,7 +408,7 @@ async def test_stable_canvas_survives_a_relaunch(tmp_path, local_sites):
         browser_settings=BrowserSettings(os="windows", stable_canvas=True),
     )
     options = profile.to_camoufox_launch_options()
-    assert options["firefox_user_prefs"] == {"privacy.baselineFingerprintingProtection": False}
+    assert options["firefox_user_prefs"]["privacy.baselineFingerprintingProtection"] is False
 
     profile.fingerprint = fingerprint_store.resolve(options)
     assert profile.fingerprint, "the pin carries the font list this relies on"

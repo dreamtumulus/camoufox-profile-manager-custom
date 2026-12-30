@@ -231,15 +231,22 @@ async def test_an_unreadable_window_size_is_ignored_rather_than_failing_the_laun
     profile_manager, launches
 ):
     """Losing the requested size is a nuisance; refusing to open the browser is not."""
-    profile = await profile_manager.create_profile(name="p", browser_settings={"os": "windows"})
+    profile = await profile_manager.create_profile(
+        name="p",
+        browser_settings={"os": "windows", "window_width": 1440, "window_height": 900},
+    )
 
     result = await profile_manager.launch_browser(profile.id, window_size="huge")
 
     assert result["status"] == "launched"
-    assert launches[0]["window"] == (
-        profile.browser_settings.window_width,
-        profile.browser_settings.window_height,
+    assert launches[0]["window"] == (1440, 900)
+
+    natural = await profile_manager.create_profile(
+        name="natural", browser_settings={"os": "windows"}
     )
+    result_natural = await profile_manager.launch_browser(natural.id, window_size="huge")
+    assert result_natural["status"] == "launched"
+    assert "window" not in launches[1]
 
 
 @pytest.mark.asyncio
